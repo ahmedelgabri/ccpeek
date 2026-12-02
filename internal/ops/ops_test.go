@@ -96,6 +96,7 @@ func TestRegistryShape(t *testing.T) {
 		"commands", "history", "stats", "blocks", "scan", "scan-rules",
 		"artifacts", "artifact-kinds", "artifact", "tools", "tool",
 		"session-events", "event-stats", "tool-stats", "context", "changes", "effort",
+		"workflows", "workflow",
 	}
 	for _, name := range want {
 		if _, found := byName[name]; !found {
@@ -161,6 +162,8 @@ func TestLimitPolicyIsDeclaredWhereItIsEnforced(t *testing.T) {
 		"event-stats":    {0, 0},
 		"tool-stats":     {100, 1000},
 		"changes":        {0, 0},
+		"workflows":      {50, 500},
+		"workflow":       {500, 5000},
 	}
 
 	svc := newService(t)

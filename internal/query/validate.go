@@ -84,6 +84,11 @@ var (
 	HistoryLimit    = Limit{Default: 100}
 	EventsLimit     = Limit{Default: 100, Max: 1000}
 	ToolStatsLimit  = Limit{Default: 100, Max: 1000}
+	WorkflowsLimit  = Limit{Default: 50, Max: 500}
+	// WorkflowRecordsLimit caps the records returned PER SOURCE of a
+	// workflow detail: a journal can legitimately hold its 100k-line
+	// parse ceiling, and the answer must stay pageable.
+	WorkflowRecordsLimit = Limit{Default: 500, Max: 5000}
 	// Tools, usage and event stats answer in FULL unless the caller bounds
 	// them: a session's tool list and an aggregate are bounded by their own
 	// cardinality, and a partial aggregate is a wrong total.
