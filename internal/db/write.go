@@ -958,6 +958,7 @@ func (s *Store) PruneMissingSources(ctx context.Context, exists func(path string
 			// history.jsonl left every command in the index with no path
 			// back out. --prune promises the opposite.
 			`DELETE FROM history WHERE source_path = ?`,
+			`DELETE FROM workflow_sources WHERE source_path = ?`,
 			`DELETE FROM source_files WHERE path = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, p); err != nil {

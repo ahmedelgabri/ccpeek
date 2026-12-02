@@ -73,6 +73,7 @@ func (s *dbSink) commitTo(report *Report) {
 	report.ToolCalls += s.report.ToolCalls
 	report.Artifacts += s.report.Artifacts
 	report.History += s.report.History
+	report.WorkflowRecords += s.report.WorkflowRecords
 	report.Issues = append(report.Issues, s.report.Issues...)
 }
 
@@ -119,6 +120,17 @@ func (s *dbSink) Session(sess canon.Session) error {
 	if !seen {
 		s.report.Sessions++
 	}
+	return nil
+}
+
+func (s *dbSink) Workflow(source canon.WorkflowSource) error {
+	// Ownership comes from the pipeline, never a path embedded in native JSON.
+	source.Agent = s.agent
+	source.SourcePath = s.sourcePath
+	if err := s.writer.WriteWorkflowSource(source, s.sourceHash); err != nil {
+		return err
+	}
+	s.report.WorkflowRecords += len(source.Records)
 	return nil
 }
 

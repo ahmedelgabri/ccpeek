@@ -656,7 +656,7 @@ func TestSubagentTranscriptsBecomeLinkedSessions(t *testing.T) {
 	write("subagents/agent-a1.meta.json", `{"agentType":"Explore","description":"Map the indexer","toolUseId":"toolu_1"}`)
 	write("subagents/workflows/wf_1/agent-b2.jsonl", line("user", "w1"))
 	write("subagents/workflows/wf_1/agent-b2.meta.json", `{"agentType":"workflow-subagent","parentAgentId":"a1"}`)
-	write("subagents/workflows/wf_1/journal.jsonl", "{}\n")
+	write("subagents/workflows/wf_1/journal.jsonl", "{\"type\":\"launched\"}\n")
 
 	r := agent.Root{Agent: Slug, Path: root}
 	refs, err := New().Discover(context.Background(), r)

@@ -76,18 +76,19 @@ type Progress struct {
 
 // Report summarizes one pipeline run.
 type Report struct {
-	RunID        int64
-	Status       string // ok | partial
-	FilesSeen    int
-	FilesChanged int
-	Sessions     int
-	Messages     int
-	ToolCalls    int
-	Artifacts    int
-	History      int
-	Issues       []canon.Issue
-	LinksPending int
-	Duration     time.Duration
+	RunID           int64
+	Status          string // ok | partial
+	FilesSeen       int
+	FilesChanged    int
+	Sessions        int
+	Messages        int
+	ToolCalls       int
+	Artifacts       int
+	History         int
+	WorkflowRecords int
+	Issues          []canon.Issue
+	LinksPending    int
+	Duration        time.Duration
 }
 
 // Runner executes the pipeline over a fixed adapter set.
@@ -538,7 +539,7 @@ func (r *Runner) counts(report *Report) db.RunCounts {
 	return db.RunCounts{
 		FilesSeen:       report.FilesSeen,
 		FilesChanged:    report.FilesChanged,
-		RecordsIndexed:  report.Sessions + report.Messages + report.ToolCalls + report.Artifacts + report.History,
+		RecordsIndexed:  report.Sessions + report.Messages + report.ToolCalls + report.Artifacts + report.History + report.WorkflowRecords,
 		ParseFailures:   errs,
 		UnresolvedLinks: report.LinksPending,
 		WarningCount:    warns,

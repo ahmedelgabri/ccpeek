@@ -54,8 +54,9 @@ func (*Adapter) Slug() canon.AgentSlug { return Slug }
 // v6: continued-session and fork-point lineage; v7: error, abort and
 // denial events; v8: pull-request links; v9: turn and tool timing;
 // v10: compactions; v11: hook runs; v12: file change line counts;
-// v13: per-turn effort; v14: meta lines never title a session).
-func (*Adapter) ParseVersion() int { return 14 }
+// v13: per-turn effort; v14: meta lines never title a session;
+// v15: native workflow evidence).
+func (*Adapter) ParseVersion() int { return 15 }
 
 // RootSpec implements agent.Adapter: Claude Code relocates its data dir
 // via CLAUDE_CONFIG_DIR.
@@ -75,6 +76,7 @@ func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRe
 		return nil, err
 	}
 	var refs []agent.SourceRef
+	var issues []canon.Issue
 
 	projectsDir := filepath.Join(root.Path, "projects")
 	entries, err := os.ReadDir(projectsDir)
@@ -90,11 +92,16 @@ func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRe
 		}
 		files, err := os.ReadDir(filepath.Join(projectsDir, dir.Name()))
 		if err != nil {
-			continue // unreadable project dir: surfaced later as a diagnostic by the pipeline
+			issues = append(issues, workflowDiscoveryIssue(filepath.Join(projectsDir, dir.Name()), err))
+			continue
 		}
 		for _, f := range files {
 			if f.IsDir() && sessionUUIDRe.MatchString(f.Name()) {
-				refs = append(refs, discoverSubagents(root, filepath.Join(projectsDir, dir.Name(), f.Name()))...)
+				sessionDir := filepath.Join(projectsDir, dir.Name(), f.Name())
+				refs = append(refs, discoverSubagents(root, sessionDir)...)
+				workflowRefs, workflowIssues := discoverWorkflowSources(ctx, root, sessionDir)
+				refs = append(refs, workflowRefs...)
+				issues = append(issues, workflowIssues...)
 				continue
 			}
 			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
@@ -109,6 +116,12 @@ func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRe
 	}
 
 	refs = append(refs, discoverSidecars(root)...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(issues) != 0 {
+		return refs, &agent.IncompleteDiscovery{Issues: issues}
+	}
 	return refs, nil
 }
 

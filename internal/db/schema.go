@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 24
+const schemaVersion = 25
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -208,7 +208,7 @@ CREATE INDEX IF NOT EXISTS ` + IdxToolCallsFileWrites + `
 	ON tool_calls(file_path, session_id, message_seq, name, kind, input_json)
 	WHERE kind IN ('file_write', 'file_edit');
 
-` + sessionEventsSchema + `
+` + sessionEventsSchema + workflowSchema + `
 
 -- Artifacts stand alone; sessions attach via artifact_sessions with
 -- explicit relation + evidence.
@@ -517,6 +517,8 @@ CREATE TABLE IF NOT EXISTS user_annotations (
 // derivedTables lists every table ResetDerived drops, in an order that
 // respects foreign keys (children first). search_fts is handled separately.
 var derivedTables = []string{
+	"workflow_records",
+	"workflow_sources",
 	"scan_findings",
 	"scan_state",
 	"rollup_session_days",
@@ -687,6 +689,11 @@ var migrations = []migration{
 			}
 		}
 		return nil
+	},
+	// v25: source-owned workflow evidence, populated by normal discovery.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, workflowSchema)
+		return err
 	},
 }
 
