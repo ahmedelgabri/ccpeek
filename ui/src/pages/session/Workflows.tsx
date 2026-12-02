@@ -524,7 +524,8 @@ function AttemptPanel({
           <div key={ordinal} className="border-t border-edge px-3 py-2">
             <p className="mb-1 font-mono text-micro text-ink-faint">
               record {ordinal}
-              {rec?.callKey ? ` · ${rec.callKey}` : ""}
+              {rec?.callKey ? ` · ${rec.callKey}` : ""} · native JSON, not
+              secret-scanned
             </p>
             {full.isLoading && (
               <p className="font-mono text-meta text-ink-faint">
