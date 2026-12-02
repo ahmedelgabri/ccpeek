@@ -313,6 +313,10 @@ export interface WorkflowRecord {
   status?: string;
   model?: string;
   transcriptId?: string;
+  /** Snapshot-recorded attempt timing (epoch ms), on progress records. */
+  startedAt?: number;
+  lastProgressAt?: number;
+  durationMs?: number;
   raw?: unknown;
 }
 

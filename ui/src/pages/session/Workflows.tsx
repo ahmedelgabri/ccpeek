@@ -8,7 +8,7 @@ import {
   type WorkflowRecord,
   type WorkflowRun,
 } from "../../api";
-import { fullWhen, localClock } from "../../time";
+import { fmtDuration, fullWhen, localClock } from "../../time";
 import {
   CopyButton,
   EmptyNote,
@@ -457,6 +457,19 @@ function AttemptPanel({
         <span className="font-mono text-micro text-ink-faint">
           {attemptStatus(attempt)}
         </span>
+        {attempt.progress?.startedAt !== undefined && (
+          <span
+            className="font-mono text-micro text-ink-faint"
+            title={fullWhen(new Date(attempt.progress.startedAt).toISOString())}
+          >
+            started{" "}
+            {localClock(new Date(attempt.progress.startedAt).toISOString())}
+            {attempt.progress.lastProgressAt !== undefined &&
+              ` → last progress ${localClock(new Date(attempt.progress.lastProgressAt).toISOString())}`}
+            {attempt.progress.durationMs !== undefined &&
+              ` · ${fmtDuration(attempt.progress.durationMs)} recorded`}
+          </span>
+        )}
         <span className="ml-auto flex gap-2">
           {attempt.transcriptId && (
             <Link

@@ -22,6 +22,8 @@
       "agentId": "a0e2e000000001",
       "model": "synthetic-model",
       "state": "done",
+      "startedAt": 1701424805000,
+      "durationMs": 120000,
       "resultPreview": "synthetic result",
       "promptPreview": "Build the synthetic fixture."
     },

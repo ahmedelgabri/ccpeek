@@ -50,5 +50,7 @@ test.describe("workflows tab", () => {
     await expect(
       page.getByRole("link", { name: /open transcript/ }),
     ).toHaveAttribute("href", /agent-a0e2e000000001/);
+    // Snapshot-recorded timing surfaces on the attempt panel.
+    await expect(page.getByText(/started .*recorded/)).toBeVisible();
   });
 });

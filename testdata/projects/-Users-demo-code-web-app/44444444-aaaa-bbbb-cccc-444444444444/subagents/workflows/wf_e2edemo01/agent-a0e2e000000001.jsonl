@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2025-05-18T16:31:00Z","uuid":"wf01a","message":{"role":"user","content":"Build the synthetic fixture."},"sessionId":"agent-a0e2e000000001","cwd":"/Users/demo/code/web-app"}
+{"type":"assistant","timestamp":"2025-05-18T16:31:12Z","uuid":"wf01b","message":{"role":"assistant","content":[{"type":"text","text":"Synthetic build attempt finished."}]},"sessionId":"agent-a0e2e000000001"}

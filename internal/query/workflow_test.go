@@ -173,8 +173,22 @@ func TestWorkflowDetail(t *testing.T) {
 		t.Error("raw leaked without full=true")
 	}
 	meta := detail.Sources[2]
-	if meta.AttemptID != "a1" || meta.Records[0].TranscriptID != "agent-a1" {
+	// agent-a1 has no indexed transcript, so its convention-derived
+	// transcript id must not surface as a link (it would 404).
+	if meta.AttemptID != "a1" || meta.Records[0].TranscriptID != "" {
 		t.Errorf("metadata view = %+v", meta)
+	}
+	// Once the transcript session is indexed, the same id resolves.
+	if _, err := store.DB().Exec(
+		`INSERT INTO sessions (agent_id, external_id) SELECT id, 'agent-a1' FROM agents WHERE slug = 'claude-code'`); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1", WorkflowOptions{})
+	if err != nil {
+		t.Fatalf("Workflow relink: %v", err)
+	}
+	if linked.Sources[2].Records[0].TranscriptID != "agent-a1" {
+		t.Errorf("transcript link = %+v", linked.Sources[2].Records[0])
 	}
 
 	full, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1", WorkflowOptions{Full: true})

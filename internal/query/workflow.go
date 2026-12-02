@@ -186,6 +186,99 @@ func (s *Service) snapshotExtras(ctx context.Context, sourceID int64) (string, m
 	return snap.Summary, details, nil
 }
 
+// progressTiming fills StartedAt/DurationMs on a snapshot source's
+// progress records from their retained raw JSON. The fields have no
+// record column, and full=true stays opt-in for the whole payload.
+func (s *Service) progressTiming(ctx context.Context, sourceID int64, view *WorkflowSourceView) error {
+	byOrdinal := map[int]*WorkflowRecord{}
+	for i := range view.Records {
+		if view.Records[i].Kind == "progress" {
+			byOrdinal[view.Records[i].Ordinal] = &view.Records[i]
+		}
+	}
+	if len(byOrdinal) == 0 {
+		return nil
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx,
+		`SELECT ordinal, raw_json FROM workflow_records WHERE source_id = ? AND kind = 'progress'`, sourceID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ordinal int
+		var raw string
+		if err := rows.Scan(&ordinal, &raw); err != nil {
+			return err
+		}
+		rec, ok := byOrdinal[ordinal]
+		if !ok {
+			continue
+		}
+		var p struct {
+			StartedAt      *int64 `json:"startedAt"`
+			LastProgressAt *int64 `json:"lastProgressAt"`
+			DurationMs     *int64 `json:"durationMs"`
+		}
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		rec.StartedAt, rec.LastProgressAt, rec.DurationMs = p.StartedAt, p.LastProgressAt, p.DurationMs
+	}
+	return rows.Err()
+}
+
+// filterResolvableTranscripts clears TranscriptID on records whose
+// transcript session is not indexed for this agent. This is a display
+// link check, not an identity join: workflow evidence stays keyed on
+// agent + parent session external id and survives transcript absence.
+func (s *Service) filterResolvableTranscripts(ctx context.Context, agentSlug string, detail *WorkflowDetail) error {
+	set := map[string]bool{}
+	for _, view := range detail.Sources {
+		for _, rec := range view.Records {
+			if rec.TranscriptID != "" {
+				set[rec.TranscriptID] = true
+			}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	ids := make([]any, 0, len(set))
+	for id := range set {
+		ids = append(ids, id)
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx,
+		`SELECT external_id FROM sessions WHERE agent_id = (SELECT id FROM agents WHERE slug = ?) AND external_id IN (`+placeholders(len(ids))+`)`,
+		append([]any{agentSlug}, ids...)...)
+	if err != nil {
+		return err
+	}
+	found := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		found[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for si := range detail.Sources {
+		for ri := range detail.Sources[si].Records {
+			rec := &detail.Sources[si].Records[ri]
+			if rec.TranscriptID != "" && !found[rec.TranscriptID] {
+				rec.TranscriptID = ""
+			}
+		}
+	}
+	return nil
+}
+
 // SessionWorkflows is the `workflows` op: every observed run of one parent
 // session, freshest observation first.
 func (s *Service) SessionWorkflows(ctx context.Context, agentSlug, sessionExternalID string, f WorkflowsFilter) ([]WorkflowRun, error) {
@@ -260,6 +353,13 @@ type WorkflowRecord struct {
 	Status       string `json:"status,omitempty"`
 	Model        string `json:"model,omitempty"`
 	TranscriptID string `json:"transcriptId,omitempty"`
+	// StartedAt, LastProgressAt and DurationMs are the snapshot's
+	// recorded timing for progress records (epoch milliseconds),
+	// extracted from retained raw JSON. Journals record no times;
+	// these are evidence, not inferred durations.
+	StartedAt      *int64 `json:"startedAt,omitempty"`
+	LastProgressAt *int64 `json:"lastProgressAt,omitempty"`
+	DurationMs     *int64 `json:"durationMs,omitempty"`
 	// Raw is the native JSON, present only when the caller passes full.
 	// It is verbatim retained evidence, not secret-scanned content.
 	Raw json.RawMessage `json:"raw,omitempty"`
@@ -365,8 +465,20 @@ func (s *Service) Workflow(ctx context.Context, agentSlug, sessionExternalID, ru
 			return nil, err
 		}
 		rows.Close()
+		if src.kind == "snapshot" {
+			if err := s.progressTiming(ctx, src.id, &view); err != nil {
+				return nil, err
+			}
+		}
 		view.Truncated = len(view.Records) < view.Total
 		detail.Sources = append(detail.Sources, view)
+	}
+	// transcriptId means "a transcript session exists at this link", not
+	// merely "the agent-<id> naming convention applies". Journal evidence
+	// regularly outlives or precedes transcripts; surfacing a dead id as
+	// a link would 404 the reader.
+	if err := s.filterResolvableTranscripts(ctx, agentSlug, detail); err != nil {
+		return nil, err
 	}
 	// Declared phases come from the snapshot source's phase records —
 	// read in full regardless of the record cap, since a truncated record
