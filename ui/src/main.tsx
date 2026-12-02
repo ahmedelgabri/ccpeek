@@ -27,13 +27,28 @@ const queryClient = new QueryClient({
 const REFRESH_COALESCE_MS = 5000;
 let refreshTimer: number | undefined;
 
-const events = new EventSource("/api/v1/events");
-events.addEventListener("changed", () => {
+const invalidateActive = () => {
   if (refreshTimer !== undefined) return;
   refreshTimer = window.setTimeout(() => {
     refreshTimer = undefined;
     void queryClient.invalidateQueries({ refetchType: "active" });
   }, REFRESH_COALESCE_MS);
+};
+
+const events = new EventSource("/api/v1/events");
+// EventSource reconnects on its own, but "changed" events emitted while
+// the socket was down are never replayed. After a drop the next open is
+// a reconnect — invalidate once so views catch up with anything missed.
+let sseDropped = false;
+events.addEventListener("changed", invalidateActive);
+events.addEventListener("error", () => {
+  if (events.readyState !== EventSource.CLOSED) sseDropped = true;
+});
+events.addEventListener("open", () => {
+  if (sseDropped) {
+    sseDropped = false;
+    invalidateActive();
+  }
 });
 
 createRoot(document.getElementById("root")!).render(

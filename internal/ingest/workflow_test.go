@@ -210,3 +210,29 @@ func TestWorkflowWatchMetadataOnlyChange(t *testing.T) {
 		t.Fatalf("watch changes=%d err=%v", changes, err)
 	}
 }
+
+// The live-following path: a journal append picked up by a watch pass
+// persists the new record and reports a change — the same signal the
+// server broadcasts as an SSE invalidation.
+func TestWorkflowWatchJournalAppend(t *testing.T) {
+	runner, store := newRunner(t)
+	root := t.TempDir()
+	_, journal, _ := seedWorkflow(t, root)
+	opts := isolatedOptions(root)
+	if _, err := runner.Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	before := queryInt(t, store, `SELECT COUNT(*) FROM workflow_records`)
+	appendTo(t, journal, "{\"type\":\"result\",\"key\":\"late\",\"agentId\":\"late\",\"result\":\"done\"}\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	changes := 0
+	err := runner.poll(ctx, opts, pollTimings{idle: time.Millisecond, fast: time.Millisecond, hotFor: time.Second, debounce: time.Millisecond}, func(report *Report) {
+		changes++
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) || changes != 1 ||
+		queryInt(t, store, `SELECT COUNT(*) FROM workflow_records`) != before+1 {
+		t.Fatalf("watch changes=%d err=%v", changes, err)
+	}
+}
