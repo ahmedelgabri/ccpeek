@@ -1,0 +1,17 @@
+{"type":"launched"}
+{"type":"started","key":"v2:1111111111111111111111111111111111111111111111111111111111111111","agentId":"a0000000000000001","label":"writer:one","phase":"Write"}
+{"type":"started","key":"v2:2222222222222222222222222222222222222222222222222222222222222222","agentId":"a0000000000000002","label":"writer:two","phase":"Write"}
+{"type":"started","key":"v2:3333333333333333333333333333333333333333333333333333333333333333","agentId":"a0000000000000003","label":"writer:three","phase":"Write"}
+{"type":"result","key":"v2:1111111111111111111111111111111111111111111111111111111111111111","agentId":"a0000000000000001","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}
+{"type":"result","key":"v2:2222222222222222222222222222222222222222222222222222222222222222","agentId":"a0000000000000002","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}
+{"type":"result","key":"v2:3333333333333333333333333333333333333333333333333333333333333333","agentId":"a0000000000000003","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}
+{"type":"started","key":"v2:4444444444444444444444444444444444444444444444444444444444444444","agentId":"a0000000000000004","label":"integrator","phase":"Integrate"}
+{"type":"result","key":"v2:4444444444444444444444444444444444444444444444444444444444444444","agentId":"a0000000000000004","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}
+{"type":"started","key":"v2:5555555555555555555555555555555555555555555555555555555555555555","agentId":"a0000000000000005","label":"review:complete","phase":"Review"}
+{"type":"started","key":"v2:6666666666666666666666666666666666666666666666666666666666666666","agentId":"a0000000000000006","label":"review:fault","phase":"Review"}
+{"type":"started","key":"v2:5555555555555555555555555555555555555555555555555555555555555555","agentId":"a0000000000000007","label":"review:complete","phase":"Review"}
+{"type":"started","key":"v2:6666666666666666666666666666666666666666666666666666666666666666","agentId":"a0000000000000008","label":"review:fault","phase":"Review"}
+{"type":"result","key":"v2:5555555555555555555555555555555555555555555555555555555555555555","agentId":"a0000000000000007","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}
+{"type":"result","key":"v2:6666666666666666666666666666666666666666666666666666666666666666","agentId":"a0000000000000008","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}
+{"type":"started","key":"v2:7777777777777777777777777777777777777777777777777777777777777777","agentId":"a0000000000000009","label":"fixer","phase":"Fix"}
+{"type":"result","key":"v2:7777777777777777777777777777777777777777777777777777777777777777","agentId":"a0000000000000009","result":{"summary":"Synthetic result","findings":[]},"sessionId":"synthetic-parent-session","toolsUsed":["Read"],"remoteControlDeviceReport":false}

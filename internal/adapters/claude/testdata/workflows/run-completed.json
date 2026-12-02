@@ -1,0 +1,189 @@
+{
+  "runId": "wf_synthetic-001",
+  "timestamp": "2023-11-14T22:14:00.000Z",
+  "taskId": "synthetic-task",
+  "script": "export const meta = { name: \"synthetic-workflow\", phases: [{ title: \"Write\" }, { title: \"Integrate\" }, { title: \"Review\" }, { title: \"Fix\" }] };\nexport default async function () { return { summary: \"Synthetic example\" }; }\n",
+  "scriptPath": "/synthetic/session/workflows/scripts/synthetic.js",
+  "result": {
+    "summary": "Synthetic example",
+    "findings": []
+  },
+  "agentCount": 7,
+  "logs": [
+    "Synthetic log"
+  ],
+  "durationMs": 20000,
+  "summary": "Synthetic workflow result",
+  "workflowName": "synthetic-workflow",
+  "status": "completed",
+  "startTime": 1700000000000,
+  "phases": [
+    {
+      "title": "Write",
+      "detail": "Synthetic write phase"
+    },
+    {
+      "title": "Integrate",
+      "detail": "Synthetic integrate phase"
+    },
+    {
+      "title": "Review",
+      "detail": "Synthetic review phase"
+    },
+    {
+      "title": "Fix",
+      "detail": "Synthetic fix phase"
+    }
+  ],
+  "defaultModel": "synthetic-model",
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 0,
+      "title": "Write"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 0,
+      "label": "writer:one",
+      "phaseIndex": 0,
+      "phaseTitle": "Write",
+      "agentId": "a0000000000000001",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000000000,
+      "lastProgressAt": 1700000010000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "cached": true
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "writer:two",
+      "phaseIndex": 0,
+      "phaseTitle": "Write",
+      "agentId": "a0000000000000002",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000001000,
+      "lastProgressAt": 1700000011000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "cached": true
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "writer:three",
+      "phaseIndex": 0,
+      "phaseTitle": "Write",
+      "agentId": "a0000000000000003",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000002000,
+      "lastProgressAt": 1700000012000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "cached": true
+    },
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Integrate"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "integrator",
+      "phaseIndex": 1,
+      "phaseTitle": "Integrate",
+      "agentId": "a0000000000000004",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000003000,
+      "lastProgressAt": 1700000013000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "cached": true
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "review:complete",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "a0000000000000007",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000004000,
+      "lastProgressAt": 1700000014000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "queuedAt": 1700000004000,
+      "attempt": 1,
+      "lastToolName": "Read",
+      "lastToolSummary": "Read fixture.txt",
+      "promptFramed": true,
+      "tokens": 100,
+      "toolCalls": 1,
+      "durationMs": 10000
+    },
+    {
+      "type": "workflow_agent",
+      "index": 5,
+      "label": "review:fault",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "a0000000000000008",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000005000,
+      "lastProgressAt": 1700000015000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "queuedAt": 1700000005000,
+      "attempt": 1,
+      "lastToolName": "Read",
+      "lastToolSummary": "Read fixture.txt",
+      "promptFramed": true,
+      "tokens": 100,
+      "toolCalls": 1,
+      "durationMs": 10000
+    },
+    {
+      "type": "workflow_phase",
+      "index": 3,
+      "title": "Fix"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 6,
+      "label": "fixer",
+      "phaseIndex": 3,
+      "phaseTitle": "Fix",
+      "agentId": "a0000000000000009",
+      "model": "synthetic-model",
+      "state": "done",
+      "startedAt": 1700000006000,
+      "lastProgressAt": 1700000016000,
+      "resultPreview": "Synthetic result",
+      "promptPreview": "Review the synthetic fixture.",
+      "queuedAt": 1700000006000,
+      "attempt": 1,
+      "lastToolName": "Read",
+      "lastToolSummary": "Read fixture.txt",
+      "promptFramed": true,
+      "tokens": 100,
+      "toolCalls": 1,
+      "durationMs": 10000
+    }
+  ],
+  "totalTokens": 300,
+  "totalToolCalls": 3
+}

@@ -31,6 +31,11 @@ update-pricing:
 dev: ui
     go run -tags withui ./cmd/ccpeek --open --watch
 
+# Isolated workflow-inspector checkout: fixtures by default, real history opt-in.
+# Each mode has its own archive and binary under .workflow-dev/.
+workflow-dev mode="fixtures" port="14322": ui
+    bash scripts/workflow-dev.sh "{{mode}}" "{{port}}"
+
 # The static checks run TWICE: untagged for the API-only variant that a
 # plain `go build`/`go install` produces, and with withui for the variant
 # every release path actually ships. Only the tagged pass compiles

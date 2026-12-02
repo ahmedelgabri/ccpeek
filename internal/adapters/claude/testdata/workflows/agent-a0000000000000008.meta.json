@@ -1,0 +1,12 @@
+{
+  "agentType": "general-purpose",
+  "isBuiltIn": true,
+  "description": "Synthetic reviewer",
+  "workflowPhase": "Review",
+  "spawnDepth": 1,
+  "requestShape": "synthetic",
+  "requestNonInteractive": true,
+  "model": "synthetic-model",
+  "pickedEffortModel": "synthetic-model",
+  "inWorkflowRun": true
+}
