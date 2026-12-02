@@ -273,6 +273,71 @@ export interface UsageRow {
   unpricedTokenTypes?: TokenTotals;
 }
 
+// Workflow reads mirror the cp4 ops. Fields stay empty where the native
+// sources never evidenced them — the UI must not dress up absence.
+export interface WorkflowRun {
+  runId: string;
+  name?: string;
+  // Recorded human description from the snapshot's summary field.
+  summary?: string;
+  status?: string;
+  model?: string;
+  phases?: string[];
+  attempts?: string[];
+  /** Source kinds present: snapshot, journal, metadata. */
+  kinds: string[];
+  /** At least one source's last observation was incomplete. */
+  partial?: boolean;
+  /** Freshest indexing observation — never a native event time. */
+  indexedAt: string;
+}
+
+export interface WorkflowPhase {
+  index: number;
+  title: string;
+  detail?: string;
+}
+
+// WorkflowRecord is one retained occurrence: equal callKeys stay separate
+// records. raw is present only when the caller asked for full.
+export interface WorkflowRecord {
+  ordinal: number;
+  kind: string;
+  line?: number;
+  offset?: number;
+  attemptId?: string;
+  callKey?: string;
+  phaseTitle?: string;
+  phaseIndex?: number;
+  label?: string;
+  status?: string;
+  model?: string;
+  transcriptId?: string;
+  raw?: unknown;
+}
+
+export interface WorkflowSourceView {
+  kind: string;
+  attemptId?: string;
+  partial?: boolean;
+  indexedAt: string;
+  sourcePath: string;
+  total: number;
+  truncated?: boolean;
+  records: WorkflowRecord[];
+}
+
+export interface WorkflowDetail {
+  runId: string;
+  parentSessionId: string;
+  name?: string;
+  summary?: string;
+  status?: string;
+  model?: string;
+  phases?: WorkflowPhase[];
+  sources: WorkflowSourceView[];
+}
+
 export interface SearchHit {
   docType: string;
   agent: string;
@@ -437,6 +502,15 @@ export const api = {
 
   sessionContext: (agent: string, id: string) =>
     get<SessionContext>(`/sessions/${agent}/${id}/context`),
+
+  sessionWorkflows: (agent: string, id: string) =>
+    get<WorkflowRun[]>(`/sessions/${agent}/${id}/workflows`),
+
+  sessionWorkflow: (agent: string, id: string, run: string, full = false) =>
+    get<WorkflowDetail>(
+      `/sessions/${agent}/${id}/workflows/${encodeURIComponent(run)}`,
+      { full: full ? "1" : "" },
+    ),
 
   sessionEvents: (
     f: InsightFilters & {

@@ -505,9 +505,20 @@ const routeTree = rootRoute.addChildren([
     component: SessionDetailPage,
     validateSearch: (s: Record<string, unknown>) => {
       // "transcript" is the default tab and stays out of the URL.
-      const { tab } = pickStrings(s, ["tab"]);
-      const out: { tab?: string; seq?: number } = {};
+      const { tab, run, attempt } = pickStrings(s, [
+        "tab",
+        "run",
+        "attempt",
+      ]);
+      const out: {
+        tab?: string;
+        seq?: number;
+        run?: string;
+        attempt?: string;
+      } = {};
       if (tab !== undefined && tab !== "transcript") out.tab = tab;
+      if (run !== undefined) out.run = run;
+      if (attempt !== undefined) out.attempt = attempt;
       if (
         typeof s.seq === "number" &&
         Number.isSafeInteger(s.seq) &&

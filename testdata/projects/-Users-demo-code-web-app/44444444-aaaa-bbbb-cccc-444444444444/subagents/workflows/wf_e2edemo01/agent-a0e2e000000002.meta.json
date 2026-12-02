@@ -1,0 +1,7 @@
+{
+  "agentType": "checker",
+  "description": "synthetic check attempt",
+  "workflowPhase": "Check",
+  "model": "synthetic-model",
+  "inWorkflowRun": true
+}

@@ -1,0 +1,42 @@
+{
+  "runId": "wf_e2edemo01",
+  "timestamp": "2023-12-01T10:00:00.000Z",
+  "taskId": "e2e-demo-task",
+  "workflowName": "demo-pipeline",
+  "summary": "Synthetic two-phase pipeline for e2e coverage",
+  "status": "completed",
+  "startTime": 1701424800000,
+  "phases": [
+    { "title": "Build", "detail": "synthetic build phase" },
+    { "title": "Check", "detail": "synthetic check phase" }
+  ],
+  "defaultModel": "synthetic-model",
+  "workflowProgress": [
+    { "type": "workflow_phase", "index": 0, "title": "Build" },
+    {
+      "type": "workflow_agent",
+      "index": 0,
+      "label": "builder",
+      "phaseIndex": 0,
+      "phaseTitle": "Build",
+      "agentId": "a0e2e000000001",
+      "model": "synthetic-model",
+      "state": "done",
+      "resultPreview": "synthetic result",
+      "promptPreview": "Build the synthetic fixture."
+    },
+    { "type": "workflow_phase", "index": 1, "title": "Check" },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "checker",
+      "phaseIndex": 1,
+      "phaseTitle": "Check",
+      "agentId": "a0e2e000000002",
+      "model": "synthetic-model",
+      "state": "done",
+      "resultPreview": "synthetic result",
+      "promptPreview": "Check the synthetic build."
+    }
+  ]
+}

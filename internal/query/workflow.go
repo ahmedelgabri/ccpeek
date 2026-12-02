@@ -24,6 +24,10 @@ import (
 type WorkflowRun struct {
 	RunID    string   `json:"runId"`
 	Name     string   `json:"name,omitempty"`
+	// Summary is the run's recorded human description (the snapshot's
+	// summary field), extracted from retained raw JSON — never parsed
+	// out of the workflow script.
+	Summary  string   `json:"summary,omitempty"`
 	Status   string   `json:"status,omitempty"`
 	Model    string   `json:"model,omitempty"`
 	Phases   []string `json:"phases,omitempty"`
@@ -135,8 +139,51 @@ func (s *Service) runFacts(ctx context.Context, sources []*workflowSourceRow, ru
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if snapshotSource >= 0 {
+		var err error
+		if run.Summary, _, err = s.snapshotExtras(ctx, snapshotSource); err != nil {
+			return err
+		}
+	}
 	run.Attempts = sortedKeys(attempts)
 	return nil
+}
+
+// snapshotExtras reads descriptive text that lives only in the retained
+// raw snapshot — the run summary and each phase's detail — so the UI can
+// name runs and phases without parsing the workflow script. A missing
+// record or unparseable raw is absent evidence, not a read error.
+func (s *Service) snapshotExtras(ctx context.Context, sourceID int64) (string, map[string]string, error) {
+	var raw string
+	err := s.store.ReadDB().QueryRowContext(ctx,
+		`SELECT raw_json FROM workflow_records WHERE source_id = ? AND kind = 'snapshot' ORDER BY ordinal LIMIT 1`,
+		sourceID).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	var snap struct {
+		Summary string `json:"summary"`
+		Phases  []struct {
+			Title  string `json:"title"`
+			Detail string `json:"detail"`
+		} `json:"phases"`
+	}
+	if json.Unmarshal([]byte(raw), &snap) != nil {
+		return "", nil, nil
+	}
+	var details map[string]string
+	for _, p := range snap.Phases {
+		if p.Detail != "" {
+			if details == nil {
+				details = map[string]string{}
+			}
+			details[p.Title] = p.Detail
+		}
+	}
+	return snap.Summary, details, nil
 }
 
 // SessionWorkflows is the `workflows` op: every observed run of one parent
@@ -192,6 +239,9 @@ func (s *Service) SessionWorkflows(ctx context.Context, agentSlug, sessionExtern
 type WorkflowPhase struct {
 	Index int    `json:"index"`
 	Title string `json:"title"`
+	// Detail is the declared description of the phase, kept in the raw
+	// snapshot rather than a record column.
+	Detail string `json:"detail,omitempty"`
 }
 
 // WorkflowRecord is one retained occurrence in the `workflow` op. Ordinal,
@@ -236,6 +286,7 @@ type WorkflowDetail struct {
 	RunID           string               `json:"runId"`
 	ParentSessionID string               `json:"parentSessionId"`
 	Name            string               `json:"name,omitempty"`
+	Summary         string               `json:"summary,omitempty"`
 	Status          string               `json:"status,omitempty"`
 	Model           string               `json:"model,omitempty"`
 	Phases          []WorkflowPhase      `json:"phases,omitempty"`
@@ -332,6 +383,16 @@ func (s *Service) Workflow(ctx context.Context, agentSlug, sessionExternalID, ru
 			src.id).Scan(&detail.Name, &detail.Status, &detail.Model); err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
+		summary, details, err := s.snapshotExtras(ctx, src.id)
+		if err != nil {
+			return nil, err
+		}
+		detail.Summary = summary
+		defer func() {
+			for i := range detail.Phases {
+				detail.Phases[i].Detail = details[detail.Phases[i].Title]
+			}
+		}()
 		prows, err := s.store.ReadDB().QueryContext(ctx,
 			`SELECT phase_index, phase_title FROM workflow_records WHERE source_id = ? AND kind = 'phase' ORDER BY ordinal`, src.id)
 		if err != nil {
