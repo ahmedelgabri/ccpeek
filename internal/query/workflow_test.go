@@ -129,6 +129,47 @@ func TestSessionWorkflows(t *testing.T) {
 	}
 }
 
+// Two sources of one run can hold the same ordinal for the same attempt.
+// A record is identified by (source, ordinal): the source filter must
+// return each source's own payload, never the other's.
+func TestWorkflowRecordIdentityIsSourceScoped(t *testing.T) {
+	store, table := newStore(t)
+	svc := New(store, table)
+	journal := func(path, marker string) canon.WorkflowSource {
+		return canon.WorkflowSource{
+			Agent: "claude-code", RootPath: "/r", SourcePath: path,
+			ParentSessionExternalID: "parent-1", RunID: "wf_1", Kind: "journal",
+			Records: []canon.WorkflowRecord{
+				{Ordinal: 3, Kind: "result", AttemptID: "a1", Raw: json.RawMessage(`{"from":"` + marker + `"}`)},
+			},
+		}
+	}
+	writeWorkflowSources(t, svc, journal("/r/one/journal.jsonl", "one"), journal("/r/two/journal.jsonl", "two"))
+	ctx := context.Background()
+	detail, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1", WorkflowOptions{})
+	if err != nil || len(detail.Sources) != 2 {
+		t.Fatalf("detail = %+v %v", detail, err)
+	}
+	for _, src := range detail.Sources {
+		got, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1",
+			WorkflowOptions{SourceID: src.SourceID, From: 3, Limit: 1, Full: true})
+		if err != nil || len(got.Sources) != 1 || len(got.Sources[0].Records) != 1 {
+			t.Fatalf("source %d read = %+v %v", src.SourceID, got, err)
+		}
+		want := `{"from":"one"}`
+		if src.SourcePath == "/r/two/journal.jsonl" {
+			want = `{"from":"two"}`
+		}
+		if raw := string(got.Sources[0].Records[0].Raw); raw != want {
+			t.Errorf("source %s returned %s, want %s", src.SourcePath, raw, want)
+		}
+	}
+	// Both occurrences count toward the attempt; neither is merged away.
+	if len(detail.Attempts) != 1 || detail.Attempts[0].Results != 2 {
+		t.Fatalf("attempts = %+v", detail.Attempts)
+	}
+}
+
 func TestSessionWorkflowsValidation(t *testing.T) {
 	store, table := newStore(t)
 	svc := New(store, table)
@@ -177,6 +218,26 @@ func TestWorkflowDetail(t *testing.T) {
 	// transcript id must not surface as a link (it would 404).
 	if meta.AttemptID != "a1" || meta.Records[0].TranscriptID != "" {
 		t.Errorf("metadata view = %+v", meta)
+	}
+	// The attempt filter keeps only that attempt's rows in shared sources,
+	// keeps its own metadata source, and drops sources with no match.
+	only, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1", WorkflowOptions{AttemptID: "a2"})
+	if err != nil {
+		t.Fatalf("Workflow attempt filter: %v", err)
+	}
+	if len(only.Sources) != 1 || only.Sources[0].Kind != "journal" || only.Sources[0].Total != 2 || len(only.Attempts) != 0 {
+		t.Fatalf("attempt-filtered view = %+v", only)
+	}
+	for _, rec := range only.Sources[0].Records {
+		if rec.AttemptID != "a2" {
+			t.Fatalf("foreign record in attempt view: %+v", rec)
+		}
+	}
+	if a1, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1", WorkflowOptions{AttemptID: "a1"}); err != nil || len(a1.Sources) != 2 {
+		t.Fatalf("a1 view should hold its journal rows and its metadata source: %+v %v", a1, err)
+	}
+	if _, err := svc.Workflow(ctx, "claude-code", "parent-1", "wf_1", WorkflowOptions{From: -1}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("negative from: %v", err)
 	}
 	// Once the transcript session is indexed, the same id resolves.
 	if _, err := store.DB().Exec(

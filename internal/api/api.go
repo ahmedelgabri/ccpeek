@@ -491,7 +491,10 @@ func (h *handlers) sessionWorkflows(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) sessionWorkflow(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
-	opts := query.WorkflowOptions{Full: p.Bool("full"), Limit: p.Int("limit")}
+	opts := query.WorkflowOptions{
+		Full: p.Bool("full"), Limit: p.Int("limit"), SourceID: int64(p.Int("source")),
+		AttemptID: p.Str("attempt"), From: p.Int("from_ordinal"),
+	}
 	if err := p.Err(); err != nil {
 		writeBadRequest(w, err)
 		return

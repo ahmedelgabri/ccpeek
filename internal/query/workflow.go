@@ -1,9 +1,11 @@
 package query
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 )
@@ -22,8 +24,8 @@ import (
 // stay empty when no snapshot evidences them — an absent name is recorded
 // absence, not an inferred state.
 type WorkflowRun struct {
-	RunID    string   `json:"runId"`
-	Name     string   `json:"name,omitempty"`
+	RunID string `json:"runId"`
+	Name  string `json:"name,omitempty"`
 	// Summary is the run's recorded human description (the snapshot's
 	// summary field), extracted from retained raw JSON — never parsed
 	// out of the workflow script.
@@ -241,6 +243,11 @@ func (s *Service) filterResolvableTranscripts(ctx context.Context, agentSlug str
 			}
 		}
 	}
+	for _, a := range detail.Attempts {
+		if a.TranscriptID != "" {
+			set[a.TranscriptID] = true
+		}
+	}
 	if len(set) == 0 {
 		return nil
 	}
@@ -276,7 +283,89 @@ func (s *Service) filterResolvableTranscripts(ctx context.Context, agentSlug str
 			}
 		}
 	}
+	for i := range detail.Attempts {
+		if !found[detail.Attempts[i].TranscriptID] {
+			detail.Attempts[i].TranscriptID = ""
+		}
+	}
 	return nil
+}
+
+// workflowAttempts aggregates every stored record of a run by attempt id,
+// uncapped. Descriptive fields take the first non-empty value in source
+// order (snapshot, journal, metadata), matching the record view. Attempts
+// are ordered by first journal occurrence, then snapshot progress order.
+func (s *Service) workflowAttempts(ctx context.Context, sources []*workflowSourceRow) ([]WorkflowAttempt, error) {
+	ids := make([]any, len(sources))
+	for i, src := range sources {
+		ids[i] = src.id
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
+		SELECT ws.kind, COALESCE(NULLIF(r.attempt_id, ''), ws.attempt_id), r.kind, r.ordinal,
+		       r.phase_title, r.label, r.status, r.model, r.transcript_external_id,
+		       CASE r.kind WHEN 'progress' THEN r.raw_json ELSE '' END
+		FROM workflow_records r JOIN workflow_sources ws ON ws.id = r.source_id
+		WHERE r.source_id IN (`+placeholders(len(ids))+`)
+		ORDER BY CASE ws.kind WHEN 'snapshot' THEN 0 WHEN 'journal' THEN 1 ELSE 2 END, ws.id, r.ordinal`, ids...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type order struct{ journal, progress int }
+	byID := map[string]*WorkflowAttempt{}
+	rank := map[string]*order{}
+	var list []*WorkflowAttempt
+	for rows.Next() {
+		var srcKind, id, kind, phase, label, status, model, transcript, raw string
+		var ordinal int
+		if err := rows.Scan(&srcKind, &id, &kind, &ordinal, &phase, &label, &status, &model, &transcript, &raw); err != nil {
+			return nil, err
+		}
+		if id == "" {
+			continue
+		}
+		a, ok := byID[id]
+		if !ok {
+			a = &WorkflowAttempt{ID: id}
+			byID[id], rank[id] = a, &order{math.MaxInt, math.MaxInt}
+			list = append(list, a)
+		}
+		a.PhaseTitle = cmp.Or(a.PhaseTitle, phase)
+		a.Label = cmp.Or(a.Label, label)
+		a.Model = cmp.Or(a.Model, model)
+		a.TranscriptID = cmp.Or(a.TranscriptID, transcript)
+		switch {
+		case srcKind == "journal":
+			a.Events++
+			if kind == "result" {
+				a.Results++
+			}
+			rank[id].journal = min(rank[id].journal, ordinal)
+		case kind == "progress":
+			a.Status = cmp.Or(a.Status, status)
+			rank[id].progress = min(rank[id].progress, ordinal)
+			var p struct {
+				StartedAt      *int64 `json:"startedAt"`
+				LastProgressAt *int64 `json:"lastProgressAt"`
+				DurationMs     *int64 `json:"durationMs"`
+			}
+			if a.StartedAt == nil && json.Unmarshal([]byte(raw), &p) == nil {
+				a.StartedAt, a.LastProgressAt, a.DurationMs = p.StartedAt, p.LastProgressAt, p.DurationMs
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(list, func(x, y *WorkflowAttempt) int {
+		rx, ry := rank[x.ID], rank[y.ID]
+		return cmp.Or(cmp.Compare(rx.journal, ry.journal), cmp.Compare(rx.progress, ry.progress), strings.Compare(x.ID, y.ID))
+	})
+	out := make([]WorkflowAttempt, len(list))
+	for i, a := range list {
+		out[i] = *a
+	}
+	return out, nil
 }
 
 // SessionWorkflows is the `workflows` op: every observed run of one parent
@@ -315,11 +404,10 @@ func (s *Service) SessionWorkflows(ctx context.Context, agentSlug, sessionExtern
 		runs = append(runs, run)
 	}
 	sortRuns(runs)
-	end := len(runs)
-	if f.Offset+f.Limit < end {
-		end = f.Offset + f.Limit
-	}
-	page := runs[min(f.Offset, len(runs)):end]
+	// Bound the page without adding offset+limit: any non-negative int is
+	// a valid offset, and the sum overflows near MaxInt.
+	start := min(f.Offset, len(runs))
+	page := runs[start : start+min(f.Limit, len(runs)-start)]
 	for i := range page {
 		if err := s.runFacts(ctx, byRun[page[i].RunID], &page[i]); err != nil {
 			return nil, err
@@ -366,22 +454,50 @@ type WorkflowRecord struct {
 }
 
 // WorkflowSourceView is one source of a run in the `workflow` op, with its
-// records capped at the op's record limit.
+// records paged at the op's record limit.
 type WorkflowSourceView struct {
+	// SourceID is the archive's stable id for the source: the cursor key
+	// for paging its records and the identity raw disclosure must use,
+	// since ordinals repeat across sources.
+	SourceID   int64  `json:"sourceId"`
 	Kind       string `json:"kind"`
 	AttemptID  string `json:"attemptId,omitempty"`
 	Partial    bool   `json:"partial,omitempty"`
 	IndexedAt  string `json:"indexedAt"`
 	SourcePath string `json:"sourcePath"`
-	// Total is the source's stored record count; Records holds at most the
-	// op limit, in ordinal order, and Truncated marks the difference.
+	// Total is the source's stored record count under the request's
+	// attempt filter. Records holds one page in ordinal order from the
+	// requested cursor; when more follow, Truncated is set and NextFrom
+	// is the ordinal to pass as from for the next page.
 	Total     int              `json:"total"`
 	Truncated bool             `json:"truncated,omitempty"`
+	NextFrom  *int             `json:"nextFrom,omitempty"`
 	Records   []WorkflowRecord `json:"records"`
 }
 
-// WorkflowDetail is the `workflow` op: one run with its declared phases and
-// every source's bounded records.
+// WorkflowAttempt summarizes one attempt id from ALL its stored records,
+// independent of any record page: status words derive from these counts,
+// so a capped page can never turn a recorded result into "no result".
+type WorkflowAttempt struct {
+	ID           string `json:"id"`
+	PhaseTitle   string `json:"phaseTitle,omitempty"`
+	Label        string `json:"label,omitempty"`
+	Model        string `json:"model,omitempty"`
+	TranscriptID string `json:"transcriptId,omitempty"`
+	// Status is the snapshot progress state recorded for the attempt.
+	Status string `json:"status,omitempty"`
+	// Events counts the attempt's journal occurrences; Results counts
+	// those of kind result.
+	Events  int `json:"events"`
+	Results int `json:"results"`
+	// Recorded snapshot timing (epoch ms), when the snapshot carries it.
+	StartedAt      *int64 `json:"startedAt,omitempty"`
+	LastProgressAt *int64 `json:"lastProgressAt,omitempty"`
+	DurationMs     *int64 `json:"durationMs,omitempty"`
+}
+
+// WorkflowDetail is the `workflow` op: one run with its declared phases,
+// uncapped attempt summaries, and every source's paged records.
 type WorkflowDetail struct {
 	RunID           string               `json:"runId"`
 	ParentSessionID string               `json:"parentSessionId"`
@@ -390,6 +506,7 @@ type WorkflowDetail struct {
 	Status          string               `json:"status,omitempty"`
 	Model           string               `json:"model,omitempty"`
 	Phases          []WorkflowPhase      `json:"phases,omitempty"`
+	Attempts        []WorkflowAttempt    `json:"attempts,omitempty"`
 	Sources         []WorkflowSourceView `json:"sources"`
 }
 
@@ -397,6 +514,15 @@ type WorkflowDetail struct {
 type WorkflowOptions struct {
 	Full  bool // include native raw JSON per record
 	Limit int  // max records returned per source
+	// SourceID restricts the read to one source of the run (0 = all).
+	SourceID int64
+	// AttemptID restricts records to one attempt; sources owned by
+	// another attempt are omitted, as are sources with no matching
+	// records. Attempt summaries are only computed for unfiltered reads.
+	AttemptID string
+	// From is the inclusive ordinal cursor; ordinals are non-negative,
+	// so 0 starts at the beginning.
+	From int
 }
 
 // Workflow returns one observed run. ErrNotFound when no source evidences
@@ -409,6 +535,9 @@ func (s *Service) Workflow(ctx context.Context, agentSlug, sessionExternalID, ru
 	if err := WorkflowRecordsLimit.apply(&opts.Limit); err != nil {
 		return nil, err
 	}
+	if opts.From < 0 || opts.SourceID < 0 {
+		return nil, badRequest("from and source must be non-negative")
+	}
 	byRun, _, err := s.workflowSources(ctx, agentSlug, sessionExternalID)
 	if err != nil {
 		return nil, err
@@ -417,23 +546,44 @@ func (s *Service) Workflow(ctx context.Context, agentSlug, sessionExternalID, ru
 	if !ok {
 		return nil, ErrNotFound
 	}
-	detail := &WorkflowDetail{RunID: runID, ParentSessionID: sessionExternalID}
-	snapshotSeen := false
+	detail := &WorkflowDetail{RunID: runID, ParentSessionID: sessionExternalID, Sources: []WorkflowSourceView{}}
+	snapshotSeen, sourceSeen := false, false
 	for _, src := range sources {
+		if opts.SourceID != 0 && src.id != opts.SourceID {
+			continue
+		}
+		sourceSeen = true
+		// An attempt filter skips sources another attempt owns and, in
+		// shared sources (journal, snapshot), keeps that attempt's rows.
+		where, args := `source_id = ?`, []any{src.id}
+		if opts.AttemptID != "" {
+			if src.attemptID != "" && src.attemptID != opts.AttemptID {
+				continue
+			}
+			if src.attemptID == "" {
+				where += ` AND attempt_id = ?`
+				args = append(args, opts.AttemptID)
+			}
+		}
 		view := WorkflowSourceView{
-			Kind: src.kind, AttemptID: src.attemptID, Partial: src.partial,
-			IndexedAt: src.indexedAt, SourcePath: src.sourcePath,
+			SourceID: src.id, Kind: src.kind, AttemptID: src.attemptID, Partial: src.partial,
+			IndexedAt: src.indexedAt, SourcePath: src.sourcePath, Records: []WorkflowRecord{},
 		}
 		if err := s.store.ReadDB().QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM workflow_records WHERE source_id = ?`, src.id).Scan(&view.Total); err != nil {
+			`SELECT COUNT(*) FROM workflow_records WHERE `+where, args...).Scan(&view.Total); err != nil {
 			return nil, err
+		}
+		if opts.AttemptID != "" && view.Total == 0 {
+			continue
 		}
 		cols := `ordinal,kind,line,byte_offset,attempt_id,call_key,phase_title,phase_index,label,status,model,transcript_external_id`
 		if opts.Full {
 			cols += `,raw_json`
 		}
+		// One extra row tells whether another page follows and where.
 		rows, err := s.store.ReadDB().QueryContext(ctx,
-			`SELECT `+cols+` FROM workflow_records WHERE source_id = ? ORDER BY ordinal LIMIT ?`, src.id, opts.Limit)
+			`SELECT `+cols+` FROM workflow_records WHERE `+where+` AND ordinal >= ? ORDER BY ordinal LIMIT ?`,
+			append(args, opts.From, opts.Limit+1)...)
 		if err != nil {
 			return nil, err
 		}
@@ -465,13 +615,25 @@ func (s *Service) Workflow(ctx context.Context, agentSlug, sessionExternalID, ru
 			return nil, err
 		}
 		rows.Close()
+		if len(view.Records) > opts.Limit {
+			next := view.Records[opts.Limit].Ordinal
+			view.NextFrom, view.Truncated = &next, true
+			view.Records = view.Records[:opts.Limit]
+		}
 		if src.kind == "snapshot" {
 			if err := s.progressTiming(ctx, src.id, &view); err != nil {
 				return nil, err
 			}
 		}
-		view.Truncated = len(view.Records) < view.Total
 		detail.Sources = append(detail.Sources, view)
+	}
+	if opts.SourceID != 0 && !sourceSeen {
+		return nil, ErrNotFound
+	}
+	if opts.SourceID == 0 && opts.AttemptID == "" {
+		if detail.Attempts, err = s.workflowAttempts(ctx, sources); err != nil {
+			return nil, err
+		}
 	}
 	// transcriptId means "a transcript session exists at this link", not
 	// merely "the agent-<id> naming convention applies". Journal evidence

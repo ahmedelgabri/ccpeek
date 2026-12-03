@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -221,6 +222,129 @@ func TestLimitPolicyIsDeclaredWhereItIsEnforced(t *testing.T) {
 		if !seen[name] {
 			t.Errorf("op %q lost its limit parameter", name)
 		}
+	}
+}
+
+// TestPaginationCursorsSurviveMaxInt: every op's offset/from accepts any
+// non-negative int, so bound arithmetic must not overflow. offset+limit
+// near MaxInt once panicked the workflows op even on an empty archive.
+func TestPaginationCursorsSurviveMaxInt(t *testing.T) {
+	ctx := context.Background()
+	for _, svc := range []*query.Service{newService(t), newWorkflowFixtureService(t)} {
+		for _, op := range Registry() {
+			for _, name := range []string{"offset", "from_seq", "from_ordinal"} {
+				if paramOf(op, name) == nil {
+					continue
+				}
+				a := argsFor(op, name, math.MaxInt)
+				if op.Name == "workflows" || op.Name == "workflow" {
+					a.Str["agent"], a.Str["id"], a.Str["run"] = "claude-code", workflowFixtureSession, workflowFixtureRun
+				}
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							t.Errorf("%s %s=MaxInt panicked: %v", op.Name, name, r)
+						}
+					}()
+					if _, _, err := op.Run(ctx, svc, a); err != nil &&
+						!errors.Is(err, query.ErrBadRequest) && !errors.Is(err, query.ErrNotFound) {
+						t.Errorf("%s %s=MaxInt: %v", op.Name, name, err)
+					}
+				}()
+			}
+		}
+	}
+}
+
+const (
+	workflowFixtureSession = "44444444-aaaa-bbbb-cccc-444444444444"
+	workflowFixtureRun     = "wf_e2edemo01"
+)
+
+// newWorkflowFixtureService ingests the e2e Claude corpus, which carries
+// one synthetic workflow run (snapshot, journal, metadata, transcript).
+func newWorkflowFixtureService(t *testing.T) *query.Service {
+	t.Helper()
+	store, table := openStore(t)
+	root, err := filepath.Abs("../../testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ingest.New(store, table, claude.New()).Run(context.Background(), ingest.Options{
+		ConfigRoots: map[canon.AgentSlug][]string{claude.Slug: {root}},
+		Getenv:      func(string) string { return "" },
+		Home:        "/nonexistent",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return query.New(store, table)
+}
+
+// TestWorkflowPagingThroughOps reads one run through the shared op the
+// way every transport does: list pages end cleanly, records continue via
+// source+from cursors, and attempt status counts ignore the page size.
+func TestWorkflowPagingThroughOps(t *testing.T) {
+	svc := newWorkflowFixtureService(t)
+	ctx := context.Background()
+	byName := map[string]Op{}
+	for _, op := range Registry() {
+		byName[op.Name] = op
+	}
+	args := func(ints map[string]int, strs map[string]string) Args {
+		a := Args{Str: map[string]string{"agent": "claude-code", "id": workflowFixtureSession, "run": workflowFixtureRun},
+			Int: ints, Bool: map[string]bool{}}
+		for k, v := range strs {
+			a.Str[k] = v
+		}
+		return a
+	}
+	out, _, err := byName["workflows"].Run(ctx, svc, args(map[string]int{"offset": 1}, nil))
+	if err != nil || len(out.([]query.WorkflowRun)) != 0 {
+		t.Fatalf("offset past the only run: %v %v", out, err)
+	}
+	out, _, err = byName["workflow"].Run(ctx, svc, args(map[string]int{"limit": 1}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := out.(*query.WorkflowDetail)
+	var journal query.WorkflowSourceView
+	for _, s := range detail.Sources {
+		if s.Kind == "journal" {
+			journal = s
+		}
+	}
+	if journal.SourceID == 0 || !journal.Truncated || journal.NextFrom == nil || len(journal.Records) != 1 {
+		t.Fatalf("journal first page = %+v", journal)
+	}
+	// Follow the cursor to the end; every stored record is reachable.
+	seen := len(journal.Records)
+	for next := journal.NextFrom; next != nil; {
+		out, _, err := byName["workflow"].Run(ctx, svc, args(
+			map[string]int{"limit": 1, "source": int(journal.SourceID), "from_ordinal": *next}, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := out.(*query.WorkflowDetail).Sources
+		if len(page) != 1 || page[0].SourceID != journal.SourceID {
+			t.Fatalf("source filter returned %+v", page)
+		}
+		seen += len(page[0].Records)
+		next = page[0].NextFrom
+	}
+	if seen != journal.Total {
+		t.Fatalf("cursor reached %d of %d records", seen, journal.Total)
+	}
+	// A one-record page cannot hide a recorded result: attempts are
+	// summarized from every stored record.
+	results := map[string]int{}
+	for _, a := range detail.Attempts {
+		results[a.ID] = a.Results
+	}
+	if results["a0e2e000000001"] != 1 || results["a0e2e000000002"] != 1 || results["a0e2e000000003"] != 0 {
+		t.Fatalf("attempt results = %v", results)
+	}
+	if _, _, err := byName["workflow"].Run(ctx, svc, args(map[string]int{"source": 1 << 40}, nil)); !errors.Is(err, query.ErrNotFound) {
+		t.Fatalf("foreign source: %v", err)
 	}
 }
 

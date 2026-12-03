@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   api,
   fmtCount,
-  type WorkflowDetail,
-  type WorkflowRecord,
-  type WorkflowRun,
+  type WorkflowAttempt,
+  type WorkflowSourceView,
 } from "../../api";
+import { LoadMore, usePagedList } from "../../paged";
 import { fmtDuration, fullWhen, localClock } from "../../time";
 import {
   CopyButton,
@@ -25,8 +25,11 @@ import {
 // or attempt is live. indexedAt is shown as indexing freshness, and
 // journal order stands in for time — the events carry no timestamps.
 
-// useSessionWorkflows is shared by the tab and SessionDetail's badge
-// count; React Query dedupes the key, so both read one fetch.
+const RUN_PAGE = 50;
+const EVENT_PAGE = 200;
+
+// useSessionWorkflows is SessionDetail's badge count and tab gate: the
+// first page of runs is enough to know the tab has content.
 export function useSessionWorkflows(agent: string, sessionId: string) {
   return useQuery({
     queryKey: ["workflows", agent, sessionId],
@@ -34,62 +37,57 @@ export function useSessionWorkflows(agent: string, sessionId: string) {
   });
 }
 
-// An attempt groups one agent id's retained occurrences: its metadata,
-// snapshot progress, and every journal event in record order.
-interface AttemptView {
-  id: string;
-  phaseTitle?: string;
-  label?: string;
-  model?: string;
-  transcriptId?: string;
-  events: WorkflowRecord[];
-  progress?: WorkflowRecord;
-  firstOrdinal: number;
-  hasResult: boolean;
+// A selection that no longer resolves gets an explicit state rather than
+// silently showing something else under the old URL.
+const isNotFound = (err: unknown) =>
+  err instanceof Error && err.message.startsWith("404");
+
+function Unavailable({
+  children,
+  action,
+}: {
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-baseline gap-3 rounded-md border border-warn/40 bg-surface-1 px-3 py-2.5 text-sm text-ink-dim"
+    >
+      <span className="min-w-0 flex-1">{children}</span>
+      {action}
+    </div>
+  );
 }
 
-function collectAttempts(detail: WorkflowDetail): AttemptView[] {
-  const byId = new Map<string, AttemptView>();
-  const at = (id: string) => {
-    let a = byId.get(id);
-    if (!a) {
-      a = { id, events: [], firstOrdinal: Infinity, hasResult: false };
-      byId.set(id, a);
-    }
-    return a;
-  };
-  for (const src of detail.sources) {
-    for (const rec of src.records) {
-      const id = rec.attemptId || src.attemptId;
-      if (!id) continue;
-      const a = at(id);
-      a.firstOrdinal = Math.min(a.firstOrdinal, rec.ordinal);
-      a.phaseTitle ||= rec.phaseTitle;
-      a.label ||= rec.label;
-      a.model ||= rec.model;
-      a.transcriptId ||= rec.transcriptId;
-      switch (src.kind) {
-        case "snapshot":
-          a.progress = rec;
-          break;
-        case "metadata":
-          break;
-        default:
-          a.events.push(rec);
-          if (rec.kind === "result") a.hasResult = true;
-      }
-    }
-  }
-  return [...byId.values()].sort((a, b) => a.firstOrdinal - b.firstOrdinal);
+function ActionButton({
+  onClick,
+  children,
+}: {
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="shrink-0 rounded border border-edge px-2 py-0.5 font-mono text-micro text-accent hover:bg-surface-2"
+    >
+      {children}
+    </button>
+  );
 }
 
-// Evidence-safe status wording (feature doc §7): a result event means a
-// result was recorded; a start without one is only ever "started".
-function attemptStatus(a: AttemptView): string {
-  if (a.hasResult) return "result recorded";
-  if (a.events.length > 0) return "started, no result recorded";
-  return a.progress?.status || "observed";
+// Evidence-safe status wording (feature doc §7), from the server's
+// uncapped per-attempt counts: a result event means a result was
+// recorded; a start without one is only ever "started".
+function attemptStatus(a: WorkflowAttempt): string {
+  if (a.results > 0) return "result recorded";
+  if (a.events > 0) return "started, no result recorded";
+  return a.status || "observed";
 }
+
+const isoOf = (ms: number) => new Date(ms).toISOString();
 
 export function WorkflowsTab({
   agent,
@@ -103,15 +101,11 @@ export function WorkflowsTab({
     attempt?: string;
   };
   const navigate = useNavigate({ from: "/sessions/$agent/$sessionId" });
-  const runs = useSessionWorkflows(agent, sessionId);
-
-  if (runs.isLoading) return <SkeletonRows rows={4} />;
-  if (runs.error) return <LoadError error={runs.error} />;
-  const list = runs.data ?? [];
-  if (list.length === 0)
-    return <EmptyNote>No workflow runs indexed for this session.</EmptyNote>;
-
-  const current = list.find((r) => r.runId === search.run) ?? list[0];
+  const runs = usePagedList(
+    ["workflows", agent, sessionId, "paged"],
+    (offset) => api.sessionWorkflows(agent, sessionId, offset, RUN_PAGE),
+    RUN_PAGE,
+  );
   const select = (patch: { run?: string; attempt?: string }) =>
     // resetScroll: picking an attempt must not yank the reader to the
     // top; the attempt panel scrolls itself into view instead.
@@ -120,58 +114,85 @@ export function WorkflowsTab({
       replace: true,
       resetScroll: false,
     });
+  // Pin the resolved run into the URL. The list is ordered by freshest
+  // observation, so without this a live update to another run would move
+  // it to the top and switch the inspector out from under the reader.
+  const latest = runs.rows[0]?.runId;
+  useEffect(() => {
+    if (!search.run && latest) select({ run: latest });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search.run, latest]);
+
+  if (runs.isLoading) return <SkeletonRows rows={4} />;
+  if (runs.error) return <LoadError error={runs.error} />;
+  const runId = search.run ?? latest;
+  if (!runId)
+    return <EmptyNote>No workflow runs indexed for this session.</EmptyNote>;
+
   return (
     <div className="space-y-4">
-      {list.length > 1 && (
-        <div className="overflow-hidden rounded-md border border-edge">
-          {list.map((r) => (
-            <button
-              key={r.runId}
-              type="button"
-              onClick={() => select({ run: r.runId, attempt: undefined })}
-              aria-current={r.runId === current.runId}
-              className={`flex w-full items-baseline gap-3 border-b border-edge px-3 py-2 text-left last:border-b-0 ${
-                r.runId === current.runId
-                  ? "bg-surface-2/60"
-                  : "bg-surface-1 hover:bg-surface-2/40"
-              }`}
-            >
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-xs"
-                title={r.summary || r.name || r.runId}
+      {(runs.rows.length > 1 || runs.hasNextPage) && (
+        <div>
+          <div className="overflow-hidden rounded-md border border-edge">
+            {runs.rows.map((r) => (
+              <button
+                key={r.runId}
+                type="button"
+                onClick={() => select({ run: r.runId, attempt: undefined })}
+                aria-current={r.runId === runId}
+                className={`flex w-full items-baseline gap-3 border-b border-edge px-3 py-2 text-left last:border-b-0 ${
+                  r.runId === runId
+                    ? "bg-surface-2/60"
+                    : "bg-surface-1 hover:bg-surface-2/40"
+                }`}
               >
-                {r.summary || r.name || r.runId}
-                {r.name && (
-                  <span className="ml-2 text-ink-faint">{r.name}</span>
-                )}
-              </span>
-              {r.status && (
-                <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-ink-dim">
-                  {r.status}
-                </span>
-              )}
-              {r.partial && (
                 <span
-                  className="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 font-mono text-micro text-warn"
-                  title="At least one source's last observation was incomplete; evidence may grow."
+                  className="min-w-0 flex-1 truncate font-mono text-xs"
+                  title={r.summary || r.name || r.runId}
                 >
-                  partial
+                  {r.summary || r.name || r.runId}
+                  {r.name && (
+                    <span className="ml-2 text-ink-faint">{r.name}</span>
+                  )}
                 </span>
-              )}
-              <span className="shrink-0 font-mono text-micro text-ink-faint tabular-nums">
-                {fmtCount(r.attempts?.length ?? 0)} attempts
-              </span>
-            </button>
-          ))}
+                {r.status && (
+                  <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-ink-dim">
+                    {r.status}
+                  </span>
+                )}
+                {r.partial && (
+                  <span
+                    className="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 font-mono text-micro text-warn"
+                    title="At least one source's last observation was incomplete; evidence may grow."
+                  >
+                    partial
+                  </span>
+                )}
+                <span className="shrink-0 font-mono text-micro text-ink-faint tabular-nums">
+                  {fmtCount(r.attempts?.length ?? 0)} attempts
+                </span>
+              </button>
+            ))}
+          </div>
+          <LoadMore
+            hasNextPage={runs.hasNextPage}
+            isFetchingNextPage={runs.isFetchingNextPage}
+            onLoadMore={runs.fetchNextPage}
+          />
         </div>
       )}
       <RunView
-        key={current.runId}
+        key={runId}
         agent={agent}
         sessionId={sessionId}
-        run={current}
+        runId={runId}
         attemptId={search.attempt}
-        onSelectAttempt={(id) => select({ attempt: id })}
+        onSelectAttempt={(id) => select({ run: runId, attempt: id })}
+        onShowLatest={
+          latest && latest !== runId
+            ? () => select({ run: latest, attempt: undefined })
+            : undefined
+        }
       />
     </div>
   );
@@ -180,33 +201,56 @@ export function WorkflowsTab({
 function RunView({
   agent,
   sessionId,
-  run,
+  runId,
   attemptId,
   onSelectAttempt,
+  onShowLatest,
 }: {
   agent: string;
   sessionId: string;
-  run: WorkflowRun;
+  runId: string;
   attemptId?: string;
-  onSelectAttempt: (id: string) => void;
+  onSelectAttempt: (id: string | undefined) => void;
+  onShowLatest?: () => void;
 }) {
+  // The run is fetched by its own id — never resolved through the loaded
+  // list page, so a run on a later page (or a stale link) behaves the same.
   const q = useQuery({
-    queryKey: ["workflow", agent, sessionId, run.runId],
-    queryFn: () => api.sessionWorkflow(agent, sessionId, run.runId),
+    queryKey: ["workflow", agent, sessionId, runId],
+    queryFn: () => api.sessionWorkflow(agent, sessionId, runId),
   });
-  const attempts = useMemo(
-    () => (q.data ? collectAttempts(q.data) : []),
+  const [collapsedPhases, togglePhase] = useToggleSet<string>();
+  const journals = useMemo(
+    () => q.data?.sources.filter((s) => s.kind === "journal") ?? [],
     [q.data],
   );
-  const [collapsedPhases, togglePhase] = useToggleSet<string>();
   if (q.isLoading) return <SkeletonRows rows={4} />;
+  if (q.error && isNotFound(q.error))
+    return (
+      <Unavailable
+        action={
+          onShowLatest && (
+            <ActionButton onClick={onShowLatest}>show latest run</ActionButton>
+          )
+        }
+      >
+        Run <span className="font-mono">{runId}</span> is not in this
+        session's archive.
+      </Unavailable>
+    );
   if (q.error) return <LoadError error={q.error} />;
   const detail = q.data!;
+  const attempts = detail.attempts ?? [];
+  const partial = detail.sources.some((s) => s.partial);
+  const indexedAt = detail.sources.reduce(
+    (m, s) => (s.indexedAt > m ? s.indexedAt : m),
+    "",
+  );
 
   // Declared phases order the groups; observed phase titles that no
   // declared phase covers get their own trailing group — an undeclared
   // phase is recorded observation, not a rendering error.
-  const byPhase = new Map<string, AttemptView[]>();
+  const byPhase = new Map<string, WorkflowAttempt[]>();
   for (const a of attempts) {
     const key = a.phaseTitle ?? "";
     const list = byPhase.get(key) ?? [];
@@ -217,7 +261,7 @@ function RunView({
     title: string;
     declared: boolean;
     detail?: string;
-    attempts: AttemptView[];
+    attempts: WorkflowAttempt[];
   }[] = [];
   for (const p of detail.phases ?? []) {
     groups.push({
@@ -235,7 +279,6 @@ function RunView({
       attempts: list,
     });
   }
-  const truncated = detail.sources.filter((s) => s.truncated);
   const selected = attempts.find((a) => a.id === attemptId);
 
   return (
@@ -250,8 +293,11 @@ function RunView({
               {detail.status}
             </span>
           )}
-          {run.partial && (
-            <span className="rounded bg-warn/15 px-1.5 py-0.5 font-mono text-micro text-warn">
+          {partial && (
+            <span
+              className="rounded bg-warn/15 px-1.5 py-0.5 font-mono text-micro text-warn"
+              title="A source's last observation was incomplete or shorter than its stored history; archived evidence is kept."
+            >
               partial observation
             </span>
           )}
@@ -260,12 +306,14 @@ function RunView({
               {detail.model}
             </span>
           )}
-          <span
-            className="ml-auto font-mono text-micro text-ink-faint"
-            title={fullWhen(run.indexedAt)}
-          >
-            indexed {localClock(run.indexedAt)}
-          </span>
+          {indexedAt && (
+            <span
+              className="ml-auto font-mono text-micro text-ink-faint"
+              title={fullWhen(indexedAt)}
+            >
+              indexed {localClock(indexedAt)}
+            </span>
+          )}
           <CopyButton text={detail.runId} />
         </div>
         <p className="border-t border-edge px-3 py-1.5 font-mono text-micro text-ink-faint">
@@ -278,15 +326,6 @@ function RunView({
           </p>
         )}
       </Panel>
-      {truncated.length > 0 && (
-        <p className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-          {truncated.map((s) => s.kind).join(" and ")} evidence truncated at
-          the read limit — {truncated
-            .map((s) => `${s.total} records`)
-            .join(", ")}{" "}
-          stored.
-        </p>
-      )}
       {groups.map((g) => (
         <Panel key={g.title}>
           <button
@@ -333,12 +372,25 @@ function RunView({
             ))}
         </Panel>
       ))}
+      {attemptId && !selected && (
+        <Unavailable
+          action={
+            <ActionButton onClick={() => onSelectAttempt(undefined)}>
+              clear selection
+            </ActionButton>
+          }
+        >
+          Attempt <span className="font-mono">{attemptId}</span> is not
+          recorded in this run.
+        </Unavailable>
+      )}
       {selected && (
         <AttemptPanel
           agent={agent}
           sessionId={sessionId}
-          run={run}
+          runId={runId}
           attempt={selected}
+          journals={journals}
         />
       )}
     </div>
@@ -352,7 +404,7 @@ function AttemptRow({
   onSelect,
 }: {
   agent: string;
-  a: AttemptView;
+  a: WorkflowAttempt;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -399,154 +451,235 @@ function AttemptRow({
   );
 }
 
-// The attempt panel shows the recorded metadata and journal sequence, and
-// links to the attempt's transcript session for the actual prompt and
-// activity. Raw native JSON stays behind a lazy full=true fetch — it is
-// verbatim evidence, not secret-scanned content.
+// The attempt panel shows the recorded metadata and timing, then each
+// journal source's events for this attempt, paged by cursor so every
+// stored record stays reachable. Prompt and result text live in the
+// linked transcript session.
 function AttemptPanel({
   agent,
   sessionId,
-  run,
+  runId,
   attempt,
+  journals,
 }: {
   agent: string;
   sessionId: string;
-  run: WorkflowRun;
-  attempt: AttemptView;
+  runId: string;
+  attempt: WorkflowAttempt;
+  journals: WorkflowSourceView[];
 }) {
-  const [open, toggle] = useToggleSet<string>();
   // The panel renders at the bottom of the run view; bring it into view
   // when an attempt is selected so selection never looks like a no-op.
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest" });
   }, [attempt.id]);
-  const full = useQuery({
-    queryKey: ["workflow", agent, sessionId, run.runId, "full"],
-    queryFn: () => api.sessionWorkflow(agent, sessionId, run.runId, true),
-    enabled: open.size > 0,
-  });
-  const rawEvents = useMemo(() => {
-    if (!full.data) return [];
-    const out: WorkflowRecord[] = [];
-    for (const s of full.data.sources) {
-      for (const rec of s.records) {
-        if ((rec.attemptId || s.attemptId) === attempt.id) out.push(rec);
-      }
-    }
-    return out;
-  }, [full.data, attempt.id]);
 
   return (
     <div ref={ref}>
       <Panel label={`attempt ${attempt.id}`}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2.5">
-        {attempt.label && (
-          <span className="font-mono text-sm">{attempt.label}</span>
-        )}
-        {attempt.model && (
-          <span className="font-mono text-micro text-ink-dim">
-            {attempt.model}
-          </span>
-        )}
-        {attempt.phaseTitle && (
-          <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-ink-dim">
-            {attempt.phaseTitle}
-          </span>
-        )}
-        <span className="font-mono text-micro text-ink-faint">
-          {attemptStatus(attempt)}
-        </span>
-        {attempt.progress?.startedAt !== undefined && (
-          <span
-            className="font-mono text-micro text-ink-faint"
-            title={fullWhen(new Date(attempt.progress.startedAt).toISOString())}
-          >
-            started{" "}
-            {localClock(new Date(attempt.progress.startedAt).toISOString())}
-            {attempt.progress.lastProgressAt !== undefined &&
-              ` → last progress ${localClock(new Date(attempt.progress.lastProgressAt).toISOString())}`}
-            {attempt.progress.durationMs !== undefined &&
-              ` · ${fmtDuration(attempt.progress.durationMs)} recorded`}
-          </span>
-        )}
-        <span className="ml-auto flex gap-2">
-          {attempt.transcriptId && (
-            <Link
-              to="/sessions/$agent/$sessionId"
-              params={{ agent, sessionId: attempt.transcriptId }}
-              className="shrink-0 rounded border border-accent/40 px-2 py-0.5 font-mono text-meta text-accent hover:bg-surface-2"
-            >
-              open transcript →
-            </Link>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2.5">
+          {attempt.label && (
+            <span className="font-mono text-sm">{attempt.label}</span>
           )}
-          <CopyButton text={attempt.id} />
-        </span>
-      </div>
-      {attempt.events.length > 0 && (
-        <ul className="divide-y divide-edge border-t border-edge">
-          {attempt.events.map((e) => (
-            <li
-              key={e.ordinal}
-              className="flex items-baseline gap-3 px-3 py-1.5"
+          {attempt.model && (
+            <span className="font-mono text-micro text-ink-dim">
+              {attempt.model}
+            </span>
+          )}
+          {attempt.phaseTitle && (
+            <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-ink-dim">
+              {attempt.phaseTitle}
+            </span>
+          )}
+          <span className="font-mono text-micro text-ink-faint">
+            {attemptStatus(attempt)}
+          </span>
+          {attempt.startedAt !== undefined && (
+            <span
+              className="font-mono text-micro text-ink-faint"
+              title={fullWhen(isoOf(attempt.startedAt))}
             >
-              <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent">
-                {e.kind}
-              </span>
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-dim">
-                {e.label || e.callKey || ""}
-              </span>
-              {e.callKey && e.label && (
-                <span className="shrink-0 font-mono text-micro text-ink-faint">
-                  {e.callKey}
-                </span>
-              )}
-              {e.line !== undefined && e.line > 0 && (
-                <span className="shrink-0 font-mono text-micro text-ink-faint tabular-nums">
-                  line {e.line}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => toggle(String(e.ordinal))}
-                aria-expanded={open.has(String(e.ordinal))}
-                className="shrink-0 rounded border border-edge px-1.5 py-0.5 font-mono text-micro text-ink-faint hover:border-edge-strong hover:text-ink"
+              started {localClock(isoOf(attempt.startedAt))}
+              {attempt.lastProgressAt !== undefined &&
+                ` → last progress ${localClock(isoOf(attempt.lastProgressAt))}`}
+              {attempt.durationMs !== undefined &&
+                ` · ${fmtDuration(attempt.durationMs)} recorded`}
+            </span>
+          )}
+          <span className="ml-auto flex gap-2">
+            {attempt.transcriptId && (
+              <Link
+                to="/sessions/$agent/$sessionId"
+                params={{ agent, sessionId: attempt.transcriptId }}
+                className="shrink-0 rounded border border-accent/40 px-2 py-0.5 font-mono text-meta text-accent hover:bg-surface-2"
               >
-                {open.has(String(e.ordinal)) ? "hide raw" : "raw"}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {[...open].map((ordinal) => {
-        const rec = rawEvents.find((r) => String(r.ordinal) === ordinal);
-        return (
-          <div key={ordinal} className="border-t border-edge px-3 py-2">
-            <p className="mb-1 font-mono text-micro text-ink-faint">
-              record {ordinal}
-              {rec?.callKey ? ` · ${rec.callKey}` : ""} · native JSON, not
-              secret-scanned
-            </p>
-            {full.isLoading && (
-              <p className="font-mono text-meta text-ink-faint">
-                Loading native evidence…
-              </p>
+                open transcript →
+              </Link>
             )}
-            {full.error && <LoadError error={full.error} compact />}
-            {rec?.raw !== undefined && (
-              <pre className="max-h-96 overflow-auto rounded bg-surface-2/60 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-                {JSON.stringify(rec.raw, null, 2)}
-              </pre>
-            )}
-            {full.data && rec === undefined && (
-              <p className="font-mono text-meta text-ink-faint">
-                Record not in the retained page of this source.
-              </p>
-            )}
-          </div>
-        );
-      })}
+            <CopyButton text={attempt.id} />
+          </span>
+        </div>
+        {journals.map((src) => (
+          <SourceEvents
+            key={src.sourceId}
+            agent={agent}
+            sessionId={sessionId}
+            runId={runId}
+            sourceId={src.sourceId}
+            attemptId={attempt.id}
+          />
+        ))}
       </Panel>
+    </div>
+  );
+}
+
+// SourceEvents pages one journal source's records for one attempt. Raw
+// disclosure is keyed on (source, ordinal) — ordinals repeat across
+// sources, so ordinal alone can name another source's record.
+function SourceEvents({
+  agent,
+  sessionId,
+  runId,
+  sourceId,
+  attemptId,
+}: {
+  agent: string;
+  sessionId: string;
+  runId: string;
+  sourceId: number;
+  attemptId: string;
+}) {
+  const q = useInfiniteQuery({
+    queryKey: ["workflow", agent, sessionId, runId, "events", sourceId, attemptId],
+    queryFn: ({ pageParam }) =>
+      api.sessionWorkflow(agent, sessionId, runId, {
+        source: sourceId,
+        attempt: attemptId,
+        from: pageParam,
+        limit: EVENT_PAGE,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.sources[0]?.nextFrom,
+  });
+  const [open, toggle] = useToggleSet<string>();
+  if (q.isLoading) return <SkeletonRows rows={2} />;
+  if (q.error) return <LoadError error={q.error} compact />;
+  const pages = q.data?.pages ?? [];
+  const events = pages.flatMap((p) => p.sources[0]?.records ?? []);
+  if (events.length === 0) return null;
+  const total = pages[0]?.sources[0]?.total ?? events.length;
+  return (
+    <div className="border-t border-edge">
+      <ul className="divide-y divide-edge">
+        {events.map((e) => {
+          const key = `${sourceId}:${e.ordinal}`;
+          return (
+            <li key={key}>
+              <div className="flex items-baseline gap-3 px-3 py-1.5">
+                <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent">
+                  {e.kind}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-dim">
+                  {e.label || e.callKey || ""}
+                </span>
+                {e.callKey && e.label && (
+                  <span className="shrink-0 font-mono text-micro text-ink-faint">
+                    {e.callKey}
+                  </span>
+                )}
+                {e.line !== undefined && e.line > 0 && (
+                  <span className="shrink-0 font-mono text-micro text-ink-faint tabular-nums">
+                    line {e.line}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggle(key)}
+                  aria-expanded={open.has(key)}
+                  className="shrink-0 rounded border border-edge px-1.5 py-0.5 font-mono text-micro text-ink-faint hover:border-edge-strong hover:text-ink"
+                >
+                  {open.has(key) ? "hide raw" : "raw"}
+                </button>
+              </div>
+              {open.has(key) && (
+                <RawRecord
+                  agent={agent}
+                  sessionId={sessionId}
+                  runId={runId}
+                  sourceId={sourceId}
+                  ordinal={e.ordinal}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {(q.hasNextPage || events.length < total) && (
+        <div className="px-3 pb-3">
+          <p className="mt-2 font-mono text-micro text-ink-faint">
+            showing {fmtCount(events.length)} of {fmtCount(total)} events
+          </p>
+          <LoadMore
+            hasNextPage={q.hasNextPage}
+            isFetchingNextPage={q.isFetchingNextPage}
+            onLoadMore={() => void q.fetchNextPage()}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// RawRecord fetches exactly one record by (source, ordinal) with
+// full=true, so the payload shown is always the row it sits under.
+function RawRecord({
+  agent,
+  sessionId,
+  runId,
+  sourceId,
+  ordinal,
+}: {
+  agent: string;
+  sessionId: string;
+  runId: string;
+  sourceId: number;
+  ordinal: number;
+}) {
+  const q = useQuery({
+    queryKey: ["workflow", agent, sessionId, runId, "raw", sourceId, ordinal],
+    queryFn: () =>
+      api.sessionWorkflow(agent, sessionId, runId, {
+        source: sourceId,
+        from: ordinal,
+        limit: 1,
+        full: true,
+      }),
+  });
+  const rec = q.data?.sources[0]?.records[0];
+  return (
+    <div className="px-3 pb-2">
+      <p className="mb-1 font-mono text-micro text-ink-faint">
+        source {sourceId} · record {ordinal} · native JSON, not secret-scanned
+      </p>
+      {q.isLoading && (
+        <p className="font-mono text-meta text-ink-faint">
+          Loading native evidence…
+        </p>
+      )}
+      {q.error && <LoadError error={q.error} compact />}
+      {rec && rec.ordinal === ordinal ? (
+        <pre className="max-h-96 overflow-auto rounded bg-surface-2/60 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+          {JSON.stringify(rec.raw, null, 2)}
+        </pre>
+      ) : (
+        q.data && (
+          <p className="font-mono text-meta text-ink-faint">
+            Record is no longer stored for this source.
+          </p>
+        )
+      )}
     </div>
   );
 }

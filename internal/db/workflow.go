@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -85,7 +86,33 @@ func (w *Writer) WriteWorkflowSource(source canon.WorkflowSource, contentHash st
 	if err != nil {
 		return fmt.Errorf("writing workflow source: %w", err)
 	}
-	if !source.Partial {
+	// Journals are append-only natively. A complete observation that ends
+	// before the stored history (truncate-rewrite window, or a replaced
+	// shorter file) is not proof the earlier occurrences never happened:
+	// treat it as partial so archived evidence survives, and flag the
+	// source until a later observation covers the stored range again.
+	// This detects extent only (ordinals are journal line numbers): a
+	// rewrite reaching the stored extent with different content at
+	// existing lines still replaces them as a complete observation.
+	partial := source.Partial
+	if !partial && source.Kind == "journal" {
+		var storedMax sql.NullInt64
+		if err := w.tx.QueryRowContext(w.ctx,
+			`SELECT MAX(ordinal) FROM workflow_records WHERE source_id=?`, sourceID).Scan(&storedMax); err != nil {
+			return fmt.Errorf("reading workflow journal extent: %w", err)
+		}
+		observedMax := -1
+		for _, record := range source.Records {
+			observedMax = max(observedMax, record.Ordinal)
+		}
+		if storedMax.Valid && int64(observedMax) < storedMax.Int64 {
+			partial = true
+			if _, err := w.tx.ExecContext(w.ctx, `UPDATE workflow_sources SET partial=1 WHERE id=?`, sourceID); err != nil {
+				return fmt.Errorf("flagging shrunk workflow journal: %w", err)
+			}
+		}
+	}
+	if !partial {
 		if _, err := w.tx.ExecContext(w.ctx, `DELETE FROM workflow_records WHERE source_id=?`, sourceID); err != nil {
 			return fmt.Errorf("clearing workflow records: %w", err)
 		}

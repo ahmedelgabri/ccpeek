@@ -190,6 +190,51 @@ func TestWorkflowIncompleteWritesPreserveArchive(t *testing.T) {
 	}
 }
 
+// A journal rewritten to a shorter, valid prefix (truncate-rewrite window,
+// or a replaced file) must not erase archived occurrences. The source is
+// marked partial until a complete observation again covers what was stored.
+func TestWorkflowJournalShrinkPreservesHistory(t *testing.T) {
+	runner, store := newRunner(t)
+	root := t.TempDir()
+	_, journal, _ := seedWorkflow(t, root)
+	opts := isolatedOptions(root)
+	ctx := context.Background()
+	if _, err := runner.Run(ctx, opts); err != nil {
+		t.Fatal(err)
+	}
+	results := `SELECT COUNT(*) FROM workflow_records WHERE kind='result'`
+	partial := `SELECT partial FROM workflow_sources WHERE kind='journal'`
+	before := queryInt(t, store, results)
+	if before != 7 {
+		t.Fatalf("seeded results = %d, want 7", before)
+	}
+	original, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(original), "\n")
+	writeSource(t, journal, strings.Join(lines[:3], ""))
+	if _, err := runner.Run(ctx, opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryInt(t, store, results); got != before {
+		t.Fatalf("shrunk journal erased results: %d -> %d", before, got)
+	}
+	if queryInt(t, store, partial) != 1 {
+		t.Fatal("shrunk journal not marked partial")
+	}
+	// Once the journal again covers the stored history, reconciliation is
+	// safe: the complete observation replaces and partial clears.
+	writeSource(t, journal, string(original)+"{\"type\":\"started\",\"key\":\"after\",\"agentId\":\"after\"}\n")
+	if _, err := runner.Run(ctx, opts); err != nil {
+		t.Fatal(err)
+	}
+	if queryInt(t, store, partial) != 0 || queryInt(t, store, results) != before ||
+		queryInt(t, store, `SELECT COUNT(*) FROM workflow_records WHERE attempt_id='after'`) != 1 {
+		t.Fatal("regrown journal did not reconcile")
+	}
+}
+
 func TestWorkflowWatchMetadataOnlyChange(t *testing.T) {
 	runner, store := newRunner(t)
 	root := t.TempDir()

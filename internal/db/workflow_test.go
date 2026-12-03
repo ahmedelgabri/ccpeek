@@ -73,14 +73,30 @@ func TestWorkflowSourceOwnershipAndRecovery(t *testing.T) {
 	if count("workflow_records") != 5 {
 		t.Fatal("rollback discarded evidence")
 	}
+	// A complete journal that ends before the stored history is a shrink,
+	// not proof of absence: evidence stays and the source is flagged.
 	write(batch, true)
-	if count("workflow_records") != 2 {
-		t.Fatal("complete empty journal failed to reconcile only its owner")
+	var partial bool
+	if err := s.db.QueryRow(`SELECT partial FROM workflow_sources WHERE source_path=?`, batch.SourcePath).Scan(&partial); err != nil {
+		t.Fatal(err)
+	}
+	if count("workflow_records") != 5 || !partial {
+		t.Fatal("shrunk complete journal erased history or lost its partial flag")
+	}
+	// Covering the stored extent again reconciles only this owner.
+	batch.Records = []canon.WorkflowRecord{{Ordinal: 3, Kind: "started", Raw: json.RawMessage(`{}`)}}
+	write(batch, true)
+	if err := s.db.QueryRow(`SELECT partial FROM workflow_sources WHERE source_path=?`, batch.SourcePath).Scan(&partial); err != nil {
+		t.Fatal(err)
+	}
+	if count("workflow_records") != 3 || partial {
+		t.Fatal("covering journal failed to reconcile only its owner")
 	}
 	if _, err := s.PruneMissingSources(ctx, func(path string) bool { return path == batch.SourcePath }); err != nil {
 		t.Fatal(err)
 	}
-	if count("workflow_records") != 0 || count("workflow_sources") != 1 {
+	// The predicate keeps batch and prunes other; other's records cascade.
+	if count("workflow_records") != 1 || count("workflow_sources") != 1 {
 		t.Fatal("explicit prune did not cascade")
 	}
 }

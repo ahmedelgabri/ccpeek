@@ -321,6 +321,9 @@ export interface WorkflowRecord {
 }
 
 export interface WorkflowSourceView {
+  /** Archive source id: the paging key, and half of a record's identity
+   *  (ordinals repeat across sources). */
+  sourceId: number;
   kind: string;
   attemptId?: string;
   partial?: boolean;
@@ -328,7 +331,34 @@ export interface WorkflowSourceView {
   sourcePath: string;
   total: number;
   truncated?: boolean;
+  /** Ordinal to pass as `from` for the next page, when more follow. */
+  nextFrom?: number;
   records: WorkflowRecord[];
+}
+
+// WorkflowAttempt is summarized server-side from EVERY stored record of the
+// attempt, so its counts never depend on a record page.
+export interface WorkflowAttempt {
+  id: string;
+  phaseTitle?: string;
+  label?: string;
+  model?: string;
+  transcriptId?: string;
+  /** Snapshot progress state, when recorded. */
+  status?: string;
+  events: number;
+  results: number;
+  startedAt?: number;
+  lastProgressAt?: number;
+  durationMs?: number;
+}
+
+export interface WorkflowQuery {
+  full?: boolean;
+  limit?: number;
+  source?: number;
+  attempt?: string;
+  from?: number;
 }
 
 export interface WorkflowDetail {
@@ -339,6 +369,8 @@ export interface WorkflowDetail {
   status?: string;
   model?: string;
   phases?: WorkflowPhase[];
+  /** Present on unfiltered reads only. */
+  attempts?: WorkflowAttempt[];
   sources: WorkflowSourceView[];
 }
 
@@ -507,13 +539,22 @@ export const api = {
   sessionContext: (agent: string, id: string) =>
     get<SessionContext>(`/sessions/${agent}/${id}/context`),
 
-  sessionWorkflows: (agent: string, id: string) =>
-    get<WorkflowRun[]>(`/sessions/${agent}/${id}/workflows`),
+  sessionWorkflows: (agent: string, id: string, offset = 0, limit?: number) =>
+    get<WorkflowRun[]>(`/sessions/${agent}/${id}/workflows`, {
+      offset: offset || undefined,
+      limit,
+    }),
 
-  sessionWorkflow: (agent: string, id: string, run: string, full = false) =>
+  sessionWorkflow: (agent: string, id: string, run: string, q: WorkflowQuery = {}) =>
     get<WorkflowDetail>(
       `/sessions/${agent}/${id}/workflows/${encodeURIComponent(run)}`,
-      { full: full ? "1" : "" },
+      {
+        full: q.full ? "1" : "",
+        limit: q.limit,
+        source: q.source,
+        attempt: q.attempt,
+        from_ordinal: q.from || undefined,
+      },
     ),
 
   sessionEvents: (

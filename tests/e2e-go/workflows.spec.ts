@@ -34,9 +34,53 @@ test.describe("workflows tab", () => {
     // Journal sequence for the attempt: started then result for check:x.
     await expect(page.getByText("attempt a0e2e000000002")).toBeVisible();
     await expect(page.getByText("check:x").first()).toBeVisible();
-    // Raw evidence opens a lazy full=true fetch.
+    // Raw evidence opens a lazy full=true fetch of exactly that record,
+    // identified by (source, ordinal).
     await page.getByRole("button", { name: "raw" }).first().click();
+    await expect(page.getByText(/source \d+ · record \d+ · native JSON/)).toBeVisible();
     await expect(page.getByText(/"type":\s*"started"/)).toBeVisible();
+  });
+
+  test("long transcript messages fold behind see more", async ({ page }) => {
+    await page.goto(`/sessions/claude-code/agent-a0e2e000000001`);
+    const more = page.getByRole("button", { name: "see more" });
+    await expect(more).toBeVisible();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await more.click();
+    const less = page.getByRole("button", { name: "see less" });
+    await expect(less).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("Synthetic closing marker")).toBeInViewport();
+    await less.click();
+    await expect(page.getByRole("button", { name: "see more" })).toBeVisible();
+    // A find match is never hidden behind the fold.
+    await page.getByPlaceholder(/find in transcript/i).fill("closing marker");
+    await expect(page.getByRole("button", { name: "see more" })).toHaveCount(0);
+  });
+
+  test("pins the resolved run into the URL", async ({ page }) => {
+    await page.goto(`/sessions/claude-code/${session}?tab=workflows`);
+    // Without a pinned run, a live reorder would switch runs under the reader.
+    await expect(page).toHaveURL(/run=wf_e2edemo01/);
+  });
+
+  test("invalid selections show explicit unavailable states", async ({
+    page,
+  }) => {
+    await page.goto(
+      `/sessions/claude-code/${session}?tab=workflows&run=wf_missing`,
+    );
+    await expect(
+      page.getByText(/is not in this session's archive/),
+    ).toBeVisible();
+    // The old URL must not silently render another run.
+    await expect(page.getByText("demo-pipeline")).toHaveCount(0);
+
+    await page.goto(
+      `/sessions/claude-code/${session}?tab=workflows&run=wf_e2edemo01&attempt=a0nope`,
+    );
+    await expect(page.getByText(/is not recorded in this run/)).toBeVisible();
+    await page.getByRole("button", { name: "clear selection" }).click();
+    await expect(page).not.toHaveURL(/attempt=/);
   });
 
   test("deep links land on the selected run and attempt", async ({
