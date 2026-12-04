@@ -699,6 +699,8 @@ Schema hygiene rules (fixing v1's drift):
 
 ### 5.5 Live mode
 
+> Built as planned below, then extended by [live-plan.md](live-plan.md): SSE now streams an archive-backed change feed (what changed, resumable with `Last-Event-ID`), one watch lease per archive replaces per-process watch loops, and `ccpeek tui` follows the same feed.
+
 - Replace the 30 s ticker with **fsnotify** watchers per adapter root
   (debounced), falling back to polling where fsnotify is unreliable.
 - **SSE endpoint** (`/events`) feeds TanStack Query cache invalidation in the
