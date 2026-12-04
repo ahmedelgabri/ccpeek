@@ -14,7 +14,6 @@ import (
 
 var (
 	styleDim      = lipgloss.NewStyle().Faint(true)
-	styleCursor   = lipgloss.NewStyle().Reverse(true)
 	styleLive     = lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Bold(true)
 	styleUser     = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true)
 	styleAgent    = lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Bold(true)
@@ -42,7 +41,7 @@ func (m Model) View() string {
 		scroll := min(m.pageScroll, max(0, len(lines)-h))
 		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
 	case viewSessions:
-		body = m.viewSessions()
+		body = m.viewSessionsPage(m.bodyWidth())
 	case viewTail:
 		body = m.viewTail()
 	case viewCost:
@@ -88,7 +87,10 @@ func (m Model) viewFooter() string {
 	help := "1-3 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
 	case viewSessions:
-		help = "j/k ^d/^u gg/G move · enter open · 1-3 pages · r reload · q quit"
+		help = "j/k ^d/^u gg/G move · enter open · a/m/s/c/x filters · / title · q quit"
+		if m.input.active {
+			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
+		}
 	case viewTail:
 		help = "j/k ^d/^u ^f/^b scroll · gg top · G end+follow · f follow · esc back · q quit"
 	}
@@ -97,38 +99,6 @@ func (m Model) viewFooter() string {
 		status = ui.Fg("warn").Render("error: " + m.err.Error())
 	}
 	return ui.Fit(" "+ui.Faint(help)+"  "+status, m.width)
-}
-
-func (m Model) viewSessions() string {
-	if len(m.sessions) == 0 {
-		return styleDim.Render("No sessions indexed yet.")
-	}
-	h := m.bodyHeight()
-	first := 0
-	if m.cursor >= h {
-		first = m.cursor - h + 1
-	}
-	var rows []string
-	for i := first; i < min(len(m.sessions), first+h); i++ {
-		s := m.sessions[i]
-		marker := " "
-		if at, ok := m.changedAt[sessionRef{s.Agent, s.ID}.key()]; ok && time.Since(at) < recentlyChanged {
-			marker = styleLive.Render("●")
-		}
-		title := ui.OneLine(s.Title)
-		if title == "" {
-			title = s.ID
-		}
-		modified, _ := time.Parse(time.RFC3339, s.ModifiedAt)
-		line := fmt.Sprintf("%-9s %-11s %6d %9s  %s",
-			ago(modified), truncate(s.Agent, 11), s.Messages, money(s.CostUSD), title)
-		line = truncate(line, m.bodyWidth()-2)
-		if i == m.cursor {
-			line = styleCursor.Render(line)
-		}
-		rows = append(rows, marker+" "+line)
-	}
-	return strings.Join(rows, "\n")
 }
 
 // tailLines renders the loaded transcript as wrapped lines.
@@ -251,20 +221,6 @@ func ago(t time.Time) string {
 		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	}
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
-}
-
-func truncate(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	runes := []rune(s)
-	for len(runes) > 0 && lipgloss.Width(string(runes))+1 > width {
-		runes = runes[:len(runes)-1]
-	}
-	return string(runes) + "…"
 }
 
 func tokens(t query.TokenTotals) int64 { return t.Input + t.Output + t.CacheRead + t.CacheWrite }

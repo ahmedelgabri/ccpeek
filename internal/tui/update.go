@@ -24,8 +24,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.err
 		return m, nil
 	case sessionsMsg:
-		m.sessions = msg
+		if msg.filter != m.sessFilter {
+			return m, nil // answers a filter the reader already changed
+		}
+		m.sessions = msg.rows
+		m.sessMore = len(msg.rows) == msg.limit && msg.limit < query.SessionsLimit.Max
 		m.cursor = min(m.cursor, max(0, len(m.sessions)-1))
+		m.keepCursorVisible()
+		return m, nil
+	case modelsMsg:
+		m.models = msg
 		return m, nil
 	case transcriptMsg:
 		if msg.ref != m.tail {
@@ -52,6 +60,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// While a filter is typed, every key is text.
+	if m.view == viewSessions && m.input.active {
+		return m.keySessions(msg.String(), noMotion)
+	}
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -93,22 +105,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pageScroll = max(0, min(m.pageScroll, m.overviewMaxScroll())+mo.step(page))
 		}
 	case viewSessions:
-		last := max(0, len(m.sessions)-1)
-		switch mo {
-		case toTop:
-			m.cursor = 0
-		case toBottom:
-			m.cursor = last
-		default:
-			m.cursor = max(0, min(last, m.cursor+mo.step(page)))
-		}
-		if msg.String() == "enter" && m.cursor < len(m.sessions) {
-			s := m.sessions[m.cursor]
-			m.tail = sessionRef{s.Agent, s.ID}
-			m.transcript, m.scroll, m.follow = nil, 0, true
-			m.view = viewTail
-			return m, m.loadTail(m.tail, -1)
-		}
+		return m.keySessions(msg.String(), mo)
 	case viewTail:
 		// scroll counts lines up from the end, so down is negative.
 		top := max(0, len(m.tailLines())-(page-1))
@@ -132,6 +129,14 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// openSession shows one session's page.
+func (m Model) openSession(ref sessionRef) (Model, tea.Cmd) {
+	m.tail = ref
+	m.transcript, m.scroll, m.follow = nil, 0, true
+	m.view = viewTail
+	return m, m.loadTail(ref, -1)
 }
 
 // applyFeed turns one feed batch into the reloads it calls for. The list

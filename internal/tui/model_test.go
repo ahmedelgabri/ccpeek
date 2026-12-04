@@ -290,3 +290,63 @@ func TestVimMotions(t *testing.T) {
 		t.Fatalf("G: scroll=%d follow=%v, want the end and following", m.scroll, m.follow)
 	}
 }
+
+func typeKeys(t *testing.T, m Model, text string) Model {
+	t.Helper()
+	for _, r := range text {
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = drive(t, next.(Model), cmd)
+	}
+	return m
+}
+
+func TestSessionsPageFiltersAndGroups(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	all := len(m.sessions)
+	view := m.View()
+	if day := localDay(m.sessions[0].ModifiedAt); !strings.Contains(view, day) {
+		t.Fatalf("no heading for the newest day %s:\n%s", day, view)
+	}
+	for i, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Errorf("line %d is %d cells wide, terminal is %d", i, w, m.width)
+		}
+	}
+
+	// Typing a title filter: every key is text, q included.
+	m = press(t, m, "/")
+	m = typeKeys(t, m, "q-auth")
+	if !m.input.active || m.input.value != "q-auth" {
+		t.Fatalf("typing went elsewhere: active=%v value=%q", m.input.active, m.input.value)
+	}
+	for range len("q-auth") {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = next.(Model)
+	}
+	m = typeKeys(t, m, "auth")
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = drive(t, next.(Model), cmd)
+	if m.input.active || m.sessFilter.query != "auth" {
+		t.Fatalf("enter did not apply the filter: %+v", m.sessFilter)
+	}
+	for _, s := range m.sessions {
+		if !strings.Contains(strings.ToLower(s.Title), "auth") {
+			t.Errorf("session %q passed the title filter", s.Title)
+		}
+	}
+	if len(m.sessions) == 0 || len(m.sessions) == all {
+		t.Fatalf("title filter kept %d of %d sessions", len(m.sessions), all)
+	}
+	if !strings.Contains(m.View(), "“auth”") {
+		t.Error("the active filter has no pill")
+	}
+
+	m = press(t, m, "x")
+	if len(m.sessions) != all || m.sessFilter.active() != 0 {
+		t.Fatalf("x left %d of %d sessions, filter %+v", len(m.sessions), all, m.sessFilter)
+	}
+	m = press(t, m, "c")
+	if !m.sessFilter.compact || m.rowHeight() != 1 {
+		t.Fatal("c did not switch to compact rows")
+	}
+}

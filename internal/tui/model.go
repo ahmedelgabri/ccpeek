@@ -56,8 +56,13 @@ type Model struct {
 	overview overviewData
 	canvas   *charts.Canvas
 
-	sessions []query.SessionSummary
-	cursor   int
+	sessions   []query.SessionSummary
+	cursor     int
+	sessFilter sessionFilter
+	sessScroll int  // first list line on screen
+	sessMore   bool // more sessions match than are loaded
+	models     []string
+	input      textInput
 	// changedAt marks sessions the feed touched while the TUI was open.
 	changedAt map[string]time.Time
 
@@ -113,7 +118,6 @@ type StatusMsg string
 // Messages the model sends itself.
 type (
 	feedMsg       query.Feed
-	sessionsMsg   []query.SessionSummary
 	transcriptMsg struct {
 		ref  sessionRef
 		from int // first seq fetched; -1 = whole tail
@@ -129,7 +133,7 @@ type (
 
 // Init loads the first data. The change feed arrives through Follow.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadOverview(), m.loadSessions(), m.loadCost())
+	return tea.Batch(m.loadOverview(), m.loadSessions(), m.loadCost(), m.loadModels())
 }
 
 // Follow sends every change-feed batch to the program (pass its Send)
@@ -146,16 +150,6 @@ func Follow(ctx context.Context, svc *query.Service, send func(tea.Msg)) error {
 		send(feedMsg(f))
 		return nil
 	})
-}
-
-func (m Model) loadSessions() tea.Cmd {
-	return func() tea.Msg {
-		out, err := m.svc.Sessions(m.ctx, query.SessionsFilter{Limit: sessionsLimit})
-		if err != nil {
-			return errMsg{err}
-		}
-		return sessionsMsg(out)
-	}
 }
 
 // loadTail fetches the selected session's transcript: the newest
