@@ -92,7 +92,7 @@ func TestRegistryShape(t *testing.T) {
 	}
 
 	want := []string{
-		"archive-status", "sessions", "session", "transcript", "usage", "pricing", "search",
+		"archive-status", "feed", "sessions", "session", "transcript", "usage", "pricing", "search",
 		"commands", "history", "stats", "blocks", "scan", "scan-rules",
 		"artifacts", "artifact-kinds", "artifact", "tools", "tool",
 		"session-events", "event-stats", "tool-stats", "context", "changes", "effort",
@@ -161,6 +161,7 @@ func TestLimitPolicyIsDeclaredWhereItIsEnforced(t *testing.T) {
 		"event-stats":    {0, 0},
 		"tool-stats":     {100, 1000},
 		"changes":        {0, 0},
+		"feed":           {100, 1000},
 	}
 
 	svc := newService(t)

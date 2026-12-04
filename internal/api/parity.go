@@ -334,6 +334,22 @@ func (h *handlers) changes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (h *handlers) feed(w http.ResponseWriter, r *http.Request) {
+	p := newParams(r)
+	after := p.Int("after")
+	f := query.FeedFilter{After: int64(after), Latest: after == 0, Limit: p.Int("limit")}
+	if err := p.Err(); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	out, err := h.svc.Feed(r.Context(), f)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (h *handlers) effort(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
 	f := query.EffortFilter{

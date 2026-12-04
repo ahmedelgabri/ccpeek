@@ -30,9 +30,11 @@ import (
 // pool, so queries stay responsive while ingest/scan transactions run
 // (WAL readers never block on the writer).
 type Store struct {
-	db     *sql.DB
-	readDB *sql.DB
-	path   string // "" for in-memory
+	db      *sql.DB
+	readDB  *sql.DB
+	path    string // "" for in-memory
+	readDSN string
+	commits commitWatcher
 }
 
 // Open opens (creating or migrating as needed) the database at path.
@@ -81,7 +83,8 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		// re-index of a large session used to stall every request for its
 		// whole duration). In-memory stores keep the single handle: a
 		// second pool would open a different database.
-		readDB, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+		s.readDSN = dsn + "&_pragma=query_only(1)"
+		readDB, err := sql.Open("sqlite", s.readDSN)
 		if err != nil {
 			sqlDB.Close()
 			return nil, fmt.Errorf("opening read pool: %w", err)
@@ -94,6 +97,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 // Close closes the underlying handles.
 func (s *Store) Close() error {
+	s.commits.stop()
 	var err error
 	if s.readDB != s.db {
 		err = s.readDB.Close()

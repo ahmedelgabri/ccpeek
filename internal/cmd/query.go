@@ -117,12 +117,21 @@ func opCommand(op ops.Op) *cobra.Command {
 		Long:  op.Desc,
 		Args:  nargs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if follow, _ := cmd.Flags().GetBool("follow"); follow {
+				if err := followOp(cmd, op, positional, flags, args); err != nil {
+					return emitFailure(err)
+				}
+				return nil
+			}
 			data, empty, err := runOp(cmd, op, positional, flags, args)
 			if err != nil {
 				return emitFailure(err)
 			}
 			return emit(data, empty)
 		},
+	}
+	if op.Follow != nil {
+		c.Flags().Bool("follow", false, "Keep running and print each new result as one JSON line (NDJSON) until interrupted")
 	}
 	// Flags carry the query layer's real defaults, so --help states what
 	// an omitted flag actually does. Zero keeps meaning "unset" below, so
@@ -158,7 +167,35 @@ func runOp(cmd *cobra.Command, op ops.Op, positional, flags []ops.Param, args []
 		return nil, false, err
 	}
 	defer eng.Close()
+	a, err := decodeArgs(cmd, positional, flags, args)
+	if err != nil {
+		return nil, false, err
+	}
+	return op.Run(ctx, eng.query, a)
+}
 
+// followOp streams an op's results as NDJSON: one compact envelope per
+// line, so a reader can act on each line as it arrives.
+func followOp(cmd *cobra.Command, op ops.Op, positional, flags []ops.Param, args []string) error {
+	ctx := cmd.Context()
+	eng, err := openEngine(ctx, cmd, skipFlag(cmd, "no-index"), os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer eng.Close()
+	a, err := decodeArgs(cmd, positional, flags, args)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	return op.Follow(ctx, eng.query, a, func(data any) error {
+		return enc.Encode(ops.Wrap(data))
+	})
+}
+
+// decodeArgs turns CLI arguments into the registry's transport-neutral
+// shape.
+func decodeArgs(cmd *cobra.Command, positional, flags []ops.Param, args []string) (ops.Args, error) {
 	a := ops.Args{
 		Str:  map[string]string{},
 		Int:  map[string]int{},
@@ -172,7 +209,7 @@ func runOp(cmd *cobra.Command, op ops.Op, positional, flags []ops.Param, args []
 		if p.Type == "integer" {
 			v, err := strconv.Atoi(args[i])
 			if err != nil {
-				return nil, false, fmt.Errorf("%w: argument <%s>: want an integer, got %q",
+				return a, fmt.Errorf("%w: argument <%s>: want an integer, got %q",
 					query.ErrBadRequest, p.FlagName(), args[i])
 			}
 			a.Int[p.Name] = v
@@ -190,7 +227,7 @@ func runOp(cmd *cobra.Command, op ops.Op, positional, flags []ops.Param, args []
 			a.Bool[p.Name], _ = cmd.Flags().GetBool(p.FlagName())
 		}
 	}
-	return op.Run(ctx, eng.query, a)
+	return a, nil
 }
 
 func firstSentence(s string) string {

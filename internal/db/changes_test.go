@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ahmedelgabri/ccpeek/internal/canon"
 )
@@ -162,5 +163,26 @@ func TestV25AddsTheChangeFeed(t *testing.T) {
 	}
 	if err := RecordChange(ctx, store.DB(), ChangeAggregates); err != nil {
 		t.Fatalf("feed unusable after migration: %v", err)
+	}
+}
+
+// TestCommitRightAfterSubscribingIsSignalled: a follower catches up, then
+// waits for a signal. A commit landing between subscribing and the
+// watcher's first data_version read must still be signalled, or the
+// follower waits for the NEXT commit.
+func TestCommitRightAfterSubscribingIsSignalled(t *testing.T) {
+	store, _ := openTemp(t)
+	commits, stop, err := store.SubscribeCommits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if err := RecordChange(context.Background(), store.DB(), ChangeScan); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-commits:
+	case <-time.After(5 * CommitPollInterval):
+		t.Fatal("commit made right after subscribing was never signalled")
 	}
 }
