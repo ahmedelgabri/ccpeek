@@ -70,8 +70,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case overviewMsg:
 		m.overview = overviewData(msg)
 		return m, nil
-	case costMsg:
-		m.today, m.block, m.days = msg.today, msg.block, msg.days
+	case usageMsg:
+		if msg.filter == m.usage {
+			m.usageData = msg
+		}
 		return m, nil
 	case feedMsg:
 		return m.applyFeed(query.Feed(msg))
@@ -102,7 +104,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "1", "2", "3":
 		m.view, m.pageScroll = nav[msg.String()[0]-'1'].view, 0
 	case "r":
-		cmds := []tea.Cmd{m.loadOverview(), m.loadSessions(), m.loadCost()}
+		cmds := []tea.Cmd{m.loadOverview(), m.loadSessions(), m.loadUsage()}
 		if m.tail.id != "" {
 			cmds = append(cmds, m.loadTail(m.tail, -1))
 		}
@@ -124,6 +126,8 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.keySessions(msg.String(), mo)
 	case viewTail:
 		return m.keySession(msg.String(), mo)
+	case viewUsage:
+		return m.keyUsage(msg.String(), mo)
 	}
 	return m, nil
 }
@@ -135,7 +139,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 	m.lastFeed = time.Now()
 	var cmds []tea.Cmd
 	if f.Reset {
-		cmds = append(cmds, m.loadOverview(), m.loadSessions(), m.loadCost())
+		cmds = append(cmds, m.loadOverview(), m.loadSessions(), m.loadUsage())
 		if m.tail.id != "" {
 			cmds = append(cmds, m.reloadSession(-1))
 		}
@@ -171,7 +175,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.loadSessions())
 	}
 	if cost {
-		cmds = append(cmds, m.loadCost())
+		cmds = append(cmds, m.loadUsage())
 	}
 	if tailFrom != -2 {
 		cmds = append(cmds, m.reloadSession(tailFrom))

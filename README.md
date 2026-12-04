@@ -206,17 +206,19 @@ Only one process re-indexes an archive on file changes. `ccpeek --watch`, `ccpee
 ccpeek tui
 ```
 
-Three views, all live: recent sessions, the selected session's transcript as it grows, and a cost meter (today, the current 5-hour window, the last 14 days).
+The web UI's design and pages in the terminal, all live: Overview, Sessions, a session's page (transcript, commands, tools, files, artifacts, subagents, events, context) and Usage. Colours come from the web UI's palette and follow the terminal's light or dark background.
 
-| Key                | Action                                        |
-| ------------------ | --------------------------------------------- |
-| `1` `2` `3`, `tab` | Sessions, tail, cost                          |
-| `↑` `↓`, `j` `k`   | Move, or scroll the tail                      |
-| `enter`            | Open the selected session's tail              |
-| `G`, `f`           | Jump to the end of the tail, toggle following |
-| `r`, `q`           | Reload, quit                                  |
+| Key                                                     | Action                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `1` `2` `3`, `tab`                                      | Overview, Sessions, Usage                                                                   |
+| `j` `k`, `ctrl+d` `ctrl+u`, `ctrl+f` `ctrl+b`, `gg` `G` | Move or scroll (arrows, page keys and home/end work too)                                    |
+| `enter`, `esc`                                          | Open the selected session, go back                                                          |
+| `h` `l`                                                 | Session page: switch tabs. Usage: switch grouping                                           |
+| `f`                                                     | Transcript: toggle following new messages (`G` also resumes it)                             |
+| `a` `m` `d` `/` `s` `c` `x`                             | Filters: agent, model, date range (Usage), title (Sessions), subagents, compact rows, clear |
+| `r`, `q`                                                | Reload, quit                                                                                |
 
-In terminals that support the Kitty graphics protocol (Kitty, Ghostty and others), the cost chart is an image; elsewhere it uses text bars. Set `CCPEEK_GRAPHICS=text` or `CCPEEK_GRAPHICS=kitty` to skip detection. Under tmux, images need `set -g allow-passthrough on`.
+In terminals that support the Kitty graphics protocol (Kitty, Ghostty, Rex and others), charts are images; elsewhere they are drawn with text in the same colours. Set `CCPEEK_GRAPHICS=text` or `CCPEEK_GRAPHICS=kitty` to skip detection. Under tmux, images need `set -g allow-passthrough on`.
 
 ## Agent-facing surface
 

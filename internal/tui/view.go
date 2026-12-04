@@ -12,11 +12,6 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
-var (
-	styleDim      = lipgloss.NewStyle().Faint(true)
-	styleHeadline = lipgloss.NewStyle().Bold(true)
-)
-
 // recentlyChanged is how long a session keeps its live marker after the
 // feed last touched it.
 const recentlyChanged = 2 * time.Minute
@@ -41,8 +36,10 @@ func (m Model) View() string {
 		body = m.viewSessionsPage(m.bodyWidth())
 	case viewTail:
 		body = m.viewSession(m.bodyWidth())
-	case viewCost:
-		body = m.viewCost()
+	case viewUsage:
+		lines := strings.Split(m.viewUsage(m.bodyWidth()), "\n")
+		scroll := min(m.pageScroll, max(0, len(lines)-h))
+		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
 	}
 	body = lipgloss.NewStyle().Width(m.bodyWidth()).Height(h).MaxHeight(h).Render(body)
 	main := lipgloss.JoinHorizontal(lipgloss.Top, m.viewSidebar(h), " ", body)
@@ -83,6 +80,8 @@ func (m Model) viewSidebar(height int) string {
 func (m Model) viewFooter() string {
 	help := "1-3 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
+	case viewUsage:
+		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-3 pages · q quit"
 	case viewSessions:
 		help = "j/k ^d/^u gg/G move · enter open · a/m/s/c/x filters · / title · q quit"
 		if m.input.active {
@@ -96,65 +95,6 @@ func (m Model) viewFooter() string {
 		status = ui.Fg("warn").Render("error: " + m.err.Error())
 	}
 	return ui.Fit(" "+ui.Faint(help)+"  "+status, m.width)
-}
-
-func (m Model) viewCost() string {
-	var b strings.Builder
-	today := "$0.00"
-	if m.today != nil {
-		today = fmt.Sprintf("%s  · %d sessions · %s tokens", money(m.today.CostUSD), m.today.Sessions, count(tokens(m.today.Tokens)))
-	}
-	fmt.Fprintf(&b, "%s %s\n", styleHeadline.Render("Today (UTC)"), today)
-	block := styleDim.Render("no activity in the current 5-hour window")
-	if m.block != nil {
-		start, _ := time.Parse(time.RFC3339, m.block.Start)
-		end, _ := time.Parse(time.RFC3339, m.block.End)
-		block = fmt.Sprintf("%s  · %s–%s UTC · %s tokens", money(m.block.CostUSD),
-			start.Format("15:04"), end.Format("15:04"), count(tokens(m.block.Tokens)))
-	}
-	fmt.Fprintf(&b, "%s %s\n\n", styleHeadline.Render("5-hour window"), block)
-
-	values, labels := m.dailySeries()
-	top := 0.0
-	for _, v := range values {
-		top = max(top, v)
-	}
-	fmt.Fprintf(&b, "%s %s\n", styleHeadline.Render(fmt.Sprintf("Last %d days", costDays)), styleDim.Render("max "+money(top)))
-	chartH := max(3, m.bodyHeight()-6)
-	b.WriteString(m.charts.Bars(values, labels, max(costDays, m.bodyWidth()-2), chartH))
-	return b.String()
-}
-
-// dailySeries is the last costDays days, oldest first, zero-filled: the
-// usage op returns only days with activity.
-func (m Model) dailySeries() ([]float64, []string) {
-	byDay := map[string]float64{}
-	for _, d := range m.days {
-		byDay[d.Group] = d.CostUSD
-	}
-	now := time.Now().UTC()
-	values := make([]float64, costDays)
-	labels := make([]string, costDays)
-	for i := range costDays {
-		day := now.AddDate(0, 0, i-(costDays-1))
-		values[i] = byDay[day.Format("2006-01-02")]
-		labels[i] = day.Format("01-02")
-	}
-	return values, labels
-}
-
-func money(v float64) string { return fmt.Sprintf("$%.2f", v) }
-
-func count(n int64) string {
-	switch {
-	case n >= 1_000_000_000:
-		return fmt.Sprintf("%.1fB", float64(n)/1e9)
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1e3)
-	}
-	return fmt.Sprint(n)
 }
 
 func ago(t time.Time) string {

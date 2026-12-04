@@ -84,9 +84,8 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	if kitty.Detect(os.Stdin, os.Stdout) {
 		cellW, cellH := kitty.CellSize(os.Stdout)
 		canvas := charts.New(true, cellW, cellH)
-		model = model.WithCanvas(canvas).WithCharts(tui.NewKittyCharts(max(cellW, 8), max(cellH, 16)))
+		model = model.WithCanvas(canvas)
 		defer func() {
-			os.Stdout.WriteString(kitty.Delete(tui.ChartImageID))
 			for _, id := range canvas.IDs() {
 				os.Stdout.WriteString(kitty.Delete(id))
 			}

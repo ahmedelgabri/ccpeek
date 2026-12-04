@@ -227,22 +227,31 @@ func TestTailFollowsAppendedMessages(t *testing.T) {
 	}
 }
 
-func TestCostViewDrawsTheDailyChart(t *testing.T) {
+func TestUsagePageGroupsAndFilters(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "3")
 	view := m.View()
-	for _, want := range []string{"Today (UTC)", "5-hour window", "Last 14 days", time.Now().UTC().Format("01-02")} {
+	for _, want := range []string{"Usage", "over the current filters", "DAILY COST BY AGENT", "GROUPED BY DAY", "▸ day", "claude-code"} {
 		if !strings.Contains(view, want) {
-			t.Errorf("cost view lacks %q:\n%s", want, view)
+			t.Errorf("usage page lacks %q", want)
 		}
 	}
-}
-
-func TestTextBarsScaleToTheLargestValue(t *testing.T) {
-	out := textCharts{}.Bars([]float64{0, 1, 2}, []string{"a", "b", "c"}, 6, 3)
-	// One cell per bar plus a one-cell gap; v=1 fills the lower row only.
-	want := "    █ \n  █ █ \na b c"
-	if out != want {
-		t.Errorf("bars:\n%q\nwant:\n%q", out, want)
+	if len(m.usageData.rows) == 0 || len(m.usageData.timeline) == 0 {
+		t.Fatalf("usage loaded %d rows and %d timeline series", len(m.usageData.rows), len(m.usageData.timeline))
+	}
+	for _, group := range []string{"model", "project", "agent", "blocks", "day"} {
+		m = press(t, m, "l")
+		if m.usage.group != group || m.usageData.filter != m.usage {
+			t.Fatalf("l: group %q (data for %+v), want %q", m.usage.group, m.usageData.filter, group)
+		}
+		for i, line := range strings.Split(m.View(), "\n") {
+			if w := lipgloss.Width(line); w > m.width {
+				t.Errorf("%s: line %d is %d cells wide, terminal is %d", group, i, w, m.width)
+			}
+		}
+	}
+	m = press(t, m, "d")
+	if m.usage.days != 7 || !strings.Contains(m.View(), "last 7 days") {
+		t.Errorf("d: range %d days, want 7", m.usage.days)
 	}
 }
 

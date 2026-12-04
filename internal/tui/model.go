@@ -21,7 +21,7 @@ type view int
 const (
 	viewOverview view = iota
 	viewSessions
-	viewCost
+	viewUsage
 	viewTail // a session's page, opened from a list; not in the nav
 )
 
@@ -32,7 +32,7 @@ var nav = []struct {
 }{
 	{viewOverview, "Overview"},
 	{viewSessions, "Sessions"},
-	{viewCost, "Usage"},
+	{viewUsage, "Usage"},
 }
 
 // Page sizes. The sessions list holds what fits a tall terminal; the tail
@@ -40,7 +40,6 @@ var nav = []struct {
 const (
 	sessionsLimit = 100
 	tailLimit     = 500
-	costDays      = 14
 )
 
 // Model is the Bubble Tea model. Build it with New.
@@ -78,10 +77,8 @@ type Model struct {
 	sessTab    string
 	tabScroll  int // lines down in a tab other than the transcript
 
-	today  *query.UsageRow
-	block  *query.BlockRow
-	days   []query.UsageRow
-	charts chartRenderer
+	usage     usageFilter
+	usageData usageMsg
 
 	status   string
 	err      error
@@ -99,17 +96,10 @@ func New(ctx context.Context, svc *query.Service) Model {
 		svc:       svc,
 		changedAt: map[string]time.Time{},
 		follow:    true,
-		charts:    textCharts{},
+		usage:     usageFilter{group: "day"},
 		canvas:    charts.New(false, 0, 0),
 		status:    "starting…",
 	}
-}
-
-// WithCharts swaps the chart renderer (the Kitty graphics one, when the
-// terminal supports it).
-func (m Model) WithCharts(c chartRenderer) Model {
-	m.charts = c
-	return m
 }
 
 // WithCanvas sets the chart canvas (the Kitty-capable one, when the
@@ -130,17 +120,12 @@ type (
 		from int // first seq fetched; -1 = whole tail
 		msgs []query.TranscriptMessage
 	}
-	costMsg struct {
-		today *query.UsageRow
-		block *query.BlockRow
-		days  []query.UsageRow
-	}
 	errMsg struct{ err error }
 )
 
 // Init loads the first data. The change feed arrives through Follow.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadOverview(), m.loadSessions(), m.loadCost(), m.loadModels())
+	return tea.Batch(m.loadOverview(), m.loadSessions(), m.loadUsage(), m.loadModels())
 }
 
 // Follow sends every change-feed batch to the program (pass its Send)
@@ -176,33 +161,5 @@ func (m Model) loadTail(ref sessionRef, from int) tea.Cmd {
 			return errMsg{err}
 		}
 		return transcriptMsg{ref: ref, from: from, msgs: msgs}
-	}
-}
-
-func (m Model) loadCost() tea.Cmd {
-	return func() tea.Msg {
-		now := time.Now().UTC()
-		days, err := m.svc.Usage(m.ctx, query.UsageFilter{
-			GroupBy: "day",
-			Since:   now.AddDate(0, 0, -(costDays - 1)).Format("2006-01-02"),
-			Until:   now.Format("2006-01-02"),
-		})
-		if err != nil {
-			return errMsg{err}
-		}
-		out := costMsg{days: days}
-		for i := range days {
-			if days[i].Group == now.Format("2006-01-02") {
-				out.today = &days[i]
-			}
-		}
-		blocks, err := m.svc.Blocks(m.ctx, "", 1)
-		if err != nil {
-			return errMsg{err}
-		}
-		if len(blocks) > 0 && blocks[0].Active {
-			out.block = &blocks[0]
-		}
-		return out
 	}
 }

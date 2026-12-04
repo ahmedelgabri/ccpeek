@@ -373,3 +373,84 @@ func (c *Canvas) Area(id uint32, values []float64, marks []int, cols, rows int) 
 	}
 	return strings.Join(lines, "\n")
 }
+
+// Series is one stacked layer of a StackedBars chart.
+type Series struct {
+	Name   string
+	Token  string    // colour token
+	Values []float64 // one per x position
+}
+
+// StackedBars draws one stacked bar per x position (summed into columns
+// when there are more positions than columns), cols×rows cells.
+func (c *Canvas) StackedBars(id uint32, series []Series, n, cols, rows int) string {
+	if n == 0 || cols <= 0 || rows <= 0 {
+		return ""
+	}
+	cols = min(cols, max(n, 1)*4) // a bar is at most four cells wide
+	// col[x][s] sums series s over the positions in column x.
+	col := make([][]float64, cols)
+	top := 0.0
+	for x := range cols {
+		col[x] = make([]float64, len(series))
+		lo, hi := x*n/cols, max(x*n/cols+1, (x+1)*n/cols)
+		total := 0.0
+		for s, sr := range series {
+			for i := lo; i < hi && i < len(sr.Values); i++ {
+				col[x][s] += sr.Values[i]
+			}
+			total += col[x][s]
+		}
+		top = max(top, total)
+	}
+	if c.kitty {
+		colors := make([]color.RGBA, len(series))
+		for s, sr := range series {
+			colors[s] = theme.RGB(sr.Token)
+		}
+		key := fmt.Sprint("stack", col, cols, rows, colors)
+		return strings.Join(c.place(id, key, cols, rows, func(w, h int) *image.RGBA {
+			img := image.NewRGBA(image.Rect(0, 0, w, h))
+			step := float64(w) / float64(cols)
+			gap := 0
+			if step >= 4 {
+				gap = max(1, int(step/6))
+			}
+			for x := range cols {
+				y := h
+				for s := range series {
+					if top <= 0 || col[x][s] <= 0 {
+						continue
+					}
+					bh := max(1, int(col[x][s]/top*float64(h)))
+					for px := int(float64(x) * step); px < int(float64(x+1)*step)-gap; px++ {
+						for py := max(0, y-bh); py < y; py++ {
+							img.SetRGBA(px, py, colors[s])
+						}
+					}
+					y -= bh
+				}
+			}
+			return img
+		}), "\n")
+	}
+	// Text: each cell takes the colour of the layer covering its middle.
+	var lines []string
+	for r := rows - 1; r >= 0; r-- {
+		var b strings.Builder
+		for x := range cols {
+			mid := (float64(r) + 0.5) / float64(rows) * top
+			acc, cell := 0.0, " "
+			for s := range series {
+				if top > 0 && col[x][s] > 0 && mid < acc+col[x][s] {
+					cell = ui.Fg(series[s].Token).Render("█")
+					break
+				}
+				acc += col[x][s]
+			}
+			b.WriteString(cell)
+		}
+		lines = append(lines, b.String())
+	}
+	return strings.Join(lines, "\n")
+}
