@@ -1,6 +1,6 @@
 {
   "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-  "fetched_at": "2026-12-04T14:08:57Z",
+  "fetched_at": "2026-12-04T14:30:21Z",
   "history": {
     "claude-sonnet-5": [
       {

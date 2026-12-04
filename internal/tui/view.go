@@ -85,12 +85,12 @@ func (m Model) viewSidebar(height int) string {
 }
 
 func (m Model) viewFooter() string {
-	help := "1-3 pages · tab next · j/k scroll · r reload · q quit"
+	help := "1-3 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
 	case viewSessions:
-		help = "↑↓ move · enter open · 1-3 pages · r reload · q quit"
+		help = "j/k ^d/^u gg/G move · enter open · 1-3 pages · r reload · q quit"
 	case viewTail:
-		help = "↑↓/pgup/pgdn scroll · G end · f follow · esc back · q quit"
+		help = "j/k ^d/^u ^f/^b scroll · gg top · G end+follow · f follow · esc back · q quit"
 	}
 	status := ui.Faint(m.status)
 	if m.err != nil {

@@ -221,3 +221,9 @@ func (m Model) overviewSide(st *query.Stats, width int) string {
 		ui.Panel("Recent file edits", strings.Join(files, "\n"), width),
 	}, "\n")
 }
+
+// overviewMaxScroll is how far the Overview page can scroll.
+func (m Model) overviewMaxScroll() int {
+	lines := strings.Count(m.viewOverview(m.bodyWidth()), "\n") + 1
+	return max(0, lines-m.bodyHeight())
+}

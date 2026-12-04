@@ -80,65 +80,54 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	}
+	mo := m.motionFor(msg.String())
+	page := m.bodyHeight()
 	switch m.view {
 	case viewOverview:
-		page := max(1, m.bodyHeight()-1)
-		switch msg.String() {
-		case "j", "down":
-			m.pageScroll++
-		case "k", "up":
-			m.pageScroll--
-		case "pgdown", " ":
-			m.pageScroll += page
-		case "pgup", "b":
-			m.pageScroll -= page
-		case "g", "home":
+		switch mo {
+		case toTop:
 			m.pageScroll = 0
-		case "G", "end":
-			m.pageScroll = 1 << 30
+		case toBottom:
+			m.pageScroll = 1 << 30 // View clamps the far end; it knows the page height
+		default:
+			m.pageScroll = max(0, min(m.pageScroll, m.overviewMaxScroll())+mo.step(page))
 		}
-		// View clamps the far end; it knows the page height.
-		m.pageScroll = max(0, m.pageScroll)
 	case viewSessions:
-		switch msg.String() {
-		case "j", "down":
-			m.cursor = min(m.cursor+1, max(0, len(m.sessions)-1))
-		case "k", "up":
-			m.cursor = max(m.cursor-1, 0)
-		case "g", "home":
+		last := max(0, len(m.sessions)-1)
+		switch mo {
+		case toTop:
 			m.cursor = 0
-		case "G", "end":
-			m.cursor = max(0, len(m.sessions)-1)
-		case "enter":
-			if m.cursor < len(m.sessions) {
-				s := m.sessions[m.cursor]
-				m.tail = sessionRef{s.Agent, s.ID}
-				m.transcript, m.scroll, m.follow = nil, 0, true
-				m.view = viewTail
-				return m, m.loadTail(m.tail, -1)
-			}
+		case toBottom:
+			m.cursor = last
+		default:
+			m.cursor = max(0, min(last, m.cursor+mo.step(page)))
+		}
+		if msg.String() == "enter" && m.cursor < len(m.sessions) {
+			s := m.sessions[m.cursor]
+			m.tail = sessionRef{s.Agent, s.ID}
+			m.transcript, m.scroll, m.follow = nil, 0, true
+			m.view = viewTail
+			return m, m.loadTail(m.tail, -1)
 		}
 	case viewTail:
-		page := max(1, m.bodyHeight()-1)
-		switch msg.String() {
-		case "j", "down":
-			m.scroll = max(m.scroll-1, 0)
-		case "k", "up":
-			m.scroll++
-		case "pgdown", " ":
-			m.scroll = max(m.scroll-page, 0)
-		case "pgup", "b":
-			m.scroll += page
-		case "G", "end":
+		// scroll counts lines up from the end, so down is negative.
+		top := max(0, len(m.tailLines())-(page-1))
+		switch mo {
+		case toTop:
+			m.scroll = top
+		case toBottom:
 			m.scroll = 0
-		case "f":
+		default:
+			m.scroll = max(0, min(top, m.scroll-mo.step(page-1)))
+		}
+		if msg.String() == "f" {
 			m.follow = !m.follow
 		}
 		// Scrolling back up is reading history: stop following until the
 		// reader returns to the end.
 		if m.scroll > 0 {
 			m.follow = false
-		} else if msg.String() == "G" || msg.String() == "end" {
+		} else if mo == toBottom {
 			m.follow = true
 		}
 	}

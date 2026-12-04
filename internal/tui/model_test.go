@@ -102,6 +102,12 @@ func press(t *testing.T, m Model, key string) Model {
 	case "enter":
 		k = tea.KeyMsg{Type: tea.KeyEnter}
 	}
+	switch key {
+	case "ctrl+d":
+		k = tea.KeyMsg{Type: tea.KeyCtrlD}
+	case "ctrl+u":
+		k = tea.KeyMsg{Type: tea.KeyCtrlU}
+	}
 	next, cmd := m.Update(k)
 	return drive(t, next.(Model), cmd)
 }
@@ -237,5 +243,50 @@ func TestTextBarsScaleToTheLargestValue(t *testing.T) {
 	want := "    █ \n  █ █ \na b c"
 	if out != want {
 		t.Errorf("bars:\n%q\nwant:\n%q", out, want)
+	}
+}
+
+// TestVimMotions: gg is two presses and a lone g moves nothing; G
+// returns to the end of the transcript and resumes following.
+func TestVimMotions(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	m = press(t, m, "G")
+	if m.cursor != len(m.sessions)-1 {
+		t.Fatalf("G: cursor %d, want the last row %d", m.cursor, len(m.sessions)-1)
+	}
+	m = press(t, m, "g")
+	if m.cursor == 0 {
+		t.Fatal("a single g jumped to the top")
+	}
+	m = press(t, m, "j") // disarms the pending g
+	m = press(t, m, "g")
+	if m.cursor == 0 {
+		t.Fatal("g, j, g acted as gg")
+	}
+	m = press(t, m, "g")
+	if m.cursor != 0 {
+		t.Fatalf("gg: cursor %d, want 0", m.cursor)
+	}
+
+	m.height = 4 // a short window, so the transcript scrolls
+	m = press(t, m, "enter")
+	if !m.follow || m.scroll != 0 {
+		t.Fatalf("opening the tail: follow=%v scroll=%d", m.follow, m.scroll)
+	}
+	if n := len(m.tailLines()); n <= 2*m.bodyHeight() {
+		t.Fatalf("precondition: the transcript (%d lines) must span several %d-line windows", n, m.bodyHeight())
+	}
+	m = press(t, m, "ctrl+u")
+	if m.scroll == 0 || m.follow {
+		t.Fatalf("ctrl+u: scroll=%d follow=%v, want scrolled up and paused", m.scroll, m.follow)
+	}
+	half := m.scroll
+	m = press(t, press(t, m, "g"), "g")
+	if top := max(0, len(m.tailLines())-(m.bodyHeight()-1)); m.scroll != top || m.scroll < half {
+		t.Fatalf("gg: scroll=%d, want the top %d", m.scroll, top)
+	}
+	m = press(t, m, "G")
+	if m.scroll != 0 || !m.follow {
+		t.Fatalf("G: scroll=%d follow=%v, want the end and following", m.scroll, m.follow)
 	}
 }

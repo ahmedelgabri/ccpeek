@@ -50,7 +50,8 @@ type Model struct {
 
 	width, height int
 	view          view
-	pageScroll    int // lines scrolled down on a scrolling page
+	pageScroll    int  // lines scrolled down on a scrolling page
+	pendingG      bool // the first g of gg
 
 	overview overviewData
 	canvas   *charts.Canvas
