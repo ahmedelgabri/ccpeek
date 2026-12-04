@@ -66,10 +66,17 @@ type Model struct {
 	// changedAt marks sessions the feed touched while the TUI was open.
 	changedAt map[string]time.Time
 
+	// The open session's page.
 	tail       sessionRef
 	transcript []query.TranscriptMessage
 	follow     bool
-	scroll     int // lines up from the bottom of the tail
+	scroll     int // transcript lines up from its end
+	detail     *query.SessionDetail
+	tools      []query.ToolCallRow
+	events     []query.EventRow
+	context    *query.SessionContext
+	sessTab    string
+	tabScroll  int // lines down in a tab other than the transcript
 
 	today  *query.UsageRow
 	block  *query.BlockRow

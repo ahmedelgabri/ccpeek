@@ -268,13 +268,14 @@ func TestVimMotions(t *testing.T) {
 		t.Fatalf("gg: cursor %d, want 0", m.cursor)
 	}
 
-	m.height = 4 // a short window, so the transcript scrolls
+	m.height = 20 // the header fits, and the transcript still scrolls
 	m = press(t, m, "enter")
 	if !m.follow || m.scroll != 0 {
 		t.Fatalf("opening the tail: follow=%v scroll=%d", m.follow, m.scroll)
 	}
-	if n := len(m.tailLines()); n <= 2*m.bodyHeight() {
-		t.Fatalf("precondition: the transcript (%d lines) must span several %d-line windows", n, m.bodyHeight())
+	m.height -= m.sessionBodyHeight() - 3 // a 3-line transcript window under the header
+	if n, h := len(m.tailLines()), m.sessionBodyHeight(); n <= 2*h {
+		t.Fatalf("precondition: the transcript (%d lines) must span several %d-line windows", n, h)
 	}
 	m = press(t, m, "ctrl+u")
 	if m.scroll == 0 || m.follow {
@@ -282,8 +283,8 @@ func TestVimMotions(t *testing.T) {
 	}
 	half := m.scroll
 	m = press(t, press(t, m, "g"), "g")
-	if top := max(0, len(m.tailLines())-(m.bodyHeight()-1)); m.scroll != top || m.scroll < half {
-		t.Fatalf("gg: scroll=%d, want the top %d", m.scroll, top)
+	if m.scroll < half || !strings.Contains(m.View(), m.tailLines()[0]) {
+		t.Fatalf("gg (scroll=%d): the transcript's first line is not on screen:\n%s", m.scroll, m.View())
 	}
 	m = press(t, m, "G")
 	if m.scroll != 0 || !m.follow {
@@ -348,5 +349,45 @@ func TestSessionsPageFiltersAndGroups(t *testing.T) {
 	m = press(t, m, "c")
 	if !m.sessFilter.compact || m.rowHeight() != 1 {
 		t.Fatal("c did not switch to compact rows")
+	}
+}
+
+func TestSessionPageTabs(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	for i, s := range m.sessions {
+		if s.ID == tailSession {
+			m.cursor = i
+		}
+	}
+	m = press(t, m, "enter")
+	if m.detail == nil || m.detail.ID != tailSession {
+		t.Fatal("enter did not load the session")
+	}
+	view := m.View()
+	for _, want := range []string{"COST", "INPUT", "MESSAGES", "TOOL CALLS", "▸ transcript", "commands", "files", "context"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("session page lacks %q", want)
+		}
+	}
+	seen := map[string]bool{}
+	for range m.visibleTabs() {
+		seen[m.sessTab] = true
+		for i, line := range strings.Split(m.View(), "\n") {
+			if w := lipgloss.Width(line); w > m.width {
+				t.Errorf("%s tab: line %d is %d cells wide, terminal is %d", m.sessTab, i, w, m.width)
+			}
+		}
+		m = press(t, m, "l")
+	}
+	if len(seen) != len(m.visibleTabs()) || m.sessTab != "transcript" {
+		t.Errorf("l visited %v and ended on %q, want every tab and back to transcript", seen, m.sessTab)
+	}
+	m = press(t, m, "h")
+	if m.sessTab != m.visibleTabs()[len(m.visibleTabs())-1] {
+		t.Errorf("h from the first tab went to %q, want the last", m.sessTab)
+	}
+	m = press(t, m, "esc")
+	if m.view != viewSessions {
+		t.Error("esc did not go back to the list")
 	}
 }

@@ -47,11 +47,23 @@ func Agent(slug string) string {
 	return "ink-faint"
 }
 
-// Tool is the token name of a tool kind's colour, as in ui/src/ui.tsx.
+// toolTokens is ui/src/ui.tsx's TOOL_COLOR: canonical tool kind → token.
+var toolTokens = map[string]string{
+	"shell":      "tool-shell",
+	"file_edit":  "tool-edit",
+	"file_write": "tool-write",
+	"file_read":  "tool-read",
+	"search":     "tool-search",
+	"discovery":  "tool-discovery",
+	"web":        "tool-web",
+	"subagent":   "tool-subagent",
+	"script":     "tool-script",
+}
+
+// Tool is the token name of a canonical tool kind's colour.
 func Tool(kind string) string {
-	switch kind {
-	case "shell", "edit", "write", "read", "search", "discovery", "web", "subagent", "script":
-		return "tool-" + kind
+	if t, ok := toolTokens[kind]; ok {
+		return t
 	}
 	return "ink-faint"
 }

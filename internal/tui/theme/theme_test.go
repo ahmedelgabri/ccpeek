@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/ahmedelgabri/ccpeek/internal/canon"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/theme/cssvars"
 )
 
@@ -38,5 +39,23 @@ func TestMixMatchesItsEndpoints(t *testing.T) {
 	}
 	if got := Mix(a, b, 0); got != b {
 		t.Errorf("Mix(a, b, 0) = %v, want b %v", got, b)
+	}
+}
+
+// TestToolColoursCoverEveryKind: every canonical tool kind but "other"
+// has its own colour token in the palette, as on the web UI. The kinds
+// are canon's names; the web UI's TOOL_COLOR keys are the same.
+func TestToolColoursCoverEveryKind(t *testing.T) {
+	kinds := []canon.ToolKind{
+		canon.ToolShell, canon.ToolFileRead, canon.ToolFileWrite, canon.ToolFileEdit,
+		canon.ToolSearch, canon.ToolDiscovery, canon.ToolSubagent, canon.ToolWeb, canon.ToolScript,
+	}
+	for _, kind := range kinds {
+		token := Tool(string(kind))
+		if token == "ink-faint" {
+			t.Errorf("tool kind %q has no colour", kind)
+		} else if _, ok := tokens[token]; !ok {
+			t.Errorf("tool kind %q maps to %q, which the palette lacks", kind, token)
+		}
 	}
 }

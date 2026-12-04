@@ -79,7 +79,10 @@ func (c *Canvas) place(id uint32, key string, cols, rows int, draw func(w, h int
 	return kitty.Placeholders(id, cols, rows)
 }
 
-var sparkLevels = []rune("▁▂▃▄▅▆▇█")
+var (
+	sparkLevels = []rune("▁▂▃▄▅▆▇█")
+	areaLevels  = []rune(" ▁▂▃▄▅▆▇█")
+)
 
 // Sparkline draws values as a one-row line chart cols cells wide.
 func (c *Canvas) Sparkline(id uint32, values []float64, cols int) string {
@@ -289,3 +292,84 @@ func (c *Canvas) Heatmap(id uint32, days []Day, width int, today time.Time) stri
 
 func sqrt(v float64) float64 { return math.Sqrt(v) }
 func ceil(v float64) float64 { return math.Ceil(v) }
+
+// Area draws values as a filled area chart cols×rows cells, scaled to the
+// largest value, with marks (indexes into values) drawn as vertical lines
+// in the warn colour — the context chart's compactions.
+func (c *Canvas) Area(id uint32, values []float64, marks []int, cols, rows int) string {
+	if len(values) == 0 || cols <= 0 || rows <= 0 {
+		return ""
+	}
+	top := 0.0
+	for _, v := range values {
+		top = max(top, v)
+	}
+	// One value per column: the largest in its bucket, so peaks survive.
+	col := make([]float64, cols)
+	marked := make([]bool, cols)
+	for i, v := range values {
+		x := min(cols-1, i*cols/len(values))
+		col[x] = max(col[x], v)
+	}
+	for _, i := range marks {
+		if i >= 0 && i < len(values) {
+			marked[min(cols-1, i*cols/len(values))] = true
+		}
+	}
+	if c.kitty {
+		accent, warn := theme.RGB("accent"), theme.RGB("warn")
+		key := fmt.Sprint("area", values, marks, cols, rows, accent)
+		return strings.Join(c.place(id, key, cols, rows, func(w, h int) *image.RGBA {
+			img := image.NewRGBA(image.Rect(0, 0, w, h))
+			fill := color.RGBA{accent.R, accent.G, accent.B, 0x55}
+			y := func(v float64) int {
+				if top <= 0 {
+					return h - 1
+				}
+				return int((1 - v/top) * float64(h-2))
+			}
+			for x := range w {
+				i := min(len(values)-1, x*len(values)/w)
+				for yy := y(values[i]); yy < h; yy++ {
+					img.SetRGBA(x, yy, fill)
+				}
+				if x > 0 {
+					p := min(len(values)-1, (x-1)*len(values)/w)
+					line(img, x-1, y(values[p]), x, y(values[i]), accent)
+				}
+			}
+			for _, i := range marks {
+				if i < 0 || i >= len(values) {
+					continue
+				}
+				x := i * w / len(values)
+				for yy := 0; yy < h; yy += 3 { // dashed, as on the web chart
+					img.SetRGBA(x, yy, warn)
+					img.SetRGBA(x, yy+1, warn)
+				}
+			}
+			return img
+		}), "\n")
+	}
+	var lines []string
+	for r := rows - 1; r >= 0; r-- {
+		var b strings.Builder
+		for x := range cols {
+			level := 0
+			if top > 0 {
+				level = min(8, max(0, int(col[x]/top*float64(rows*8))-r*8))
+			}
+			cell := string(areaLevels[level])
+			token := "accent"
+			if marked[x] {
+				token = "warn"
+				if level == 0 {
+					cell = "┊"
+				}
+			}
+			b.WriteString(ui.Fg(token).Render(cell))
+		}
+		lines = append(lines, b.String())
+	}
+	return strings.Join(lines, "\n")
+}

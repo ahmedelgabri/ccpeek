@@ -14,9 +14,6 @@ import (
 
 var (
 	styleDim      = lipgloss.NewStyle().Faint(true)
-	styleLive     = lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Bold(true)
-	styleUser     = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true)
-	styleAgent    = lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Bold(true)
 	styleHeadline = lipgloss.NewStyle().Bold(true)
 )
 
@@ -43,7 +40,7 @@ func (m Model) View() string {
 	case viewSessions:
 		body = m.viewSessionsPage(m.bodyWidth())
 	case viewTail:
-		body = m.viewTail()
+		body = m.viewSession(m.bodyWidth())
 	case viewCost:
 		body = m.viewCost()
 	}
@@ -92,60 +89,13 @@ func (m Model) viewFooter() string {
 			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
 		}
 	case viewTail:
-		help = "j/k ^d/^u ^f/^b scroll · gg top · G end+follow · f follow · esc back · q quit"
+		help = "h/l tabs · j/k ^d/^u gg/G scroll · f follow · esc back · q quit"
 	}
 	status := ui.Faint(m.status)
 	if m.err != nil {
 		status = ui.Fg("warn").Render("error: " + m.err.Error())
 	}
 	return ui.Fit(" "+ui.Faint(help)+"  "+status, m.width)
-}
-
-// tailLines renders the loaded transcript as wrapped lines.
-func (m Model) tailLines() []string {
-	width := max(20, m.bodyWidth()-4)
-	wrap := lipgloss.NewStyle().Width(width)
-	var lines []string
-	for _, msg := range m.transcript {
-		text := strings.TrimSpace(msg.Text)
-		if text == "" {
-			continue
-		}
-		prefix := styleDim.Render("· ")
-		style := styleDim
-		switch {
-		case msg.Role == "user" && msg.Kind == "message":
-			prefix, style = styleUser.Render("› "), lipgloss.NewStyle()
-		case msg.Role == "assistant":
-			prefix, style = styleAgent.Render("‹ "), lipgloss.NewStyle()
-		}
-		for i, line := range strings.Split(wrap.Render(text), "\n") {
-			if i == 0 {
-				lines = append(lines, prefix+style.Render(line))
-			} else {
-				lines = append(lines, "  "+style.Render(line))
-			}
-		}
-		lines = append(lines, "")
-	}
-	return lines
-}
-
-func (m Model) viewTail() string {
-	if m.tail.id == "" {
-		return styleDim.Render("Pick a session in the sessions view (1) and press enter.")
-	}
-	head := styleHeadline.Render(m.tail.agent + " · " + m.tail.id)
-	if m.follow {
-		head += "  " + styleLive.Render("following")
-	} else {
-		head += "  " + styleDim.Render(fmt.Sprintf("paused, %d lines up (G to follow)", m.scroll))
-	}
-	lines := m.tailLines()
-	h := m.bodyHeight() - 1
-	end := max(0, len(lines)-m.scroll)
-	start := max(0, end-h)
-	return head + "\n" + strings.Join(lines[start:end], "\n")
 }
 
 func (m Model) viewCost() string {

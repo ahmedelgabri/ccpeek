@@ -47,6 +47,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll = max(0, m.scroll+len(m.tailLines())-before)
 		}
 		return m, nil
+	case detailMsg:
+		if msg.ref == m.tail {
+			m.detail = msg.detail
+		}
+		return m, nil
+	case toolsMsg:
+		if msg.ref == m.tail {
+			m.tools = msg.rows
+		}
+		return m, nil
+	case eventsMsg:
+		if msg.ref == m.tail {
+			m.events = msg.rows
+		}
+		return m, nil
+	case contextMsg:
+		if msg.ref == m.tail {
+			m.context = msg.ctx
+		}
+		return m, nil
 	case overviewMsg:
 		m.overview = overviewData(msg)
 		return m, nil
@@ -81,10 +101,6 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.view, m.pageScroll = nav[(at+step)%len(nav)].view, 0
 	case "1", "2", "3":
 		m.view, m.pageScroll = nav[msg.String()[0]-'1'].view, 0
-	case "esc":
-		if m.view == viewTail {
-			m.view = viewSessions
-		}
 	case "r":
 		cmds := []tea.Cmd{m.loadOverview(), m.loadSessions(), m.loadCost()}
 		if m.tail.id != "" {
@@ -107,36 +123,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case viewSessions:
 		return m.keySessions(msg.String(), mo)
 	case viewTail:
-		// scroll counts lines up from the end, so down is negative.
-		top := max(0, len(m.tailLines())-(page-1))
-		switch mo {
-		case toTop:
-			m.scroll = top
-		case toBottom:
-			m.scroll = 0
-		default:
-			m.scroll = max(0, min(top, m.scroll-mo.step(page-1)))
-		}
-		if msg.String() == "f" {
-			m.follow = !m.follow
-		}
-		// Scrolling back up is reading history: stop following until the
-		// reader returns to the end.
-		if m.scroll > 0 {
-			m.follow = false
-		} else if mo == toBottom {
-			m.follow = true
-		}
+		return m.keySession(msg.String(), mo)
 	}
 	return m, nil
-}
-
-// openSession shows one session's page.
-func (m Model) openSession(ref sessionRef) (Model, tea.Cmd) {
-	m.tail = ref
-	m.transcript, m.scroll, m.follow = nil, 0, true
-	m.view = viewTail
-	return m, m.loadTail(ref, -1)
 }
 
 // applyFeed turns one feed batch into the reloads it calls for. The list
@@ -148,7 +137,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 	if f.Reset {
 		cmds = append(cmds, m.loadOverview(), m.loadSessions(), m.loadCost())
 		if m.tail.id != "" {
-			cmds = append(cmds, m.loadTail(m.tail, -1))
+			cmds = append(cmds, m.reloadSession(-1))
 		}
 		return m, tea.Batch(cmds...)
 	}
@@ -185,7 +174,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.loadCost())
 	}
 	if tailFrom != -2 {
-		cmds = append(cmds, m.loadTail(m.tail, tailFrom))
+		cmds = append(cmds, m.reloadSession(tailFrom))
 	}
 	return m, tea.Batch(cmds...)
 }

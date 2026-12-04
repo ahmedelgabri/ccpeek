@@ -73,7 +73,32 @@ type Tile struct {
 }
 
 // StatTile renders a tile width cells wide.
-func StatTile(t Tile, width int) string {
+func StatTile(t Tile, width int) string { return statTile(t, width, false) }
+
+// TileRow lays tiles out across width, wrapping to more rows when a tile
+// would be narrower than minW. Its tiles are compact: label and figure.
+func TileRow(tiles []Tile, width, minW int) string {
+	if len(tiles) == 0 {
+		return ""
+	}
+	perRow := max(1, min(len(tiles), width/minW))
+	tileW := width / perRow
+	var rows []string
+	for i := 0; i < len(tiles); i += perRow {
+		var row []string
+		for j := i; j < min(i+perRow, len(tiles)); j++ {
+			w := tileW
+			if j == i+perRow-1 {
+				w = width - tileW*(perRow-1) // the last tile takes the rounding
+			}
+			row = append(row, statTile(tiles[j], w, true))
+		}
+		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, row...))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func statTile(t Tile, width int, compact bool) string {
 	inner := max(1, width-4)
 	value := ink.Bold(true).Render(t.Value)
 	if t.Warn {
@@ -90,7 +115,10 @@ func StatTile(t Tile, width int) string {
 	if detail == "" {
 		detail = " "
 	}
-	body := Fit(Microlabel(t.Label), inner) + "\n" + Fit(row, inner) + "\n" + Fit(Faint(detail), inner)
+	body := Fit(Microlabel(t.Label), inner) + "\n" + Fit(row, inner)
+	if !compact {
+		body += "\n" + Fit(Faint(detail), inner)
+	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(theme.C("edge")).
