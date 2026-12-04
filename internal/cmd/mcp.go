@@ -161,8 +161,20 @@ func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context)
 			logf("WARNING: %v\n", err)
 		}
 	}
-	if err := eng.runner.Watch(ctx, opts, debounce, nil); err != nil && ctx.Err() == nil {
+	if err := eng.runner.WatchShared(ctx, opts, debounce, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 		logf("WARNING: not watching for new sessions (serving the archive as last indexed): %v\n", err)
+	}
+}
+
+// watchRoleLogger reports which process re-indexes on file changes: one
+// process holds the archive's watch lease, the others follow its commits.
+func watchRoleLogger(logf func(string, ...any)) func(bool) {
+	return func(indexing bool) {
+		if indexing {
+			logf("Watch mode enabled (re-indexing on changes)\n")
+		} else {
+			logf("Another ccpeek process is re-indexing this archive; following its changes\n")
+		}
 	}
 }
 

@@ -367,7 +367,6 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 			logf("WARNING: %v\n", err)
 		}
 		if watch {
-			logf("Watch mode enabled (re-indexing on changes)\n")
 			// Watch passes carry the prune policy the serve run started
 			// with, and re-scan what each pass changed — otherwise new
 			// secrets (and pruned sources) stay stale until a restart.
@@ -378,7 +377,7 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 					logf("WARNING: %v\n", err)
 				}
 			}
-			if err := eng.runner.Watch(ctx, watchOpts, 0, nil); err != nil && ctx.Err() == nil {
+			if err := eng.runner.WatchShared(ctx, watchOpts, 0, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 				logf("WARNING: watch stopped: %v\n", err)
 			}
 		}

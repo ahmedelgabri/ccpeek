@@ -24,14 +24,9 @@ func lockPath(ctx context.Context, path string) (context.Context, func(), error)
 	if err := ctx.Err(); err != nil {
 		return ctx, nil, err
 	}
-	path, err := filepath.Abs(path)
+	path, err := canonicalPath(path)
 	if err != nil {
 		return ctx, nil, err
-	}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	} else if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
-		path = filepath.Join(parent, filepath.Base(path))
 	}
 	if held, _ := ctx.Value(maintenanceContextKey{}).(string); held == path {
 		return ctx, func() {}, nil
@@ -62,4 +57,46 @@ func lockPath(ctx context.Context, path string) (context.Context, func(), error)
 		case <-timer.C:
 		}
 	}
+}
+
+// canonicalPath resolves symlinks, so two spellings of one archive share
+// one lock file.
+func canonicalPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	} else if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		path = filepath.Join(parent, filepath.Base(path))
+	}
+	return path, nil
+}
+
+// TryWatchLease claims the right to run the archive's watch loop. Only
+// one process should re-index on file changes: serve, tui and mcp each
+// used to run their own loop over the same archive, doing the same work
+// several times. ok=false means another process holds the lease; that
+// process's commits still reach this one through the change feed. The
+// operating system drops the lock when its holder exits, so a crashed
+// indexer never leaves a stale lease.
+func (s *Store) TryWatchLease() (release func(), ok bool, err error) {
+	if s.path == "" || s.path == ":memory:" {
+		return func() {}, true, nil
+	}
+	path, err := canonicalPath(s.path)
+	if err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(path+".watch.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("opening watch lease: %w", err)
+	}
+	ok, err = tryFileLock(f)
+	if err != nil || !ok {
+		f.Close()
+		return nil, false, err
+	}
+	return func() { unlockFile(f); f.Close() }, true, nil
 }
