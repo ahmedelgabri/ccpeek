@@ -39,6 +39,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll = max(0, m.scroll+len(m.tailLines())-before)
 		}
 		return m, nil
+	case overviewMsg:
+		m.overview = overviewData(msg)
+		return m, nil
 	case costMsg:
 		m.today, m.block, m.days = msg.today, msg.block, msg.days
 		return m, nil
@@ -52,24 +55,50 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
-	case "tab":
-		m.view = (m.view + 1) % view(len(viewNames))
-	case "shift+tab":
-		m.view = (m.view + view(len(viewNames)) - 1) % view(len(viewNames))
-	case "1":
-		m.view = viewSessions
-	case "2":
-		m.view = viewTail
-	case "3":
-		m.view = viewCost
+	case "tab", "shift+tab":
+		step := 1
+		if msg.String() == "shift+tab" {
+			step = len(nav) - 1
+		}
+		at := 0
+		for i, n := range nav {
+			if n.view == m.view {
+				at = i
+			}
+		}
+		m.view, m.pageScroll = nav[(at+step)%len(nav)].view, 0
+	case "1", "2", "3":
+		m.view, m.pageScroll = nav[msg.String()[0]-'1'].view, 0
+	case "esc":
+		if m.view == viewTail {
+			m.view = viewSessions
+		}
 	case "r":
-		cmds := []tea.Cmd{m.loadSessions(), m.loadCost()}
+		cmds := []tea.Cmd{m.loadOverview(), m.loadSessions(), m.loadCost()}
 		if m.tail.id != "" {
 			cmds = append(cmds, m.loadTail(m.tail, -1))
 		}
 		return m, tea.Batch(cmds...)
 	}
 	switch m.view {
+	case viewOverview:
+		page := max(1, m.bodyHeight()-1)
+		switch msg.String() {
+		case "j", "down":
+			m.pageScroll++
+		case "k", "up":
+			m.pageScroll--
+		case "pgdown", " ":
+			m.pageScroll += page
+		case "pgup", "b":
+			m.pageScroll -= page
+		case "g", "home":
+			m.pageScroll = 0
+		case "G", "end":
+			m.pageScroll = 1 << 30
+		}
+		// View clamps the far end; it knows the page height.
+		m.pageScroll = max(0, m.pageScroll)
 	case viewSessions:
 		switch msg.String() {
 		case "j", "down":
@@ -123,7 +152,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 	m.lastFeed = time.Now()
 	var cmds []tea.Cmd
 	if f.Reset {
-		cmds = append(cmds, m.loadSessions(), m.loadCost())
+		cmds = append(cmds, m.loadOverview(), m.loadSessions(), m.loadCost())
 		if m.tail.id != "" {
 			cmds = append(cmds, m.loadTail(m.tail, -1))
 		}
@@ -151,6 +180,9 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 		case db.ChangeAggregates:
 			cost, sessions = true, true
 		}
+	}
+	if sessions || cost {
+		cmds = append(cmds, m.loadOverview())
 	}
 	if sessions {
 		cmds = append(cmds, m.loadSessions())

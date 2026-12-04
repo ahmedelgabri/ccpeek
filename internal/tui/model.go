@@ -13,17 +13,27 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/charts"
 )
 
 type view int
 
 const (
-	viewSessions view = iota
-	viewTail
+	viewOverview view = iota
+	viewSessions
 	viewCost
+	viewTail // a session's page, opened from a list; not in the nav
 )
 
-var viewNames = []string{"sessions", "tail", "cost"}
+// nav is the sidebar, in order; its index+1 is the page's number key.
+var nav = []struct {
+	view  view
+	label string
+}{
+	{viewOverview, "Overview"},
+	{viewSessions, "Sessions"},
+	{viewCost, "Usage"},
+}
 
 // Page sizes. The sessions list holds what fits a tall terminal; the tail
 // keeps the newest messages, which is what a live view is for.
@@ -40,6 +50,10 @@ type Model struct {
 
 	width, height int
 	view          view
+	pageScroll    int // lines scrolled down on a scrolling page
+
+	overview overviewData
+	canvas   *charts.Canvas
 
 	sessions []query.SessionSummary
 	cursor   int
@@ -73,6 +87,7 @@ func New(ctx context.Context, svc *query.Service) Model {
 		changedAt: map[string]time.Time{},
 		follow:    true,
 		charts:    textCharts{},
+		canvas:    charts.New(false, 0, 0),
 		status:    "starting…",
 	}
 }
@@ -81,6 +96,13 @@ func New(ctx context.Context, svc *query.Service) Model {
 // terminal supports it).
 func (m Model) WithCharts(c chartRenderer) Model {
 	m.charts = c
+	return m
+}
+
+// WithCanvas sets the chart canvas (the Kitty-capable one, when the
+// terminal supports images).
+func (m Model) WithCanvas(c *charts.Canvas) Model {
+	m.canvas = c
 	return m
 }
 
@@ -106,7 +128,7 @@ type (
 
 // Init loads the first data. The change feed arrives through Follow.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadSessions(), m.loadCost())
+	return tea.Batch(m.loadOverview(), m.loadSessions(), m.loadCost())
 }
 
 // Follow sends every change-feed batch to the program (pass its Send)

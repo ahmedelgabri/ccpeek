@@ -138,13 +138,42 @@ func (s *session) next(t *testing.T) {
 }
 
 func TestSessionsViewListsTheArchive(t *testing.T) {
-	m := start(t, newFixture(t).svc).m
+	m := press(t, start(t, newFixture(t).svc).m, "2")
 	view := m.View()
-	if !strings.Contains(view, "1 sessions") || !strings.Contains(view, "claude-code") {
+	if !strings.Contains(view, "Sessions") || !strings.Contains(view, "claude-code") {
 		t.Fatalf("sessions view:\n%s", view)
 	}
 	if len(m.sessions) == 0 {
 		t.Fatal("no sessions loaded")
+	}
+}
+
+// TestOverviewMatchesTheWebPage: the Overview opens first and carries
+// the web page's sections. Every line fits the terminal: a title with
+// newlines (a whole first prompt) used to spill rows across the screen.
+func TestOverviewMatchesTheWebPage(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	if m.view != viewOverview {
+		t.Fatalf("first page = %d, want the overview", m.view)
+	}
+	m.overview.recent[0].Title = "first line of a prompt\n\nfunction search() {\n  return 1\n}"
+	full := m.viewOverview(m.bodyWidth())
+	for _, want := range []string{
+		"Overview", "SESSIONS", "COST / MONTH", "TOKENS", "SCAN FINDINGS",
+		"ACTIVITY — SESSIONS PER UTC DAY, LAST 52 WEEKS", "LATEST SESSIONS", "AGENTS",
+		"TOOL CALLS BY KIND", "WORKSPACES BY COST", "RECENT FILE EDITS", "first line of a prompt",
+	} {
+		if !strings.Contains(full, want) {
+			t.Errorf("overview lacks %q", want)
+		}
+	}
+	if strings.Contains(full, "function search") {
+		t.Error("a title's second line reached the screen")
+	}
+	for i, line := range strings.Split(m.View(), "\n") {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Errorf("line %d is %d cells wide, terminal is %d", i, w, m.width)
+		}
 	}
 }
 
@@ -154,7 +183,7 @@ func TestSessionsViewListsTheArchive(t *testing.T) {
 func TestTailFollowsAppendedMessages(t *testing.T) {
 	fx := newFixture(t)
 	s := start(t, fx.svc)
-	m := s.m
+	m := press(t, s.m, "2")
 	for i, s := range m.sessions {
 		if s.ID == tailSession {
 			m.cursor = i

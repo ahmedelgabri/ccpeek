@@ -11,10 +11,12 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
 	"github.com/ahmedelgabri/ccpeek/internal/ingest"
 	"github.com/ahmedelgabri/ccpeek/internal/tui"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/charts"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/kitty"
 )
 
@@ -68,14 +70,20 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	watchOpts.OnPass = index.pass
 
 	model := tui.New(ctx, eng.query)
-	// Asked BEFORE the program takes over the terminal's input.
+	// Both questions go to the terminal BEFORE the program takes over its
+	// input: the background picks the palette's light or dark values, and
+	// Kitty support picks images or text charts.
+	lipgloss.HasDarkBackground()
 	if kitty.Detect(os.Stdin, os.Stdout) {
 		cellW, cellH := kitty.CellSize(os.Stdout)
-		if cellW == 0 || cellH == 0 {
-			cellW, cellH = 8, 16 // a typical cell, when the terminal does not say
-		}
-		model = model.WithCharts(tui.NewKittyCharts(cellW, cellH))
-		defer os.Stdout.WriteString(kitty.Delete(tui.ChartImageID))
+		canvas := charts.New(true, cellW, cellH)
+		model = model.WithCanvas(canvas).WithCharts(tui.NewKittyCharts(max(cellW, 8), max(cellH, 16)))
+		defer func() {
+			os.Stdout.WriteString(kitty.Delete(tui.ChartImageID))
+			for _, id := range canvas.IDs() {
+				os.Stdout.WriteString(kitty.Delete(id))
+			}
+		}()
 	}
 	program = tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx))
 	// fsnotify and the watch loop warn through the log package.
