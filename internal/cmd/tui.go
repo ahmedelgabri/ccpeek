@@ -22,10 +22,13 @@ import (
 
 var tuiCmd = &cobra.Command{
 	Use:   "tui",
-	Short: "Live terminal view of agent sessions, transcripts and cost",
-	Long: `A live terminal view over the same archive as the web UI: active
-sessions, the selected session's transcript as it grows, and a cost
-meter. It indexes in the background unless another ccpeek process
+	Short: "Live terminal view of the web UI's pages (experimental)",
+	Long: `Experimental: the keys, layout and graphics may change between
+releases.
+
+A live terminal view over the same archive as the web UI, with the same
+pages: overview, sessions and their transcripts as they grow, usage,
+insights, commands, artifacts, scan and compare. It indexes in the background unless another ccpeek process
 (serve --watch, mcp, another tui) already does; then it follows that
 process's changes.`,
 	RunE: runTUI,

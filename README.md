@@ -6,7 +6,7 @@ Explore your coding-agent history. A local web app that indexes
 session-centric database — conversations, plans, todos, tasks, shell
 snapshots, file history, paste cache, memories, and commands — with real
 token usage and estimated cost, plus an agent-facing query surface
-(`ccpeek query`, `/api/v1`, `ccpeek mcp`), live updates, and a live terminal view (`ccpeek tui`). Everything stays on this machine.
+(`ccpeek query`, `/api/v1`, `ccpeek mcp`), live updates, and an experimental live terminal view (`ccpeek tui`). Everything stays on this machine.
 
 <img width="1728" height="1085" alt="Screenshot 2026-07-28 at 14 38 11" src="https://github.com/user-attachments/assets/734e5f7d-207a-4b60-8df3-b32a49f11349" />
 
@@ -200,11 +200,13 @@ Every write to the archive also records what it changed in a change feed: which 
 
 Only one process re-indexes an archive on file changes. `ccpeek --watch`, `ccpeek mcp` and `ccpeek tui` share a lock: the first one indexes, the others follow its changes, and one of them takes over when it exits.
 
-## Terminal view
+## Terminal view (experimental)
 
 ```sh
 ccpeek tui
 ```
+
+The terminal view is experimental: its keys, layout and graphics may change between releases.
 
 The web UI's design and pages in the terminal, all live: Overview, Sessions (and each session's page: transcript, commands, tools, files, artifacts, subagents, events, context), Usage, Insights, Commands, Artifacts, Scan and Compare. Colours come from the web UI's palette and follow the terminal's light or dark background.
 
@@ -241,7 +243,7 @@ ccpeek query feed --follow                  # what each index pass changed, as N
 # Serve the UI + API (--watch re-indexes on file changes)
 ccpeek --watch
 
-# Live terminal view
+# Live terminal view (experimental)
 ccpeek tui
 
 # MCP server over stdio (register: claude mcp add ccpeek -- ccpeek mcp)

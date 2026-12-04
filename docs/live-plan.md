@@ -2,7 +2,7 @@
 
 ## Status
 
-In progress. Changes 1–4 are done locally: feed table and recording, `Feed`/`Follow` with the `feed` op, SSE + SPA live updates with the live tail, the watch lease (`serve --watch`, `ccpeek mcp` and `ccpeek tui` share one indexer), `ccpeek tui` with text charts, and Kitty graphics for the cost chart (Rex answers the graphics query; the image itself still needs a visual check in Kitty, Ghostty, Rex and tmux). Parts 1 and 2 are built locally; nothing is pushed. In progress: part 3, the TUI redesign to match the web UI. Phases 1a, 1b and 2 are done locally: every web page has its TUI counterpart. Nothing is pushed.
+Done, released in 2.4.0 with `ccpeek tui` marked experimental. Parts 1 and 2 and every phase of part 3 are built: the feed table and recording, `Feed`/`Follow` with the `feed` op, SSE + SPA live updates with the live tail, the watch lease (`serve --watch`, `ccpeek mcp` and `ccpeek tui` share one indexer), and a TUI page for every web page. Still open: a visual check of the Kitty images in Kitty, Ghostty and tmux (Rex answers the graphics query).
 
 ## Decisions
 

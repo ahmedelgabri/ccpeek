@@ -70,7 +70,7 @@ func (m Model) viewSidebar(height int) string {
 	if !m.lastFeed.IsZero() && time.Since(m.lastFeed) < recentlyChanged {
 		brand += " " + ui.Fg("ok").Render("●")
 	}
-	lines := []string{" " + brand, ""}
+	lines := []string{" " + brand, " " + ui.Faint("experimental"), ""}
 	for i, n := range nav {
 		active := n.view == m.view || (n.view == viewSessions && m.view == viewTail) ||
 			(n.view == viewArtifacts && m.view == viewArtifact)
