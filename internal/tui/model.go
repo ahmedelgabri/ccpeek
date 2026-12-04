@@ -22,7 +22,13 @@ const (
 	viewOverview view = iota
 	viewSessions
 	viewUsage
-	viewTail // a session's page, opened from a list; not in the nav
+	viewInsights
+	viewCommands
+	viewArtifacts
+	viewScan
+	viewCompare
+	viewTail     // a session's page, opened from a list; not in the nav
+	viewArtifact // one artifact, opened from Artifacts; not in the nav
 )
 
 // nav is the sidebar, in order; its index+1 is the page's number key.
@@ -33,6 +39,11 @@ var nav = []struct {
 	{viewOverview, "Overview"},
 	{viewSessions, "Sessions"},
 	{viewUsage, "Usage"},
+	{viewInsights, "Insights"},
+	{viewCommands, "Commands"},
+	{viewArtifacts, "Artifacts"},
+	{viewScan, "Scan"},
+	{viewCompare, "Compare"},
 }
 
 // Page sizes. The sessions list holds what fits a tall terminal; the tail
@@ -80,9 +91,35 @@ type Model struct {
 	usage     usageFilter
 	usageData usageMsg
 
+	insights     insightsFilter
+	insightsData insightsMsg
+
+	commands  []query.CommandRow
+	cmdFilter commandsFilter
+	cmdList   cursorList
+	cmdMore   bool
+
+	artifacts []query.ArtifactSummary
+	artKinds  []query.KindCount
+	artFilter artifactsFilter
+	artList   cursorList
+	artMore   bool
+	artifact  *query.ArtifactDetail
+
+	scan     scanMsg
+	scanAll  bool
+	scanList cursorList
+
+	compareA, compareB sessionRef
+	compare            compareMsg
+
 	status   string
 	err      error
 	lastFeed time.Time
+	// Broad refreshes (lists, totals, pages) are throttled; see
+	// scheduleBroad.
+	broad, broadArmed bool
+	lastBroad         time.Time
 }
 
 type sessionRef struct{ agent, id string }
@@ -97,6 +134,7 @@ func New(ctx context.Context, svc *query.Service) Model {
 		changedAt: map[string]time.Time{},
 		follow:    true,
 		usage:     usageFilter{group: "day"},
+		insights:  insightsFilter{tab: "errors"},
 		canvas:    charts.New(false, 0, 0),
 		status:    "starting…",
 	}

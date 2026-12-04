@@ -22,22 +22,13 @@ const imgTimeline uint32 = 0xcc0301
 
 var usageGroups = []string{"day", "model", "project", "agent", "blocks"}
 
-// usageRanges are the date-range presets d cycles through; the web
-// page's date picker has no keyboard equivalent. 0 is all time.
-var usageRanges = []int{0, 7, 30, 90, 365}
-
 type usageFilter struct {
 	agent, model string
-	days         int // a usageRanges entry
+	days         dateRange
 	group        string
 }
 
-func (f usageFilter) since() string {
-	if f.days == 0 {
-		return ""
-	}
-	return time.Now().UTC().AddDate(0, 0, -(f.days - 1)).Format("2006-01-02")
-}
+func (f usageFilter) since() string { return f.days.since() }
 
 type usageMsg struct {
 	filter   usageFilter
@@ -119,13 +110,7 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 	case "m":
 		m.usage.model, reload = cycle(m.models, m.usage.model), true
 	case "d":
-		at := 0
-		for i, d := range usageRanges {
-			if d == m.usage.days {
-				at = i
-			}
-		}
-		m.usage.days, reload = usageRanges[(at+1)%len(usageRanges)], true
+		m.usage.days, reload = m.usage.days.next(), true
 	case "x":
 		m.usage, reload = usageFilter{group: m.usage.group}, true
 	}
@@ -194,10 +179,7 @@ func (m Model) usageFilterBar(width int) string {
 		}
 		return ui.Ink(s)
 	}
-	rng := "all time"
-	if m.usage.days > 0 {
-		rng = fmt.Sprintf("last %d days", m.usage.days)
-	}
+	rng := m.usage.days.label()
 	parts := []string{
 		ui.Dim("a:") + val(m.usage.agent, "agents"),
 		ui.Dim("m:") + val(m.usage.model, "models"),

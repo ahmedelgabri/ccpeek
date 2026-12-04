@@ -1,0 +1,226 @@
+package tui
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/ahmedelgabri/ccpeek/internal/canon"
+	"github.com/ahmedelgabri/ccpeek/internal/query"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
+)
+
+// The Artifacts page mirrors ui/src/pages/Artifacts.tsx (kinds with
+// counts, then the artifacts) and ArtifactDetail.tsx (content, linked
+// sessions, metadata). Content shows as text: the web UI renders
+// markdown, and HTML reports open safely only in the browser.
+
+type artifactsFilter struct{ agent, kind string }
+
+type (
+	artifactsMsg struct {
+		filter artifactsFilter
+		rows   []query.ArtifactSummary
+		kinds  []query.KindCount
+		limit  int
+	}
+	artifactMsg struct{ detail *query.ArtifactDetail }
+)
+
+const artifactsPage = 500
+
+func (m Model) loadArtifacts(limit int) tea.Cmd {
+	f := m.artFilter
+	return func() tea.Msg {
+		rows, err := m.svc.Artifacts(m.ctx, query.ArtifactsFilter{Agent: f.agent, Kind: f.kind, Limit: limit})
+		if err != nil {
+			return errMsg{err}
+		}
+		kinds, err := m.svc.ArtifactKinds(m.ctx, f.agent)
+		if err != nil {
+			return errMsg{err}
+		}
+		return artifactsMsg{filter: f, rows: rows, kinds: kinds, limit: limit}
+	}
+}
+
+func (m Model) loadArtifact(a query.ArtifactSummary) tea.Cmd {
+	return func() tea.Msg {
+		d, err := m.svc.Artifact(m.ctx, a.Agent, a.Kind, a.Name, nil)
+		if err != nil {
+			return errMsg{err}
+		}
+		return artifactMsg{d}
+	}
+}
+
+func kindLabel(kind string) string { return strings.ReplaceAll(kind, "_", " ") }
+
+func fmtBytes(n int) string {
+	switch {
+	case n >= 1_048_576:
+		return fmt.Sprintf("%.1f MB", float64(n)/1_048_576)
+	case n >= 1_024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1_024)
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
+	switch key {
+	case "a", "k", "x":
+		switch key {
+		case "a":
+			m.artFilter.agent = cycle(m.agentNames(), m.artFilter.agent)
+			m.artFilter.kind = ""
+		case "k":
+			var kinds []string
+			for _, k := range m.artKinds {
+				kinds = append(kinds, k.Kind)
+			}
+			m.artFilter.kind = cycle(kinds, m.artFilter.kind)
+		case "x":
+			m.artFilter = artifactsFilter{}
+		}
+		m.artList = cursorList{}
+		return m, m.loadArtifacts(artifactsPage)
+	case "enter":
+		if m.artList.cursor < len(m.artifacts) {
+			m.view, m.artifact, m.tabScroll = viewArtifact, nil, 0
+			return m, m.loadArtifact(m.artifacts[m.artList.cursor])
+		}
+	}
+	m.artList.move(mo, len(m.artifacts), m.artifactsPage())
+	if m.artMore && m.artList.cursor >= len(m.artifacts)-5 {
+		m.artMore = false
+		return m, m.loadArtifacts(len(m.artifacts) + artifactsPage)
+	}
+	return m, nil
+}
+
+func (m Model) artifactsPage() int { return max(1, m.bodyHeight()-6) }
+
+func (m Model) viewArtifacts(width int) string {
+	f := m.artFilter
+	agent := ui.Faint("agents")
+	if f.agent != "" {
+		agent = ui.Ink(f.agent)
+	}
+	total := 0
+	var kinds []string
+	for _, k := range m.artKinds {
+		total += k.Count
+		label := kindLabel(k.Kind) + " " + ui.Faint(ui.Count(k.Count))
+		if k.Kind == f.kind {
+			label = ui.Fg("accent").Bold(true).Render("▸ "+kindLabel(k.Kind)) + " " + ui.Faint(ui.Count(k.Count))
+		}
+		kinds = append(kinds, label)
+	}
+	all := "all kinds " + ui.Faint(ui.Count(total))
+	if f.kind == "" {
+		all = ui.Fg("accent").Bold(true).Render("▸ all kinds") + " " + ui.Faint(ui.Count(total))
+	}
+	lede := ui.Count(len(m.artifacts)) + " shown"
+	if m.artMore {
+		lede = ui.Count(len(m.artifacts)) + "+ shown"
+	}
+	header := []string{
+		ui.PageHeader("Artifacts", lede, width),
+		ui.Fit(ui.Dim("a:")+agent+"   "+ui.Dim("k:")+ui.Dim(" ")+strings.Join(append([]string{all}, kinds...), "   ")+"   "+ui.Dim("x:")+ui.Faint("clear"), width),
+		"",
+	}
+	if len(m.artifacts) == 0 {
+		return strings.Join(append(header, ui.Faint("No artifacts.")), "\n")
+	}
+	var rows [][]string
+	for _, a := range m.artifacts {
+		right := ""
+		if a.Sessions > 0 {
+			right = ui.Faint(ui.Plural(a.Sessions, "session")) + "  "
+		}
+		right += ui.Dim(fmt.Sprintf("%9s", fmtBytes(a.Size)))
+		left := ui.AgentDot(a.Agent) + " " + ui.Faint(ui.Fit(kindLabel(a.Kind), 16)) + " "
+		rows = append(rows, []string{left + ui.Fit(ui.Ink(a.Name), width-1-ui.Width(left)-ui.Width(right)-2) + "  " + right})
+	}
+	return strings.Join(append(header, m.artList.window(rows, m.artifactsPage())...), "\n")
+}
+
+// viewArtifact is one artifact: its identity, linked sessions, content
+// and metadata, scrolled with tabScroll.
+func (m Model) viewArtifact(width int) string {
+	a := m.artifact
+	if a == nil {
+		return ui.Faint("Loading artifact…")
+	}
+	header := []string{
+		ui.Fit(ui.AgentChip(a.Agent)+"  "+ui.Faint(kindLabel(a.Kind))+"  "+ui.Ink(lipgloss.NewStyle().Bold(true).Render(a.Name)), width),
+		ui.Fit(ui.Faint(fmtBytes(a.Size)+"  ·  "+ui.Plural(len(a.SessionIDs), "linked session")), width),
+		ui.Fg("edge").Render(strings.Repeat("─", width)),
+	}
+	return strings.Join(append(header, m.artifactBody(width)...), "\n")
+}
+
+func (m Model) artifactBody(width int) []string {
+	a := m.artifact
+	var body []string
+	if len(a.SessionIDs) > 0 {
+		var ids []string
+		for _, id := range a.SessionIDs {
+			if len(id) > 8 {
+				id = id[:8]
+			}
+			ids = append(ids, id)
+		}
+		body = append(body, ui.Faint("sessions: "+strings.Join(ids, "  ")), "")
+	}
+	switch {
+	case a.Kind == string(canon.ArtifactUsageReport): // the one HTML kind, as the API serves it
+		body = append(body, ui.Faint("An HTML report: open it in the web UI (ccpeek --open), where it renders sandboxed."))
+	case a.Content != "":
+		wrap := lipgloss.NewStyle().Width(min(measure, width-2))
+		body = append(body, strings.Split(wrap.Render(a.Content), "\n")...)
+	default:
+		body = append(body, ui.Faint("(no content)"))
+	}
+	if a.Metadata != "" {
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, []byte(a.Metadata), "", "  ") == nil {
+			body = append(body, "", ui.Microlabel("Structured metadata"))
+			for _, line := range strings.Split(pretty.String(), "\n") {
+				body = append(body, ui.Dim(ui.Fit(line, width)))
+			}
+		}
+	}
+	start := min(m.tabScroll, max(0, len(body)-(m.bodyHeight()-3)))
+	return body[start:]
+}
+
+func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
+	if key == "esc" {
+		m.view = viewArtifacts
+		return m, nil
+	}
+	if m.artifact != nil {
+		page := m.bodyHeight() - 3
+		bottom := max(0, len(m.artifactBodyAll(m.bodyWidth()))-page)
+		switch mo {
+		case toTop:
+			m.tabScroll = 0
+		case toBottom:
+			m.tabScroll = bottom
+		default:
+			m.tabScroll = max(0, min(bottom, m.tabScroll+mo.step(page)))
+		}
+	}
+	return m, nil
+}
+
+// artifactBodyAll is the whole body, unscrolled, for the scroll bounds.
+func (m Model) artifactBodyAll(width int) []string {
+	m.tabScroll = 0
+	return m.artifactBody(width)
+}

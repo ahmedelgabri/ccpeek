@@ -36,6 +36,22 @@ func (m Model) View() string {
 		body = m.viewSessionsPage(m.bodyWidth())
 	case viewTail:
 		body = m.viewSession(m.bodyWidth())
+	case viewInsights, viewCompare:
+		page := m.viewInsights
+		if m.view == viewCompare {
+			page = m.viewCompare
+		}
+		lines := strings.Split(page(m.bodyWidth()), "\n")
+		scroll := min(m.pageScroll, max(0, len(lines)-h))
+		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
+	case viewCommands:
+		body = m.viewCommands(m.bodyWidth())
+	case viewArtifacts:
+		body = m.viewArtifacts(m.bodyWidth())
+	case viewArtifact:
+		body = m.viewArtifact(m.bodyWidth())
+	case viewScan:
+		body = m.viewScan(m.bodyWidth())
 	case viewUsage:
 		lines := strings.Split(m.viewUsage(m.bodyWidth()), "\n")
 		scroll := min(m.pageScroll, max(0, len(lines)-h))
@@ -56,7 +72,8 @@ func (m Model) viewSidebar(height int) string {
 	}
 	lines := []string{" " + brand, ""}
 	for i, n := range nav {
-		active := n.view == m.view || (n.view == viewSessions && m.view == viewTail)
+		active := n.view == m.view || (n.view == viewSessions && m.view == viewTail) ||
+			(n.view == viewArtifacts && m.view == viewArtifact)
 		label := fmt.Sprintf("%d %s", i+1, n.label)
 		if active {
 			lines = append(lines, ui.Fg("accent").Render("▌")+ui.Fg("accent").Bold(true).Render(label))
@@ -78,12 +95,27 @@ func (m Model) viewSidebar(height int) string {
 }
 
 func (m Model) viewFooter() string {
-	help := "1-3 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
+	help := "1-8 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
+	case viewInsights:
+		help = "h/l tab · a/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
+	case viewCommands:
+		help = "j/k ^d/^u gg/G move · enter session · / text · a/d/x filters · q quit"
+		if m.input.active {
+			help = "type a command filter · enter apply · esc cancel · ctrl+u clear"
+		}
+	case viewArtifacts:
+		help = "j/k ^d/^u gg/G move · enter open · a agent · k kind · x clear · q quit"
+	case viewArtifact:
+		help = "j/k ^d/^u gg/G scroll · esc back · q quit"
+	case viewScan:
+		help = "j/k move · i ignore/restore · t active/all · enter session · q quit"
+	case viewCompare:
+		help = "w swap · v on Sessions picks · 1-8 pages · q quit"
 	case viewUsage:
 		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-3 pages · q quit"
 	case viewSessions:
-		help = "j/k ^d/^u gg/G move · enter open · a/m/s/c/x filters · / title · q quit"
+		help = "j/k ^d/^u gg/G move · enter open · v compare · a/m/s/c/x filters · / title · q quit"
 		if m.input.active {
 			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
 		}

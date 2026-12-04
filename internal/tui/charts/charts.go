@@ -377,8 +377,16 @@ func (c *Canvas) Area(id uint32, values []float64, marks []int, cols, rows int) 
 // Series is one stacked layer of a StackedBars chart.
 type Series struct {
 	Name   string
-	Token  string    // colour token
-	Values []float64 // one per x position
+	Token  string     // colour token; empty to use Color
+	Color  color.RGBA // a computed colour, such as an effort level's shade
+	Values []float64  // one per x position
+}
+
+func (s Series) rgb() color.RGBA {
+	if s.Token != "" {
+		return theme.RGB(s.Token)
+	}
+	return s.Color
 }
 
 // StackedBars draws one stacked bar per x position (summed into columns
@@ -406,7 +414,7 @@ func (c *Canvas) StackedBars(id uint32, series []Series, n, cols, rows int) stri
 	if c.kitty {
 		colors := make([]color.RGBA, len(series))
 		for s, sr := range series {
-			colors[s] = theme.RGB(sr.Token)
+			colors[s] = sr.rgb()
 		}
 		key := fmt.Sprint("stack", col, cols, rows, colors)
 		return strings.Join(c.place(id, key, cols, rows, func(w, h int) *image.RGBA {
@@ -443,7 +451,7 @@ func (c *Canvas) StackedBars(id uint32, series []Series, n, cols, rows int) stri
 			acc, cell := 0.0, " "
 			for s := range series {
 				if top > 0 && col[x][s] > 0 && mid < acc+col[x][s] {
-					cell = ui.Fg(series[s].Token).Render("█")
+					cell = theme.FgHex(series[s].rgb()).Render("█")
 					break
 				}
 				acc += col[x][s]

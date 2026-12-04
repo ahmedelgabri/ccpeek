@@ -18,12 +18,14 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/ingest"
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 	"github.com/ahmedelgabri/ccpeek/internal/query"
+	"github.com/ahmedelgabri/ccpeek/internal/secrets"
 )
 
 const tailSession = "11111111-aaaa-bbbb-cccc-111111111111"
 
 type fixture struct {
 	svc    *query.Service
+	store  *db.Store
 	run    func()
 	source string
 }
@@ -61,6 +63,7 @@ func newFixture(t *testing.T) fixture {
 	run()
 	return fixture{
 		svc:    query.New(store, table),
+		store:  store,
 		run:    run,
 		source: filepath.Join(root, "projects", "-home-u-demo-api", tailSession+".jsonl"),
 	}
@@ -398,5 +401,196 @@ func TestSessionPageTabs(t *testing.T) {
 	m = press(t, m, "esc")
 	if m.view != viewSessions {
 		t.Error("esc did not go back to the list")
+	}
+}
+
+// fitsScreen fails the test for any line wider than the terminal.
+func fitsScreen(t *testing.T, m Model, what string) {
+	t.Helper()
+	for i, line := range strings.Split(m.View(), "\n") {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Errorf("%s: line %d is %d cells wide, terminal is %d", what, i, w, m.width)
+		}
+	}
+}
+
+func TestInsightsTabs(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "4")
+	want := map[string]string{
+		"errors": "TOOLS THAT FAIL MOST", "prs": "PULL REQUEST", "timing": "TIMED TURNS",
+		"compaction": "COMPACTIONS BY AGENT", "hooks": "RUNS BY HOOK EVENT", "changes": "MOST-CHANGED FILES",
+		"effort": "BY LEVEL",
+	}
+	for range insightTabs {
+		tab := m.insights.tab
+		if m.insightsData.filter != m.insights {
+			t.Fatalf("%s: data for %+v", tab, m.insightsData.filter)
+		}
+		if view := m.viewInsights(m.bodyWidth()); !strings.Contains(view, want[tab]) {
+			t.Errorf("%s tab lacks %q:\n%s", tab, want[tab], view)
+		}
+		fitsScreen(t, m, tab)
+		m = press(t, m, "l")
+	}
+	if m.insights.tab != "errors" {
+		t.Errorf("l from the last tab went to %q, want errors", m.insights.tab)
+	}
+}
+
+func TestCommandsPageFiltersAndOpens(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "5")
+	if len(m.commands) == 0 {
+		t.Fatal("no commands loaded")
+	}
+	fitsScreen(t, m, "commands")
+	needle := strings.Fields(m.commands[0].Command)[0]
+	m = typeKeys(t, press(t, m, "/"), needle)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = drive(t, next.(Model), cmd)
+	for _, c := range m.commands {
+		if !strings.Contains(c.Command, needle) {
+			t.Errorf("command %q passed the filter %q", c.Command, needle)
+		}
+	}
+	want := m.commands[0]
+	m = press(t, m, "enter")
+	if m.view != viewTail || m.tail != (sessionRef{want.Agent, want.SessionID}) {
+		t.Fatalf("enter opened %+v, want the command's session", m.tail)
+	}
+}
+
+func TestArtifactsPageKindsAndDetail(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "6")
+	if len(m.artifacts) == 0 || len(m.artKinds) == 0 {
+		t.Fatal("no artifacts loaded")
+	}
+	all := len(m.artifacts)
+	fitsScreen(t, m, "artifacts")
+	m = press(t, m, "k")
+	if m.artFilter.kind == "" || len(m.artifacts) >= all {
+		t.Fatalf("k: kind %q kept %d of %d", m.artFilter.kind, len(m.artifacts), all)
+	}
+	for _, a := range m.artifacts {
+		if a.Kind != m.artFilter.kind {
+			t.Errorf("artifact of kind %q passed the %q filter", a.Kind, m.artFilter.kind)
+		}
+	}
+	m = press(t, m, "enter")
+	if m.view != viewArtifact || m.artifact == nil || m.artifact.Name != m.artifacts[0].Name {
+		t.Fatal("enter did not open the artifact")
+	}
+	fitsScreen(t, m, "artifact")
+	if m = press(t, m, "esc"); m.view != viewArtifacts {
+		t.Error("esc did not go back to the list")
+	}
+}
+
+// TestScanIgnoreRoundTrip: a real finding shows up, i ignores it through
+// the service, and t shows it again among all findings.
+func TestScanIgnoreRoundTrip(t *testing.T) {
+	fx := newFixture(t)
+	f, err := os.OpenFile(fx.source, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "xoxb-1111222233" + "33-4444555566" + "66-QmVhcnNCZWV0c0dhbGFjdGljYQ"
+	if _, err := f.WriteString(`{"parentUuid":"u-105","isSidechain":false,"cwd":"/home/u/demo/api","sessionId":"` + tailSession + `","gitBranch":"main","type":"user","message":{"role":"user","content":"token ` + token + `"},"uuid":"u-secret","timestamp":"2026-07-01T15:00:00.000Z"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	fx.run()
+	scanner, err := secrets.New(fx.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := scanner.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	m := press(t, start(t, fx.svc).m, "7")
+	if len(m.shownFindings()) == 0 {
+		t.Fatal("no active finding shown")
+	}
+	fitsScreen(t, m, "scan")
+	m = press(t, m, "i")
+	if n := len(m.shownFindings()); n != 0 {
+		t.Fatalf("after i, %d active findings remain", n)
+	}
+	m = press(t, m, "t")
+	if len(m.shownFindings()) == 0 || !m.shownFindings()[0].Ignored || !strings.Contains(m.View(), "ignored") {
+		t.Fatal("t did not show the ignored finding")
+	}
+	m = press(t, m, "i")
+	if m = press(t, m, "t"); len(m.shownFindings()) == 0 {
+		t.Fatal("restoring the finding did not make it active again")
+	}
+}
+
+func TestComparePicksTwoSessions(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	a, b := m.sessions[0], m.sessions[1]
+	m = press(t, press(t, press(t, m, "v"), "j"), "v")
+	if m.view != viewCompare || m.compare.a == nil || m.compare.b == nil {
+		t.Fatal("v, j, v did not open the comparison")
+	}
+	if m.compare.a.ID != a.ID || m.compare.b.ID != b.ID {
+		t.Fatalf("compared %s and %s, want %s and %s", m.compare.a.ID, m.compare.b.ID, a.ID, b.ID)
+	}
+	view := m.View()
+	for _, want := range []string{"Compare sessions", "Messages", "Cache write", "B − A"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("comparison lacks %q", want)
+		}
+	}
+	fitsScreen(t, m, "compare")
+	if m = press(t, m, "w"); m.compare.a.ID != b.ID {
+		t.Error("w did not swap the sessions")
+	}
+}
+
+// TestBroadRefreshesAreThrottled: the first change refreshes lists and
+// pages at once; a change right after a refresh waits for the interval
+// instead of reloading again, and is not dropped.
+func TestBroadRefreshesAreThrottled(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	change := feedMsg(query.Feed{Changes: []query.FeedChange{{Kind: "aggregates"}}})
+	next, cmd := m.Update(change)
+	m = next.(Model)
+	if cmd == nil || !firesWithin(cmd, 200*time.Millisecond) {
+		t.Fatal("the first change did not refresh at once")
+	}
+	m, _ = m.broadRefresh()
+	next, cmd = m.Update(change)
+	m = next.(Model)
+	if cmd == nil || !m.broadArmed {
+		t.Fatal("a change right after a refresh was dropped")
+	}
+	if firesWithin(cmd, 300*time.Millisecond) {
+		t.Error("a change right after a refresh reloaded again at once")
+	}
+	if _, cmd = m.Update(change); cmd != nil {
+		t.Error("a third change armed a second refresh")
+	}
+}
+
+// firesWithin reports whether cmd (or any command in its batch) yields a
+// broad refresh within d.
+func firesWithin(cmd tea.Cmd, d time.Duration) bool {
+	got := make(chan tea.Msg, 1)
+	go func() { got <- cmd() }()
+	select {
+	case msg := <-got:
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				if c != nil && firesWithin(c, d) {
+					return true
+				}
+			}
+			return false
+		}
+		_, ok := msg.(broadTickMsg)
+		return ok
+	case <-time.After(d):
+		return false
 	}
 }

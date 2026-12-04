@@ -82,9 +82,6 @@ func (m Model) loadModels() tea.Cmd {
 // keySessions handles the Sessions page's keys; it reports whether the
 // key was the page's.
 func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
-	if m.input.active {
-		return m.keyInput(key)
-	}
 	last := max(0, len(m.sessions)-1)
 	switch mo {
 	case toTop:
@@ -100,6 +97,11 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 		if m.cursor < len(m.sessions) {
 			s := m.sessions[m.cursor]
 			return m.openSession(sessionRef{s.Agent, s.ID})
+		}
+	case "v":
+		if m.cursor < len(m.sessions) {
+			s := m.sessions[m.cursor]
+			return m.pickForCompare(sessionRef{s.Agent, s.ID})
 		}
 	case "/":
 		m.input = textInput{active: true, value: m.sessFilter.query}
@@ -138,7 +140,12 @@ func (m Model) keyInput(key string) (Model, tea.Cmd) {
 	switch key {
 	case "enter":
 		m.input.active = false
-		m.sessFilter.query = strings.TrimSpace(m.input.value)
+		value := strings.TrimSpace(m.input.value)
+		if m.view == viewCommands {
+			m.cmdFilter.query, m.cmdList = value, cursorList{}
+			return m, m.loadCommands(commandsPage)
+		}
+		m.sessFilter.query = value
 		return m, m.refilter()
 	case "esc":
 		m.input.active = false

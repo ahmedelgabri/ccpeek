@@ -76,10 +76,18 @@ type Tile struct {
 func StatTile(t Tile, width int) string { return statTile(t, width, false) }
 
 // TileRow lays tiles out across width, wrapping to more rows when a tile
-// would be narrower than minW. Its tiles are compact: label and figure.
+// would be narrower than minW. Its tiles are compact (label and figure)
+// unless one of them has a detail line, which then all get, so a row's
+// tiles stay one height.
 func TileRow(tiles []Tile, width, minW int) string {
 	if len(tiles) == 0 {
 		return ""
+	}
+	compact := true
+	for _, t := range tiles {
+		if t.Detail != "" {
+			compact = false
+		}
 	}
 	perRow := max(1, min(len(tiles), width/minW))
 	tileW := width / perRow
@@ -91,7 +99,7 @@ func TileRow(tiles []Tile, width, minW int) string {
 			if j == i+perRow-1 {
 				w = width - tileW*(perRow-1) // the last tile takes the rounding
 			}
-			row = append(row, statTile(tiles[j], w, true))
+			row = append(row, statTile(tiles[j], w, compact))
 		}
 		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, row...))
 	}
@@ -297,3 +305,8 @@ func Plural(n int, word string) string {
 	}
 	return Count(n) + " " + word + "s"
 }
+
+func lineWidth(s string) int { return lipgloss.Width(s) }
+
+// Width is a styled string's width in cells.
+func Width(s string) int { return lipgloss.Width(s) }
