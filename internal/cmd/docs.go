@@ -27,7 +27,7 @@ var docsCmd = &cobra.Command{
 var routeNotes = map[string]string{
 	"GET /api/v1/health":                              "server state: indexing progress, v1 import outcome",
 	"GET /api/v1/ready":                               "200 after a complete first pass; 503 while indexing or after a failed/partial pass",
-	"GET /api/v1/events":                              `SSE: "changed" when data updates`,
+	"GET /api/v1/events":                              `SSE: "changes" (the change feed, resumable via Last-Event-ID), "reset" (refetch everything), "status" (server state changed)`,
 	"GET /api/v1/artifacts/{agent}/{kind}/{name}/raw": "static sandboxed HTML reports; other artifact kinds as plain text",
 	"GET /api/v1/commands":                            "format=zsh|bash|fish|plain streams a shell history file",
 	"POST /api/v1/scan/{id}/ignore":                   `write: {"ignored":true|false}`,

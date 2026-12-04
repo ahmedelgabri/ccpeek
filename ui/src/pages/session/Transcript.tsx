@@ -67,6 +67,8 @@ export function Transcript({
     loadOlder: onLoadOlder,
     trackSeq: onScrollSeq,
     copyPermalink: onPermalink,
+    liveAdded,
+    ackLive,
   } = transcript;
   const [treeView, setTreeView] = useState(false);
   const [lens, setLens] = useState<Lens>("all");
@@ -280,6 +282,39 @@ export function Transcript({
     const m = visible[rangeStart];
     if (m) onScrollSeq(m.seq);
   }, [rangeStart, visible, onScrollSeq]);
+
+  // Live tail: a reader at the end follows new messages; anyone else gets
+  // a button, never a jump. "At the end" is measured on every scroll, so
+  // it describes the page BEFORE the new rows grew it.
+  const atEnd = useRef(true);
+  const ackLiveRef = useRef(ackLive);
+  ackLiveRef.current = ackLive;
+  useEffect(() => {
+    const measure = () => {
+      const doc = document.documentElement;
+      atEnd.current =
+        window.innerHeight + window.scrollY >= doc.scrollHeight - 200;
+      // Scrolling down to the new messages is seeing them.
+      if (atEnd.current) ackLiveRef.current();
+    };
+    measure();
+    window.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  const toEnd = () => {
+    quietSpy();
+    virtualizer.scrollToIndex(visible.length - 1, { align: "end" });
+    ackLive();
+  };
+  useLayoutEffect(() => {
+    if (liveAdded > 0 && atEnd.current && !hasMore) toEnd();
+    // toEnd reads the current list; liveAdded is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveAdded]);
 
   const copyPermalink = (seq: number) => {
     quietSpy();
@@ -551,6 +586,17 @@ export function Transcript({
           }}
         />
       </div>
+      {liveAdded > 0 && (
+        <div className="pointer-events-none sticky bottom-4 z-10 flex justify-center">
+          <button
+            type="button"
+            onClick={toEnd}
+            className="pointer-events-auto rounded-full border border-edge-strong bg-surface-2 px-3 py-1.5 font-mono text-xs text-ink shadow-md hover:bg-surface-1"
+          >
+            ↓ {plural(liveAdded, "new message")}
+          </button>
+        </div>
+      )}
       {hasMore && (
         <div className="mt-3 flex justify-center">
           <button

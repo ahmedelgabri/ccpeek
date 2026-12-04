@@ -15,6 +15,7 @@ import {
   type Relation,
 } from "../api";
 import { ErrorPanel } from "../ErrorState";
+import { sessionKey } from "../live";
 import {
   AgentChip,
   LoadError,
@@ -64,7 +65,7 @@ function SessionPRs({
   sessionId: string;
 }) {
   const q = useQuery({
-    queryKey: ["sessionEvents", agent, sessionId, "pr_link"],
+    queryKey: [...sessionKey(agent, sessionId), "events", "pr_link"],
     queryFn: () =>
       api.sessionEvents({ agent, session: sessionId, kind: "pr_link" }),
   });
@@ -96,7 +97,7 @@ function SessionEvents({
   onJump: (seq: number) => void;
 }) {
   const q = useQuery({
-    queryKey: ["sessionEvents", agent, sessionId],
+    queryKey: [...sessionKey(agent, sessionId), "events"],
     queryFn: () =>
       api.sessionEvents({ agent, session: sessionId, limit: 1000 }),
   });
@@ -149,7 +150,7 @@ function SessionContent() {
   const tab: Tab = isTab(search.tab) ? search.tab : "transcript";
 
   const detail = useQuery({
-    queryKey: ["session", agent, sessionId],
+    queryKey: sessionKey(agent, sessionId),
     queryFn: () => api.session(agent, sessionId),
   });
   const win = useTranscriptWindow(agent, sessionId, search.seq);
