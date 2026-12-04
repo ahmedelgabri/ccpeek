@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ahmedelgabri/ccpeek/internal/ingest"
 	"github.com/ahmedelgabri/ccpeek/internal/tui"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/kitty"
 )
 
 var tuiCmd = &cobra.Command{
@@ -65,7 +67,17 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	var index indexState
 	watchOpts.OnPass = index.pass
 
-	program = tea.NewProgram(tui.New(ctx, eng.query), tea.WithAltScreen(), tea.WithContext(ctx))
+	model := tui.New(ctx, eng.query)
+	// Asked BEFORE the program takes over the terminal's input.
+	if kitty.Detect(os.Stdin, os.Stdout) {
+		cellW, cellH := kitty.CellSize(os.Stdout)
+		if cellW == 0 || cellH == 0 {
+			cellW, cellH = 8, 16 // a typical cell, when the terminal does not say
+		}
+		model = model.WithCharts(tui.NewKittyCharts(cellW, cellH))
+		defer os.Stdout.WriteString(kitty.Delete(tui.ChartImageID))
+	}
+	program = tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx))
 	// fsnotify and the watch loop warn through the log package.
 	log.SetOutput(statusWriter(status))
 	defer log.SetOutput(cmd.ErrOrStderr())
