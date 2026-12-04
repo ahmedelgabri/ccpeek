@@ -61,7 +61,14 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	defer eng.Close()
+	// abandoned is set when quitting leaves background work running; the
+	// store then stays open for the process exit to release (see below).
+	abandoned := false
+	defer func() {
+		if !abandoned {
+			eng.Close()
+		}
+	}()
 	watchOpts, err := ingestOptions(cmd)
 	if err != nil {
 		return err
@@ -93,7 +100,23 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	var indexing sync.WaitGroup
 	defer func() {
 		cancel()
-		indexing.Wait()
+		done := make(chan struct{})
+		go func() {
+			indexing.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(quitGrace):
+			// Quitting must not wait for background work: a secret scan
+			// notices cancellation only between messages, and one regex
+			// pass over a large message runs for seconds. Every unit of
+			// that work commits in its own transaction, and an
+			// interrupted scan is redone on the next start, so exiting now
+			// is a crash the archive is built to survive. Closing the
+			// store under the work would only make it log errors.
+			abandoned = true
+		}
 	}()
 	indexing.Add(2)
 	go func() {
@@ -113,6 +136,10 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	}
 	return err
 }
+
+// quitGrace is how long quitting waits for background work to stop
+// cleanly before leaving it to the process exit.
+const quitGrace = 200 * time.Millisecond
 
 type statusWriter func(string, ...any)
 
