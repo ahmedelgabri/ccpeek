@@ -73,7 +73,7 @@
 
             src = lib.cleanSource ./.;
 
-            vendorHash = "sha256-X8at69ojP9dob8uhq1fy0mu0FM1YstIHLBPTmEZBZFs=";
+            vendorHash = "sha256-QdiUpxO4PC+CEbH3pPrn4yC/wBoXSWcyhWDshWuLlKg=";
 
             ldflags = [
               "-s"

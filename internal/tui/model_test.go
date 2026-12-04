@@ -1,0 +1,212 @@
+package tui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
+	"github.com/ahmedelgabri/ccpeek/internal/adapters/claude"
+	"github.com/ahmedelgabri/ccpeek/internal/canon"
+	"github.com/ahmedelgabri/ccpeek/internal/db"
+	"github.com/ahmedelgabri/ccpeek/internal/ingest"
+	"github.com/ahmedelgabri/ccpeek/internal/pricing"
+	"github.com/ahmedelgabri/ccpeek/internal/query"
+)
+
+const tailSession = "11111111-aaaa-bbbb-cccc-111111111111"
+
+type fixture struct {
+	svc    *query.Service
+	run    func()
+	source string
+}
+
+// newFixture indexes a COPY of the Claude fixtures, so tests can append.
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	lipgloss.SetColorProfile(termenv.Ascii)
+	ctx := context.Background()
+	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "v2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	table, err := pricing.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "claude-code")
+	if err := os.CopyFS(root, os.DirFS("../../testdata/agents/claude-code")); err != nil {
+		t.Fatal(err)
+	}
+	runner := ingest.New(store, table, claude.New())
+	opts := ingest.Options{
+		ConfigRoots: map[canon.AgentSlug][]string{claude.Slug: {root}},
+		Getenv:      func(string) string { return "" },
+		Home:        "/nonexistent",
+	}
+	run := func() {
+		t.Helper()
+		if _, err := runner.Run(ctx, opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	return fixture{
+		svc:    query.New(store, table),
+		run:    run,
+		source: filepath.Join(root, "projects", "-home-u-demo-api", tailSession+".jsonl"),
+	}
+}
+
+// drive runs cmd the way Bubble Tea would and feeds every resulting
+// message back into the model. Commands still blocked after a moment
+// (the feed wait) are left alone.
+func drive(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
+	if cmd == nil {
+		return m
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	var msg tea.Msg
+	select {
+	case msg = <-done:
+	case <-time.After(300 * time.Millisecond):
+		return m
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			m = drive(t, m, c)
+		}
+		return m
+	}
+	if msg == nil {
+		return m
+	}
+	next, cmd := m.Update(msg)
+	return drive(t, next.(Model), cmd)
+}
+
+func press(t *testing.T, m Model, key string) Model {
+	t.Helper()
+	k := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+	switch key {
+	case "enter":
+		k = tea.KeyMsg{Type: tea.KeyEnter}
+	}
+	next, cmd := m.Update(k)
+	return drive(t, next.(Model), cmd)
+}
+
+type session struct {
+	m    Model
+	feed chan tea.Msg
+}
+
+// start builds the model and follows the feed the way `ccpeek tui` does,
+// with the program's Send replaced by a channel.
+func start(t *testing.T, svc *query.Service) session {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	feed := make(chan tea.Msg, 16)
+	go func() { _ = Follow(ctx, svc, func(msg tea.Msg) { feed <- msg }) }()
+	m := New(ctx, svc)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = next.(Model)
+	return session{drive(t, m, m.Init()), feed}
+}
+
+// next waits for the next feed batch and applies it.
+func (s *session) next(t *testing.T) {
+	t.Helper()
+	select {
+	case msg := <-s.feed:
+		next, cmd := s.m.Update(msg)
+		s.m = drive(t, next.(Model), cmd)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no feed batch within 5s")
+	}
+}
+
+func TestSessionsViewListsTheArchive(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	view := m.View()
+	if !strings.Contains(view, "1 sessions") || !strings.Contains(view, "claude-code") {
+		t.Fatalf("sessions view:\n%s", view)
+	}
+	if len(m.sessions) == 0 {
+		t.Fatal("no sessions loaded")
+	}
+}
+
+// TestTailFollowsAppendedMessages: a message appended to the open
+// session's source shows up through the feed, without reloading the
+// rest of the transcript.
+func TestTailFollowsAppendedMessages(t *testing.T) {
+	fx := newFixture(t)
+	s := start(t, fx.svc)
+	m := s.m
+	for i, s := range m.sessions {
+		if s.ID == tailSession {
+			m.cursor = i
+		}
+	}
+	m = press(t, m, "enter")
+	if m.view != viewTail || len(m.transcript) == 0 {
+		t.Fatalf("enter did not open the tail: view=%d, %d messages", m.view, len(m.transcript))
+	}
+	before := len(m.transcript)
+	first := m.transcript[0].Seq
+
+	f, err := os.OpenFile(fx.source, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"parentUuid":"u-105","isSidechain":false,"cwd":"/home/u/demo/api","sessionId":"` + tailSession + `","gitBranch":"main","type":"user","message":{"role":"user","content":"a line from the tui test"},"uuid":"u-tui","timestamp":"2026-07-01T15:00:00.000Z"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	fx.run()
+
+	s.m = m
+	s.next(t)
+	m = s.m
+	if !strings.Contains(m.View(), "a line from the tui test") {
+		t.Fatalf("tail view after the append:\n%s", m.View())
+	}
+	if len(m.transcript) != before+1 || m.transcript[0].Seq != first {
+		t.Errorf("transcript = %d messages from seq %d, want %d from seq %d (suffix swapped in)",
+			len(m.transcript), m.transcript[0].Seq, before+1, first)
+	}
+	if !m.follow || !strings.Contains(m.View(), "following") {
+		t.Error("tail stopped following")
+	}
+}
+
+func TestCostViewDrawsTheDailyChart(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "3")
+	view := m.View()
+	for _, want := range []string{"Today (UTC)", "5-hour window", "Last 14 days", time.Now().UTC().Format("01-02")} {
+		if !strings.Contains(view, want) {
+			t.Errorf("cost view lacks %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestTextBarsScaleToTheLargestValue(t *testing.T) {
+	out := textCharts{}.Bars([]float64{0, 1, 2}, []string{"a", "b", "c"}, 6, 3)
+	// One cell per bar plus a one-cell gap; v=1 fills the lower row only.
+	want := "    █ \n  █ █ \na b c"
+	if out != want {
+		t.Errorf("bars:\n%q\nwant:\n%q", out, want)
+	}
+}
