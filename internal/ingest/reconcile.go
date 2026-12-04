@@ -1,6 +1,10 @@
 package ingest
 
-import "context"
+import (
+	"context"
+
+	"github.com/ahmedelgabri/ccpeek/internal/db"
+)
 
 // Reconcile repairs derived data without reading or reparsing agent sources.
 // Imports and --skip-index can use it after a previously interrupted pass.
@@ -17,7 +21,7 @@ func (r *Runner) Reconcile(ctx context.Context) error {
 // reconcile is shared by normal indexing and recovery. The caller holds the
 // maintenance lock; only a data-changing pass ages unresolved links.
 func (r *Runner) reconcile(ctx context.Context, changed bool) (int, error) {
-	_, pending, err := r.store.ResolvePending(ctx, changed)
+	resolved, pending, err := r.store.ResolvePending(ctx, changed)
 	if err != nil {
 		return pending, err
 	}
@@ -52,6 +56,13 @@ func (r *Runner) reconcile(ctx context.Context, changed bool) (int, error) {
 			return pending, err
 		}
 		if err := r.store.RefreshRollups(ctx, r.pricer); err != nil {
+			return pending, err
+		}
+	}
+	// One feed entry for everything above. It commits after the data, so a
+	// follower that sees it always reads the new state.
+	if dirty || needRollups || resolved > 0 {
+		if err := db.RecordChange(ctx, r.store.DB(), db.ChangeAggregates); err != nil {
 			return pending, err
 		}
 	}

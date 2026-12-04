@@ -280,6 +280,9 @@ func (s *Store) createAll(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, userSchema+usageClaimsSchema+usageClaimVersionsSchema+dirtySessionsSchema); err != nil {
 		return fmt.Errorf("creating user schema: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, changesSchema); err != nil {
+		return fmt.Errorf("creating change feed: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, derivedVirtualSchema); err != nil {
 		return fmt.Errorf("creating search index: %w", err)
 	}

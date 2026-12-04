@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 24
+const schemaVersion = 25
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -687,6 +687,13 @@ var migrations = []migration{
 			}
 		}
 		return nil
+	},
+	// v25: the change feed (docs/live-plan.md). It starts empty: followers
+	// begin at the current head, and nothing before this version can be
+	// replayed anyway.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, changesSchema)
+		return err
 	},
 }
 

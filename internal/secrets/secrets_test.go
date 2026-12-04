@@ -180,6 +180,15 @@ func TestScanSkipsUnchangedEntities(t *testing.T) {
 	if report.SessionsScanned != 0 || report.ArtifactsScanned != 0 {
 		t.Errorf("unchanged rescan report = %+v, want all zero", report)
 	}
+	// Watch mode scans after every pass: only the pass that scanned
+	// something may tell followers the findings changed.
+	var scanChanges int
+	if err := store.DB().QueryRow(`SELECT COUNT(*) FROM changes WHERE kind = ?`, db.ChangeScan).Scan(&scanChanges); err != nil {
+		t.Fatal(err)
+	}
+	if scanChanges != 1 {
+		t.Errorf("scan feed entries after a scan and a no-op rescan = %d, want 1", scanChanges)
+	}
 	if len(second) != len(first) {
 		t.Errorf("findings after no-op rescan = %d, want %d", len(second), len(first))
 	}

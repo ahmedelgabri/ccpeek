@@ -270,6 +270,12 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 			Detail: fmt.Sprintf("trimming ingest run history: %v", err),
 		})
 	}
+	if _, err := r.store.TrimChanges(ctx, db.ChangeRetention); err != nil {
+		report.Issues = append(report.Issues, canon.Issue{
+			Severity: canon.SeverityWarn, Category: "store",
+			Detail: fmt.Sprintf("trimming the change feed: %v", err),
+		})
+	}
 	return report, nil
 }
 

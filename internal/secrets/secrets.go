@@ -123,7 +123,8 @@ func (sc *Scanner) Run(ctx context.Context) ([]Finding, Report, error) {
 	if err := sc.scanArtifacts(ctx, state, &report); err != nil {
 		return nil, report, err
 	}
-	if err := sc.dropVanished(ctx, state); err != nil {
+	dropped, err := sc.dropVanished(ctx, state)
+	if err != nil {
 		return nil, report, err
 	}
 
@@ -131,10 +132,24 @@ func (sc *Scanner) Run(ctx context.Context) ([]Finding, Report, error) {
 	if err != nil {
 		return nil, report, err
 	}
-	_, err = sc.store.DB().ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES
+	tx, err := sc.store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, report, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES
 		('scan_completed_at',?),('scan_rules_fingerprint',?),('scan_incomplete','0'),
-		('scan_generation',COALESCE((SELECT value FROM meta WHERE key='archive_generation'),'0'))`, time.Now().UTC().Format(time.RFC3339Nano), sc.fingerprint)
-	return findings, report, err
+		('scan_generation',COALESCE((SELECT value FROM meta WHERE key='archive_generation'),'0'))`, time.Now().UTC().Format(time.RFC3339Nano), sc.fingerprint); err != nil {
+		return nil, report, err
+	}
+	// Watch mode scans after every pass; only a pass that touched findings
+	// is news to followers.
+	if report.SessionsScanned+report.ArtifactsScanned+dropped > 0 {
+		if err := db.RecordChange(ctx, tx, db.ChangeScan); err != nil {
+			return nil, report, err
+		}
+	}
+	return findings, report, tx.Commit()
 }
 
 // RunFull forgets all scan state and findings first, forcing a complete
@@ -524,7 +539,8 @@ func (sc *Scanner) replaceFindings(ctx context.Context, findingType, naturalKey,
 // dropVanished forgets state and findings for entities the index no
 // longer holds (pruned sessions, deleted artifacts), mirroring what the
 // old full re-scan achieved by rebuilding findings from scratch.
-func (sc *Scanner) dropVanished(ctx context.Context, state map[string]*scanEntity) error {
+func (sc *Scanner) dropVanished(ctx context.Context, state map[string]*scanEntity) (int, error) {
+	dropped := 0
 	for key, st := range state {
 		if st.seen {
 			continue
@@ -538,25 +554,26 @@ func (sc *Scanner) dropVanished(ctx context.Context, state map[string]*scanEntit
 		}
 		tx, err := sc.store.DB().BeginTx(ctx, nil)
 		if err != nil {
-			return err
+			return dropped, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ?`,
 			findingType, naturalKey); err != nil {
 			tx.Rollback()
-			return err
+			return dropped, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM scan_state WHERE entity_type = ? AND entity_key = ?`,
 			typ, entityKey); err != nil {
 			tx.Rollback()
-			return err
+			return dropped, err
 		}
 		if err := tx.Commit(); err != nil {
-			return err
+			return dropped, err
 		}
+		dropped++
 	}
-	return nil
+	return dropped, nil
 }
 
 // allFindings returns the stored findings with ignore flags resolved
