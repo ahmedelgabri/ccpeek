@@ -6,7 +6,7 @@ Explore your coding-agent history. A local web app that indexes
 session-centric database — conversations, plans, todos, tasks, shell
 snapshots, file history, paste cache, memories, and commands — with real
 token usage and estimated cost, plus an agent-facing query surface
-(`ccpeek query`, `/api/v1`, `ccpeek mcp`), live updates, and an experimental live terminal view (`ccpeek tui`). Everything stays on this machine.
+(`ccpeek query`, `/api/v1`, `ccpeek mcp`), live updates, and an experimental live terminal view (`ccpeek tui`). Everything stays on this machine. The one network request is a daily download of LiteLLM's public price list, which `--no-pricing-refresh` turns off.
 
 <img width="1728" height="1085" alt="Screenshot 2026-07-28 at 14 38 11" src="https://github.com/user-attachments/assets/734e5f7d-207a-4b60-8df3-b32a49f11349" />
 
@@ -95,20 +95,21 @@ them, so warm startups stay fast even on multi-GB histories.
 
 ### Flags
 
-| Flag            | Default                           | Description                                                                                                  |
-| --------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `-p`, `--port`  | `3000`                            | Server port                                                                                                  |
-| `--claude-dir`  | `~/.claude`                       | Source directory (Claude data)                                                                               |
-| `--index-file`  | derived from `--data-file`        | Actual archive path. Used alone, skips default legacy import                                                 |
-| `--data-file`   | `$XDG_DATA_HOME/ccpeek/ccpeek.db` | Legacy import path and compatibility option; see the [FAQ](#faq)                                             |
-| `--skip-index`  | `false`                           | Skip indexing, serve existing data                                                                           |
-| `--index-only`  | `false`                           | Index and exit                                                                                               |
-| `-o`, `--open`  | `false`                           | Open browser after starting                                                                                  |
-| `-w`, `--watch` | `false`                           | Re-index while serving, on filesystem changes                                                                |
-| `--rebuild`     | `false`                           | Back up, reparse available sources and repair derived data; retain unavailable and v1-only history           |
-| `--prune`       | `false`                           | Remove verifiably missing sources under available roots; access errors and imported v1 sessions are retained |
-| `--skip-scan`   | `false`                           | Skip secret scanning after indexing                                                                          |
-| `-q`, `--quiet` | `false`                           | Suppress informational output                                                                                |
+| Flag                   | Default                           | Description                                                                                                  |
+| ---------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `-p`, `--port`         | `3000`                            | Server port                                                                                                  |
+| `--claude-dir`         | `~/.claude`                       | Source directory (Claude data)                                                                               |
+| `--index-file`         | derived from `--data-file`        | Actual archive path. Used alone, skips default legacy import                                                 |
+| `--data-file`          | `$XDG_DATA_HOME/ccpeek/ccpeek.db` | Legacy import path and compatibility option; see the [FAQ](#faq)                                             |
+| `--skip-index`         | `false`                           | Skip indexing, serve existing data                                                                           |
+| `--index-only`         | `false`                           | Index and exit                                                                                               |
+| `-o`, `--open`         | `false`                           | Open browser after starting                                                                                  |
+| `-w`, `--watch`        | `false`                           | Re-index while serving, on filesystem changes                                                                |
+| `--rebuild`            | `false`                           | Back up, reparse available sources and repair derived data; retain unavailable and v1-only history           |
+| `--prune`              | `false`                           | Remove verifiably missing sources under available roots; access errors and imported v1 sessions are retained |
+| `--skip-scan`          | `false`                           | Skip secret scanning after indexing                                                                          |
+| `-q`, `--quiet`        | `false`                           | Suppress informational output                                                                                |
+| `--no-pricing-refresh` | `false`                           | Do not download LiteLLM's prices once a day while indexing (also `CCPEEK_NO_PRICING_REFRESH=1`)              |
 
 ### Archive maintenance
 
@@ -172,6 +173,18 @@ ccpeek export commands --format fish >> ~/.local/share/fish/fish_history
 # Filter by workspace path or date range
 ccpeek export commands --project myapp --from 2025-01-01 --to 2025-06-01
 ```
+
+#### `ccpeek pricing`
+
+Estimated cost comes from LiteLLM's price list. Every release has a copy built in, and ccpeek keeps a newer one in the archive:
+
+```sh
+ccpeek pricing update   # download the current prices now
+ccpeek pricing reset    # drop the downloaded prices, use the built-in ones
+ccpeek query pricing    # which prices are in use, and when they were checked
+```
+
+The process that indexes on file changes (`--watch`, `mcp`, `tui`) also checks once a day. It stores the list only when a price changed, and every running ccpeek process switches to the new prices without a restart. Models LiteLLM no longer lists keep their last price, so older sessions stay priced. Turn the daily check off with `--no-pricing-refresh` or `CCPEEK_NO_PRICING_REFRESH=1`; `ccpeek pricing update` still works.
 
 ## What it indexes
 

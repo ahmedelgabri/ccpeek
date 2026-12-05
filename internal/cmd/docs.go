@@ -93,6 +93,12 @@ ccpeek scan [--format text|json] [--full] [--no-index]
   Scans stored content only. Unreadable, omitted or truncated source content
   is not covered. Use archive-status to check generation and rules freshness.
 
+ccpeek pricing update [--from FILE] | ccpeek pricing reset
+  Download LiteLLM's current prices into the archive (stored only when a
+  price changed; running processes switch at once), or drop them and use
+  the built-in ones. The indexing process also checks once a day unless
+  --no-pricing-refresh or CCPEEK_NO_PRICING_REFRESH=1.
+
 ccpeek backup DESTINATION
   Snapshot the archive without re-indexing or migrating it, including WAL data.
   Refuses an existing destination. Backups may contain plaintext credentials.

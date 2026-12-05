@@ -146,7 +146,7 @@ The Cursor adapter reads fixture-based `inputTokens`, `outputTokens`, `cacheRead
 
 ## Pricing data and model lookup
 
-Pricing comes from `internal/pricing/snapshot.json`, an embedded, pruned copy of LiteLLM's `model_prices_and_context_window.json` augmented with authoritative effective-dated cards maintained in `internal/pricing/history.json`. The generated snapshot records its source URL and fetch timestamp. `scripts/update-pricing.sh` downloads a new source file, merges the maintained history, and keeps these fields without converting missing dimensions to zero:
+Pricing comes from a pruned copy of LiteLLM's `model_prices_and_context_window.json` augmented with authoritative effective-dated cards maintained in `internal/pricing/history.json`. Each copy records its source URL and fetch timestamp. `pricing.Build` prunes a downloaded list, merges the maintained history, and keeps these fields without converting missing dimensions to zero:
 
 - `input_cost_per_token`
 - `output_cost_per_token`
@@ -155,7 +155,7 @@ Pricing comes from `internal/pricing/snapshot.json`, an embedded, pruned copy of
 - `cache_read_input_token_cost`
 - Input, output, cache-write, one-hour-cache-write, and cache-read tier variants above 128k, 200k, 256k, 272k, and 512k input tokens
 
-The binary does not fetch prices at runtime. Updating the script output only affects binaries built with the new snapshot.
+Two copies can be in use. `internal/pricing/snapshot.json` is built into the binary (`scripts/update-pricing.sh` refreshes it at build time). `ccpeek pricing update`, and the daily check of the process that holds the watch lease, store a newer one in the archive (`pricing_snapshot`). The copy fetched last wins, so a release with newer prices takes over from an older download. A download is stored only when it prices something differently, models missing upstream keep their previous rate, and every running process reloads the stored copy through the change feed (docs/pricing-plan.md). `ccpeek query pricing` reports which copy is in use (`origin`) and when prices were last checked.
 
 Model lookup is case-insensitive and tries candidates in order:
 
