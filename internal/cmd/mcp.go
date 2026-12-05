@@ -155,6 +155,7 @@ func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context)
 			logf("WARNING: %v\n", err)
 		}
 	}
+	opts.PricingChecked = pricingLogger(logf)
 	opts.WatchPass = func() {
 		if err := index.during(func() error {
 			return scanPending(ctx, eng, logf)

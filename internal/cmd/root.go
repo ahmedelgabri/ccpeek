@@ -75,6 +75,7 @@ func init() {
 	rootCmd.PersistentFlags().String("data-file", defaultDataFile,
 		"Path of the LEGACY v1 database (imported once, never modified). The v2 index this ccpeek reads and writes lives at a sibling derived from this name — ccpeek2.db for the default ccpeek.db, <name>.v2.db otherwise. Do NOT point it at a v2 index")
 
+	rootCmd.PersistentFlags().Bool("no-pricing-refresh", false, "Do not download LiteLLM's prices once a day while indexing (also CCPEEK_NO_PRICING_REFRESH=1)")
 	rootCmd.PersistentFlags().String("index-file", "", "Use this v2 archive directly; --data-file may optionally name a legacy database to import")
 
 	rootCmd.Flags().IntP("port", "p", 3000, "Server port")
@@ -378,6 +379,7 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 					logf("WARNING: %v\n", err)
 				}
 			}
+			watchOpts.PricingChecked = pricingLogger(logf)
 			if err := eng.runner.WatchShared(ctx, watchOpts, 0, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 				logf("WARNING: watch stopped: %v\n", err)
 			}

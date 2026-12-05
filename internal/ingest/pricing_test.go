@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -245,5 +246,51 @@ func TestUpdatePricingStoresOnlyChangedPrices(t *testing.T) {
 	}
 	if src.Current().Origin != pricing.OriginBuiltin {
 		t.Fatal("reset left the downloaded prices in use")
+	}
+}
+
+// TestDailyPriceCheck: a failed fetch is retried at the next look; after
+// a successful one, the next fetch waits a day.
+func TestDailyPriceCheck(t *testing.T) {
+	saved := pricingCheckEvery
+	pricingCheckEvery = 20 * time.Millisecond
+	t.Cleanup(func() { pricingCheckEvery = saved })
+
+	runner, store := newRunner(t)
+	src := pricing.NewSource(mustLoad(t, store))
+	runner.pricer = src
+	upstream := upstreamFrom(t, src.Current().Data(), nil)
+	fetches := make(chan struct{}, 10)
+	offline := true
+	reports := make(chan error, 10)
+	opts := Options{
+		RefreshPricing: func(context.Context) ([]byte, error) {
+			fetches <- struct{}{}
+			if offline {
+				offline = false
+				return nil, errors.New("offline")
+			}
+			return upstream, nil
+		},
+		PricingChecked: func(_ PricingUpdate, err error) { reports <- err },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { runner.refreshPricingDaily(ctx, opts); close(done) }()
+
+	if err := <-reports; err == nil {
+		t.Fatal("the failed first fetch was not reported")
+	}
+	if err := <-reports; err != nil {
+		t.Fatalf("the retry failed: %v", err)
+	}
+	time.Sleep(10 * pricingCheckEvery)
+	cancel()
+	<-done
+	if n := len(fetches); n != 2 {
+		t.Fatalf("%d fetches, want 2: one failure, then one check for the day", n)
+	}
+	if _, ok, _ := store.GetMeta(context.Background(), db.PricingCheckedMeta); !ok {
+		t.Fatal("the successful check was not recorded")
 	}
 }

@@ -38,6 +38,11 @@ func (r *Runner) WatchShared(ctx context.Context, opts Options, debounce time.Du
 					opts.WatchPass()
 				}
 			}
+			if opts.RefreshPricing != nil {
+				pctx, stop := context.WithCancel(ctx)
+				defer stop()
+				go r.refreshPricingDaily(pctx, opts)
+			}
 			return r.Watch(ctx, opts, debounce, nil)
 		}
 		if !followed && onRole != nil {

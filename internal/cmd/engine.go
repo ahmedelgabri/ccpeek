@@ -493,6 +493,9 @@ func (e *engine) Close() error { return e.store.Close() }
 // variables still apply otherwise.
 func ingestOptions(cmd *cobra.Command) (ingest.Options, error) {
 	opts := ingest.Options{}
+	if off, _ := cmd.Flags().GetBool("no-pricing-refresh"); !off && !pricingRefreshOff(os.Getenv("CCPEEK_NO_PRICING_REFRESH")) {
+		opts.RefreshPricing = fetchPrices
+	}
 	roots := map[canon.AgentSlug][]string{}
 
 	if cmd.Flags().Changed("claude-dir") {

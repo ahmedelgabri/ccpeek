@@ -174,3 +174,46 @@ func (r *Runner) ResetPricing(ctx context.Context) (bool, error) {
 	}
 	return true, r.Reconcile(ctx)
 }
+
+// The lease holder looks every pricingCheckEvery whether pricingMaxAge
+// has passed since the prices were last compared with upstream.
+var pricingCheckEvery = time.Hour
+
+const pricingMaxAge = 24 * time.Hour
+
+// refreshPricingDaily runs the automatic price check until ctx ends. A
+// failed check (offline, a refused list) keeps the prices in use and is
+// retried at the next look, since only a finished comparison counts as a
+// check.
+func (r *Runner) refreshPricingDaily(ctx context.Context, opts Options) {
+	for {
+		due, err := r.pricingDue(ctx, time.Now())
+		var res PricingUpdate
+		if err == nil && due {
+			var upstream []byte
+			if upstream, err = opts.RefreshPricing(ctx); err == nil {
+				res, err = r.UpdatePricing(ctx, upstream, time.Now())
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if (due || err != nil) && opts.PricingChecked != nil {
+			opts.PricingChecked(res, err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pricingCheckEvery):
+		}
+	}
+}
+
+func (r *Runner) pricingDue(ctx context.Context, now time.Time) (bool, error) {
+	checked, ok, err := r.store.GetMeta(ctx, db.PricingCheckedMeta)
+	if err != nil || !ok {
+		return err == nil, err
+	}
+	at, err := time.Parse(time.RFC3339, checked)
+	return err != nil || now.Sub(at) >= pricingMaxAge, nil
+}

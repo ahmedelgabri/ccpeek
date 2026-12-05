@@ -59,6 +59,12 @@ type Options struct {
 	// WatchPass runs after each successful watch pass, including unchanged
 	// passes, so interrupted downstream scans can retry without new files.
 	WatchPass func()
+	// RefreshPricing downloads LiteLLM's price list (pricing.Fetch). When
+	// set, WatchShared compares it with the prices in use once a day while
+	// this process holds the watch lease; nil turns that check off.
+	RefreshPricing func(context.Context) ([]byte, error)
+	// PricingChecked is told the outcome of each automatic check.
+	PricingChecked func(PricingUpdate, error)
 }
 
 // Progress is one pipeline progress event.

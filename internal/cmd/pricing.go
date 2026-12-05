@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ahmedelgabri/ccpeek/internal/ingest"
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
@@ -63,9 +64,7 @@ func runPricingUpdate(cmd *cobra.Command, _ []string) error {
 	if from != "" {
 		upstream, err = os.ReadFile(from)
 	} else {
-		fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
-		defer cancel()
-		upstream, err = pricing.Fetch(fetchCtx, http.DefaultClient)
+		upstream, err = fetchPrices(ctx)
 	}
 	if err != nil {
 		return err
@@ -107,4 +106,38 @@ func runPricingReset(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Dropped the downloaded prices: using the built-in ones, fetched %s.\n", fetchedAt)
 	return nil
+}
+
+// fetchPrices downloads LiteLLM's price list, for the command and for the
+// daily check.
+func fetchPrices(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	return pricing.Fetch(ctx, http.DefaultClient)
+}
+
+// pricingRefreshOff reads CCPEEK_NO_PRICING_REFRESH: any value but "",
+// "0" or "false" turns the daily check off.
+func pricingRefreshOff(v string) bool {
+	return v != "" && v != "0" && v != "false"
+}
+
+// pricingLogger reports the daily price check. A failure is logged once
+// per streak, so an offline machine does not log every hour.
+func pricingLogger(logf func(string, ...any)) func(ingest.PricingUpdate, error) {
+	failing := false
+	return func(res ingest.PricingUpdate, err error) {
+		switch {
+		case err != nil:
+			if !failing {
+				logf("WARNING: checking prices failed, keeping the prices in use (retrying hourly): %v\n", err)
+			}
+			failing = true
+		case res.Stored:
+			failing = false
+			logf("Prices updated: %d models (%d added, %d changed)\n", res.Models, res.Added, res.Changed)
+		default:
+			failing = false
+		}
+	}
 }
