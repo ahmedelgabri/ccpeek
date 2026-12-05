@@ -631,3 +631,98 @@ func TestFingerprintIgnoresModuleSum(t *testing.T) {
 		t.Error("a gitleaks version bump did not change the fingerprint")
 	}
 }
+
+// TestGrowingSessionRescansOnlyItsTail: a session that only grew is
+// scanned from its first new message, keeping the findings before it; any
+// other change, or new rules, scans it whole.
+func TestGrowingSessionRescansOnlyItsTail(t *testing.T) {
+	store := seedStore(t)
+	ctx := context.Background()
+	sc, err := New(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Proof that message 3 is not read again: its stored text loses the
+	// token behind the scanner's back. A whole-session rescan would drop
+	// the finding; a tail rescan keeps it.
+	if _, err := store.DB().Exec(`UPDATE messages SET content = '{}', text_content = '' WHERE seq = 3`); err != nil {
+		t.Fatal(err)
+	}
+	appendMessage := func(seq int, text string) {
+		t.Helper()
+		w, err := store.BeginWrite(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := w.AdvanceSession(canon.Session{Agent: "claude-code", ExternalID: "sess-leak"}, fmt.Sprintf("h%d", seq))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.InsertMessage(id, "claude-code", canon.Message{Seq: seq, Role: canon.RoleUser, Content: []byte(`{"role":"user","content":"` + text + `"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := func(findings []Finding) map[int]bool {
+		out := map[int]bool{}
+		for _, f := range findings {
+			if f.EntityType == "message" {
+				out[f.Line] = true
+			}
+		}
+		return out
+	}
+
+	appendMessage(5, "another token xoxb-1111222233"+"33-4444555566"+"66-QmVhcnNCZWV0c0dhbGFjdGljYQ")
+	findings, report, err := sc.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.SessionsScanned != 1 || report.SessionsFromTail != 1 {
+		t.Fatalf("report = %+v, want one session scanned from its tail", report)
+	}
+	if got := lines(findings); !got[3] || !got[5] {
+		t.Fatalf("finding lines = %v, want 3 (kept) and 5 (new)", got)
+	}
+
+	// A full reparse of the session (session.update) is scanned whole too.
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.UpsertSession(canon.Session{Agent: "claude-code", ExternalID: "sess-leak"}, "reparsed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	appendMessage(6, "nothing here")
+	if _, report, err = sc.Run(ctx); err != nil || report.SessionsFromTail != 0 || report.SessionsScanned != 1 {
+		t.Fatalf("report = %+v (err %v), want a whole-session scan after a reparse", report, err)
+	}
+	if _, err := store.DB().Exec(`UPDATE messages SET content = '{}', text_content = '' WHERE seq = 3`); err != nil {
+		t.Fatal(err)
+	}
+
+	// New rules: every session is scanned whole, so message 3's finding,
+	// whose text is gone, goes too.
+	if _, err := store.DB().Exec(`UPDATE scan_state SET content_hash = 'older-rules:' || content_hash`); err != nil {
+		t.Fatal(err)
+	}
+	appendMessage(7, "nothing here")
+	findings, report, err = sc.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.SessionsFromTail != 0 {
+		t.Fatalf("report = %+v, want a whole-session scan after a rules change", report)
+	}
+	if got := lines(findings); got[3] || !got[5] {
+		t.Fatalf("finding lines = %v, want only 5", got)
+	}
+}

@@ -7,8 +7,10 @@
 // entity carried when it was last scanned, so a pass only re-runs the
 // detector over sessions and artifacts whose hash moved (an active
 // session, a fresh plan) and keeps stored findings for everything
-// untouched. A full-corpus sweep on a large history costs minutes; the
-// typical incremental pass costs seconds.
+// untouched. A session that only grew is scanned from its first changed
+// message, read from the change feed: an append to a 100 MB session costs
+// what the new messages cost, not the session. A full-corpus sweep on a
+// large history costs minutes; the typical incremental pass, milliseconds.
 //
 // Findings are derived data (scan_findings); the user's ignore decisions
 // live in user_annotations under agent-qualified natural keys
@@ -23,10 +25,13 @@ package secrets
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +60,9 @@ type Finding struct {
 type Report struct {
 	SessionsScanned  int
 	ArtifactsScanned int
+	// SessionsFromTail counts the scanned sessions that only grew: just
+	// their changed messages ran through the detector.
+	SessionsFromTail int
 }
 
 // Scanner runs gitleaks over the store.
@@ -62,16 +70,22 @@ type Scanner struct {
 	detector    *detect.Detector
 	store       *db.Store
 	fingerprint string
+	workers     int
 }
 
-// New builds a Scanner with the default gitleaks ruleset.
+// New builds a Scanner with the default gitleaks ruleset. Detection is
+// regex CPU work, so it runs on up to 8 cores; SetWorkers lowers that.
 func New(store *db.Store) (*Scanner, error) {
 	d, err := detect.NewDetectorDefaultConfig()
 	if err != nil {
 		return nil, fmt.Errorf("initializing secret detector: %w", err)
 	}
-	return &Scanner{detector: d, store: store, fingerprint: RulesFingerprint()}, nil
+	return &Scanner{detector: d, store: store, fingerprint: RulesFingerprint(), workers: min(runtime.GOMAXPROCS(0), 8)}, nil
 }
+
+// SetWorkers caps how many sessions or artifacts are scanned at once.
+// Background scans use a low cap so they never take the whole machine.
+func (sc *Scanner) SetWorkers(n int) { sc.workers = max(1, n) }
 
 // RulesFingerprint identifies both the detector rules and stored-content scan algorithm.
 func RulesFingerprint() string { return rulesFingerprint() }
@@ -117,7 +131,8 @@ func (sc *Scanner) Run(ctx context.Context) ([]Finding, Report, error) {
 	if err != nil {
 		return nil, report, err
 	}
-	if err := sc.scanSessions(ctx, state, &report); err != nil {
+	feedHead, err := sc.scanSessions(ctx, state, &report)
+	if err != nil {
 		return nil, report, err
 	}
 	if err := sc.scanArtifacts(ctx, state, &report); err != nil {
@@ -137,9 +152,12 @@ func (sc *Scanner) Run(ctx context.Context) ([]Finding, Report, error) {
 		return nil, report, err
 	}
 	defer tx.Rollback()
+	// scan_feed_id is where the next pass reads the change feed from. It
+	// moves only here, once every session is scanned: a killed pass keeps
+	// the old position, and the next one reads a wider window.
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES
-		('scan_completed_at',?),('scan_rules_fingerprint',?),('scan_incomplete','0'),
-		('scan_generation',COALESCE((SELECT value FROM meta WHERE key='archive_generation'),'0'))`, time.Now().UTC().Format(time.RFC3339Nano), sc.fingerprint); err != nil {
+		('scan_completed_at',?),('scan_rules_fingerprint',?),('scan_incomplete','0'),('scan_feed_id',?),
+		('scan_generation',COALESCE((SELECT value FROM meta WHERE key='archive_generation'),'0'))`, time.Now().UTC().Format(time.RFC3339Nano), sc.fingerprint, strconv.FormatInt(feedHead, 10)); err != nil {
 		return nil, report, err
 	}
 	// Watch mode scans after every pass; only a pass that touched findings
@@ -214,31 +232,47 @@ func (sc *Scanner) loadState(ctx context.Context) (map[string]*scanEntity, error
 }
 
 // markChanged records that an entity exists and reports whether its
-// content moved since the last scan (or was never scanned).
-func markChanged(state map[string]*scanEntity, entityType, entityKey, hash string) bool {
+// content moved since the last scan (or was never scanned), with the hash
+// it was last scanned at ("" when never).
+func markChanged(state map[string]*scanEntity, entityType, entityKey, hash string) (changed bool, previous string) {
 	if st, ok := state[stateKey(entityType, entityKey)]; ok {
 		st.seen = true
 		if st.hash == hash {
-			return false
+			return false, st.hash
 		}
-		st.hash = hash
-		return true
+		previous, st.hash = st.hash, hash
+		return true, previous
 	}
 	state[stateKey(entityType, entityKey)] = &scanEntity{hash: hash, seen: true}
-	return true
+	return true, ""
 }
 
-func (sc *Scanner) scanSessions(ctx context.Context, state map[string]*scanEntity, report *Report) error {
+// scanSessions scans every session whose content moved and returns the
+// change-feed position its listing is consistent with.
+func (sc *Scanner) scanSessions(ctx context.Context, state map[string]*scanEntity, report *Report) (int64, error) {
 	type sessionRow struct {
 		id             int64
 		external, hash string
 		key            string // agent-qualified: slug/external_id
+		from           int    // first message seq to scan; 0 is all of them
 	}
-	rows, err := sc.store.ReadDB().QueryContext(ctx, `
+	// One read transaction: the feed window and the listing must describe
+	// the same moment, or a change landing between them could be stored
+	// as scanned without its messages ever reaching the detector.
+	tx, err := sc.store.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	window, err := readFeedWindow(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `
 		SELECT se.id, a.slug, se.external_id, se.content_hash
 		FROM sessions se JOIN agents a ON a.id = se.agent_id`)
 	if err != nil {
-		return fmt.Errorf("listing sessions: %w", err)
+		return 0, fmt.Errorf("listing sessions: %w", err)
 	}
 	var changed []sessionRow
 	for rows.Next() {
@@ -246,17 +280,28 @@ func (sc *Scanner) scanSessions(ctx context.Context, state map[string]*scanEntit
 		var slug string
 		if err := rows.Scan(&s.id, &slug, &s.external, &s.hash); err != nil {
 			rows.Close()
-			return err
+			return 0, err
 		}
 		s.hash = sc.fingerprint + ":" + s.hash
 		s.key = slug + "/" + s.external
-		if markChanged(state, "session", s.key, s.hash) {
-			changed = append(changed, s)
+		moved, previous := markChanged(state, "session", s.key, s.hash)
+		if !moved {
+			continue
 		}
+		// A session scanned before, under these rules, whose every change
+		// since was its tail: only messages from the first changed one
+		// need the detector. Anything else is scanned whole.
+		if strings.HasPrefix(previous, sc.fingerprint+":") {
+			s.from = window.tailFrom(s.key)
+		}
+		changed = append(changed, s)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
 	}
 
 	// Detection is regex CPU work and dominates the pass; a full sweep is
@@ -265,28 +310,101 @@ func (sc *Scanner) scanSessions(ctx context.Context, state map[string]*scanEntit
 	// file scans out over one detector); writes serialize on the store's
 	// single writer connection.
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(min(runtime.GOMAXPROCS(0), 8))
-	var scanned atomic.Int64
+	g.SetLimit(sc.workers)
+	var scanned, fromTail atomic.Int64
 	for _, s := range changed {
 		g.Go(func() error {
-			findings, err := sc.detectSessionMessages(gctx, s.id, "message/"+s.key)
+			findings, err := sc.detectSessionMessages(gctx, s.id, "message/"+s.key, s.from)
 			if err != nil {
 				return err
 			}
 			if err := sc.replaceFindings(gctx,
-				"message", "message/"+s.key, "session", s.key, s.hash,
+				"message", "message/"+s.key, "session", s.key, s.hash, s.from,
 				findings); err != nil {
 				return err
 			}
 			scanned.Add(1)
+			if s.from > 0 {
+				fromTail.Add(1)
+			}
 			return nil
 		})
 	}
 	if err := g.Wait(); err != nil {
-		return err
+		return 0, err
 	}
 	report.SessionsScanned = int(scanned.Load())
-	return nil
+	report.SessionsFromTail = int(fromTail.Load())
+	return window.head, nil
+}
+
+// feedWindow is what the change feed says happened to sessions since the
+// last complete scan.
+type feedWindow struct {
+	head int64
+	// complete: the last scan recorded its feed position and the feed
+	// still holds every change after it.
+	complete bool
+	// tails maps a session key to the first message seq that changed, for
+	// sessions whose every change in the window was a tail change.
+	tails map[string]int
+}
+
+// tailFrom is the first message seq to scan for a changed session; 0
+// (scan it whole) unless the window shows only tail changes for it.
+func (w feedWindow) tailFrom(key string) int {
+	if !w.complete {
+		return 0
+	}
+	return w.tails[key]
+}
+
+func readFeedWindow(ctx context.Context, tx *sql.Tx) (feedWindow, error) {
+	var w feedWindow
+	var oldest, head sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(id), MAX(id) FROM changes`).Scan(&oldest, &head); err != nil {
+		return w, fmt.Errorf("reading the change feed: %w", err)
+	}
+	w.head = head.Int64
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'scan_feed_id'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return w, nil
+	}
+	if err != nil {
+		return w, err
+	}
+	cursor, err := strconv.ParseInt(raw, 10, 64)
+	// Past the head: the archive was restored or replaced. Before the
+	// oldest retained row: changes were trimmed. Either way the window
+	// cannot be trusted.
+	if err != nil || cursor > w.head || (oldest.Valid && oldest.Int64 > cursor+1) {
+		return w, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT agent, external_id, MIN(from_seq),
+		       MAX(kind <> ? OR from_seq IS NULL)
+		FROM changes
+		WHERE id > ? AND id <= ? AND external_id <> ''
+		GROUP BY agent, external_id`, db.ChangeSessionTail, cursor, w.head)
+	if err != nil {
+		return w, fmt.Errorf("reading the change feed: %w", err)
+	}
+	defer rows.Close()
+	w.tails = map[string]int{}
+	for rows.Next() {
+		var agent, external string
+		var from sql.NullInt64
+		var whole bool
+		if err := rows.Scan(&agent, &external, &from, &whole); err != nil {
+			return w, err
+		}
+		if !whole && from.Valid {
+			w.tails[agent+"/"+external] = int(from.Int64)
+		}
+	}
+	w.complete = true
+	return w, rows.Err()
 }
 
 // scanBatchSize bounds how many rows each paging query returns. Detection
@@ -300,13 +418,13 @@ const (
 
 // detectSessionMessages runs the detector over one session's messages;
 // naturalKey is the agent-qualified finding key ("message/<agent>/<id>").
-func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, naturalKey string) ([]Finding, error) {
+func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, naturalKey string, from int) ([]Finding, error) {
 	type row struct {
 		seq     int
 		content string
 	}
 	var out []Finding
-	lastSeq := -1
+	lastSeq := from - 1
 	for {
 		batch := make([]row, 0, scanBatchSize)
 		batchBytes := 0
@@ -337,7 +455,7 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 		}
 		rows.Close()
 		if len(batch) == 0 {
-			return sc.detectSessionTools(ctx, sessionID, naturalKey, out)
+			return sc.detectSessionTools(ctx, sessionID, naturalKey, from, out)
 		}
 
 		for _, r := range batch {
@@ -401,7 +519,7 @@ func (sc *Scanner) scanArtifacts(ctx context.Context, state map[string]*scanEnti
 		}
 		r.hash = sc.fingerprint + ":" + r.hash
 		r.key = slug + "/" + kind + "/" + name
-		if markChanged(state, "artifact", r.key, r.hash) {
+		if moved, _ := markChanged(state, "artifact", r.key, r.hash); moved {
 			changed = append(changed, r)
 		}
 	}
@@ -445,7 +563,7 @@ func (sc *Scanner) scanArtifactPage(ctx context.Context, page []artifactRef, sca
 	defer rows.Close()
 
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(min(runtime.GOMAXPROCS(0), 8))
+	g.SetLimit(sc.workers)
 	for rows.Next() {
 		if err := gctx.Err(); err != nil {
 			break
@@ -470,7 +588,7 @@ func (sc *Scanner) scanArtifactPage(ctx context.Context, page []artifactRef, sca
 		g.Go(func() error {
 			findings := sc.detectArtifact(text, "artifact/"+ref.key)
 			if err := sc.replaceFindings(gctx,
-				"artifact", "artifact/"+ref.key, "artifact", ref.key, ref.hash,
+				"artifact", "artifact/"+ref.key, "artifact", ref.key, ref.hash, 0,
 				findings); err != nil {
 				return err
 			}
@@ -501,18 +619,20 @@ func (sc *Scanner) detectArtifact(text, naturalKey string) []Finding {
 	return findings
 }
 
-// replaceFindings swaps one entity's findings and records its scan state
-// in a single short transaction, so a killed scan never leaves an entity
-// marked scanned without its findings (or vice versa).
-func (sc *Scanner) replaceFindings(ctx context.Context, findingType, naturalKey, stateType, stateEntityKey, hash string, findings []Finding) error {
+// replaceFindings swaps one entity's findings from line fromLine on (0:
+// all of them) and records its scan state in a single short transaction,
+// so a killed scan never leaves an entity marked scanned without its
+// findings (or vice versa). Message findings carry the message seq as
+// their line, so a tail rescan keeps the findings before its first seq.
+func (sc *Scanner) replaceFindings(ctx context.Context, findingType, naturalKey, stateType, stateEntityKey, hash string, fromLine int, findings []Finding) error {
 	tx, err := sc.store.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ?`,
-		findingType, naturalKey); err != nil {
+		DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ? AND line_number >= ?`,
+		findingType, naturalKey, fromLine); err != nil {
 		return fmt.Errorf("clearing findings: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)

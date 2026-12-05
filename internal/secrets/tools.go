@@ -7,7 +7,7 @@ import (
 
 // Some agents store tool events separately from conversation messages. Scan
 // their full arguments/results too, with findings anchored to the issuing turn.
-func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string, out []Finding) ([]Finding, error) {
+func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string, from int, out []Finding) ([]Finding, error) {
 	seen := map[string]bool{}
 	findingKey := func(f Finding) string { return fmt.Sprintf("%s/%d/%s", f.RuleID, f.Line, f.MatchRedacted) }
 	unique := out[:0]
@@ -21,7 +21,7 @@ func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string,
 	out = unique
 	last := -1
 	for {
-		rows, err := sc.store.ReadDB().QueryContext(ctx, `SELECT seq,message_seq,input_json,result_excerpt,result_content,command FROM tool_calls WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?`, id, last, scanBatchSize)
+		rows, err := sc.store.ReadDB().QueryContext(ctx, `SELECT seq,message_seq,input_json,result_excerpt,result_content,command FROM tool_calls WHERE session_id=? AND message_seq>=? AND seq>? ORDER BY seq LIMIT ?`, id, from, last, scanBatchSize)
 		if err != nil {
 			return nil, err
 		}
