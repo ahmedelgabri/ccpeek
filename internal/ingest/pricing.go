@@ -99,3 +99,78 @@ func (r *Runner) FollowPricing(ctx context.Context, logf func(string, ...any)) e
 		}
 	}
 }
+
+// PricingUpdate reports what UpdatePricing did.
+type PricingUpdate struct {
+	// Stored is false when upstream priced everything as the table in use
+	// already did: nothing was written and nothing repriced.
+	Stored         bool
+	Models         int
+	Added, Changed int
+	FetchedAt      string
+}
+
+// UpdatePricing builds a price table from LiteLLM's list (upstream, as
+// pricing.Fetch returns it) and, when it prices anything differently from
+// the table in use, stores it in the archive and reprices the rollups.
+// Every other process reloads it through the change feed. A list with
+// fewer than half the models of the table in use is refused: that is a
+// broken download, not a price change.
+func (r *Runner) UpdatePricing(ctx context.Context, upstream []byte, now time.Time) (PricingUpdate, error) {
+	src, ok := r.pricer.(*pricing.Source)
+	if !ok {
+		return PricingUpdate{}, fmt.Errorf("this runner has fixed prices")
+	}
+	if _, err := r.SyncPricing(ctx); err != nil {
+		return PricingUpdate{}, err
+	}
+	cur := src.Current()
+	builtin, err := pricing.Embedded()
+	if err != nil {
+		return PricingUpdate{}, err
+	}
+	data, listed, err := pricing.Build(upstream, pricing.History(), now, builtin.Data(), cur.Data())
+	if err != nil {
+		return PricingUpdate{}, err
+	}
+	if listed < cur.Len()/2 {
+		return PricingUpdate{}, fmt.Errorf("refusing a price list with %d models: the prices in use have %d", listed, cur.Len())
+	}
+	next, err := pricing.Parse(data)
+	if err != nil {
+		return PricingUpdate{}, err
+	}
+	if err := r.store.SetMeta(ctx, db.PricingCheckedMeta, now.UTC().Format(time.RFC3339)); err != nil {
+		return PricingUpdate{}, err
+	}
+	out := PricingUpdate{Models: next.Len(), FetchedAt: cur.FetchedAt}
+	if next.SameRates(cur) {
+		return out, nil
+	}
+	out.Added, out.Changed = next.Diff(cur)
+	if err := r.store.SetPricingSnapshot(ctx, data, next.FetchedAt); err != nil {
+		return PricingUpdate{}, err
+	}
+	out.Stored, out.FetchedAt = true, next.FetchedAt
+	if _, err := r.SyncPricing(ctx); err != nil {
+		return out, err
+	}
+	return out, r.Reconcile(ctx)
+}
+
+// ResetPricing drops the archive's price table, returning every process
+// to the built-in prices, and reprices the rollups. It reports false when
+// the archive had no table.
+func (r *Runner) ResetPricing(ctx context.Context) (bool, error) {
+	_, has, err := r.store.PricingFetchedAt(ctx)
+	if err != nil || !has {
+		return false, err
+	}
+	if err := r.store.SetPricingSnapshot(ctx, nil, ""); err != nil {
+		return false, err
+	}
+	if _, err := r.SyncPricing(ctx); err != nil {
+		return true, err
+	}
+	return true, r.Reconcile(ctx)
+}

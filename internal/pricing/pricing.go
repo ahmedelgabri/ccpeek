@@ -27,6 +27,13 @@ import (
 //go:embed snapshot.json
 var embedded []byte
 
+//go:embed history.json
+var embeddedHistory []byte
+
+// History is the hand-kept, effective-dated price cards (history.json)
+// that every Build carries into its snapshot.
+func History() []byte { return embeddedHistory }
+
 // AlgorithmVersion changes whenever cost-selection or bucket arithmetic
 // changes. It is folded into Table.Fingerprint so materialized rollups are
 // invalidated by code semantics as well as by snapshot bytes.
@@ -270,6 +277,21 @@ func (t *Table) Data() []byte { return t.data }
 func (t *Table) FetchedTime() time.Time {
 	at, _ := time.Parse(time.RFC3339, t.FetchedAt)
 	return at
+}
+
+// Diff counts the models t prices that o does not (added) and the ones
+// both price differently (changed).
+func (t *Table) Diff(o *Table) (added, changed int) {
+	for model, rate := range t.rates {
+		prev, ok := o.rates[model]
+		switch {
+		case !ok:
+			added++
+		case !reflect.DeepEqual(rate, prev):
+			changed++
+		}
+	}
+	return added, changed
 }
 
 // SameRates reports whether two tables price everything identically,

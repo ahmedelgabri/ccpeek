@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -142,5 +143,107 @@ func TestFollowPricingReloadsARunningProcess(t *testing.T) {
 			t.Fatal("the running process never switched to the archive's prices")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// upstreamFrom turns a snapshot's models back into LiteLLM's field names,
+// with edit applied to each entry: a stand-in for a download.
+func upstreamFrom(t *testing.T, snapshot []byte, edit func(model string, entry map[string]float64)) []byte {
+	t.Helper()
+	var snap struct {
+		Models map[string]map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(snapshot, &snap); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]string{
+		"input": "input_cost_per_token", "output": "output_cost_per_token",
+		"cache_write": "cache_creation_input_token_cost", "cache_write_1h": "cache_creation_input_token_cost_above_1hr",
+		"cache_read": "cache_read_input_token_cost",
+	}
+	out := map[string]map[string]float64{}
+	for model, rate := range snap.Models {
+		entry := map[string]float64{}
+		for k, v := range rate {
+			if name, ok := fields[k]; ok {
+				entry[name] = v.(float64)
+			}
+		}
+		if edit != nil {
+			edit(model, entry)
+		}
+		out[model] = entry
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestUpdatePricingStoresOnlyChangedPrices(t *testing.T) {
+	ctx := context.Background()
+	runner, store := newRunner(t)
+	src := pricing.NewSource(mustLoad(t, store))
+	runner.pricer = src
+	if _, err := runner.Run(ctx, fixtureOptions(t)); err != nil {
+		t.Fatal(err)
+	}
+	builtin := src.Current()
+	const model = "claude-sonnet-4-5"
+	upstream := upstreamFrom(t, builtin.Data(), func(m string, e map[string]float64) {
+		if m == model {
+			e["input_cost_per_token"] *= 2
+		}
+	})
+	now := builtin.FetchedTime().Add(time.Hour)
+
+	res, err := runner.UpdatePricing(ctx, upstream, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Stored || res.Changed == 0 {
+		t.Fatalf("a changed price was not stored: %+v", res)
+	}
+	if src.Current().Origin != pricing.OriginArchive {
+		t.Fatalf("still pricing with %q after an update", src.Current().Origin)
+	}
+	was, ok := builtin.Lookup(model)
+	if !ok || was.Input == 0 {
+		t.Fatalf("the built-in table does not price %s", model)
+	}
+	now2, _ := src.Lookup(model)
+	if now2.Input != 2*was.Input {
+		t.Fatalf("%s input = %v, want %v", model, now2.Input, 2*was.Input)
+	}
+	if need, err := store.RollupsNeedRegeneration(ctx, src.Current()); err != nil || need {
+		t.Fatalf("rollups not repriced after the update: need=%v err=%v", need, err)
+	}
+
+	// The same list a day later: nothing to store, but the check is recorded.
+	pricingChanges := func() int {
+		return queryInt(t, store, `SELECT COUNT(*) FROM changes WHERE kind = ?`, db.ChangePricing)
+	}
+	before := pricingChanges()
+	res, err = runner.UpdatePricing(ctx, upstream, now.Add(24*time.Hour))
+	if err != nil || res.Stored {
+		t.Fatalf("unchanged prices were stored again: %+v %v", res, err)
+	}
+	if pricingChanges() != before {
+		t.Fatal("unchanged prices recorded a pricing change")
+	}
+	if checked, _, _ := store.GetMeta(ctx, db.PricingCheckedMeta); checked != now.Add(24*time.Hour).UTC().Format(time.RFC3339) {
+		t.Fatalf("checked_at = %q, want the second check", checked)
+	}
+
+	if _, err := runner.UpdatePricing(ctx, []byte(`{"m": {"input_cost_per_token": 1, "output_cost_per_token": 1}}`), now); err == nil {
+		t.Fatal("a list that lost almost every model was accepted")
+	}
+
+	if dropped, err := runner.ResetPricing(ctx); err != nil || !dropped {
+		t.Fatalf("reset: dropped=%v err=%v", dropped, err)
+	}
+	if src.Current().Origin != pricing.OriginBuiltin {
+		t.Fatal("reset left the downloaded prices in use")
 	}
 }

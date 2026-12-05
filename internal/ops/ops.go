@@ -229,7 +229,7 @@ func Registry() []Op {
 		},
 		{
 			Name: "pricing",
-			Desc: "Explain the embedded pricing snapshot and optionally resolve one provider/model key, including missing cache-rate dimensions.",
+			Desc: "Explain the prices in use (built-in or downloaded, and when they were last checked) and optionally resolve one provider/model key, including missing cache-rate dimensions.",
 			Params: []Param{
 				{Name: "model", Type: "string", Desc: "Optional model or provider/model identifier to resolve"},
 				{Name: "at", Type: "string", Desc: "Request time as RFC3339 or YYYY-MM-DD for historical pricing"},
