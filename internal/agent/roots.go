@@ -11,8 +11,7 @@ import (
 // Getenv abstracts os.Getenv for testability.
 type Getenv func(key string) string
 
-// ResolveRoots applies the root-discovery precedence for one adapter
-// (docs/v2-plan.md §5.1):
+// ResolveRoots applies the root-discovery precedence for one adapter:
 //
 //  1. explicit ccpeek config/flags (configPaths) — all of them, in order;
 //  2. otherwise the agent's own env override(s), honored as the agent

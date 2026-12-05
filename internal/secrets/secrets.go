@@ -1,7 +1,7 @@
 // Package secrets scans indexed content for leaked credentials with
 // gitleaks' default ruleset — across EVERY agent's transcripts and
-// artifacts, not just Claude's (docs/v2-plan.md §6: nothing else scans
-// your Codex/Cursor history for keys).
+// artifacts, not just Claude's: nothing else scans your Codex/Cursor
+// history for keys.
 //
 // Scanning is incremental: scan_state remembers the content hash each
 // entity carried when it was last scanned, so a pass only re-runs the

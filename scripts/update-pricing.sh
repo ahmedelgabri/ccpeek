@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Refresh the built-in pricing snapshot from LiteLLM's cross-provider
-# pricing database (docs/v2-plan.md §5.3). Run from the repo root:
+# pricing database. Run from the repo root:
 #
 #   ./scripts/update-pricing.sh
 #

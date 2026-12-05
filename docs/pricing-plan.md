@@ -15,7 +15,7 @@ Done: released in 2.5.0. See "As built" for where the build differs from the pla
 
 ## Goal
 
-Get new model prices without a new ccpeek release. Today the only price source is `internal/pricing/snapshot.json`, embedded at build time (`pricing.Embedded()` in `internal/cmd/engine.go`). `pricing.go` and `docs/v2-plan.md` §5.3 both say a runtime refresh was parked until something needed it.
+Get new model prices without a new ccpeek release. Today the only price source is `internal/pricing/snapshot.json`, embedded at build time (`pricing.Embedded()` in `internal/cmd/engine.go`).
 
 ## What exists already
 
@@ -107,7 +107,7 @@ Each step is one commit, and tests pass after each.
 | 2   | Schema v26 pricing row, `pricing.Source` holder, "newer of the two" rule                          | None until a row exists              |
 | 3   | `ccpeek pricing update / --from / reset`, `origin` in `query pricing`, rollup rebuild             | New commands                         |
 | 4   | `pricing` feed kind, live reload in every process, SPA and TUI refetch                            | Running processes pick up new prices |
-| 5   | Docs: README, AGENTS.md, `ccpeek docs`, §5.3 note in v2-plan.md                                   | —                                    |
+| 5   | Docs: README, AGENTS.md, `ccpeek docs`, design notes                                              | —                                    |
 | 6   | Automatic daily refresh in the lease holder, `--no-pricing-refresh` / `CCPEEK_NO_PRICING_REFRESH` | Network once a day, opt-out          |
 
 Then bump the version to 2.5.0 as the last commit.

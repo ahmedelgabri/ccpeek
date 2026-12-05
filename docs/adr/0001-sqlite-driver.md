@@ -1,6 +1,6 @@
 # ADR-0001: Adopt modernc.org/sqlite (pure Go) for the v2 store
 
-Status: accepted · Date: 2026-07-10 · Phase: P0 (see `docs/v2-plan.md` §4)
+Status: accepted · Date: 2026-07-10
 
 ## Context
 
@@ -24,11 +24,7 @@ v1.14.34:
 | FTS5 MATCH ×50 (12k docs) | 494 ms/op (~10 ms/query)  | 1322 ms/op (~26 ms/query) | 2.7× slower |
 | Usage aggregates ×50      | 179 ms/op (~3.6 ms/query) | 460 ms/op (~9.2 ms/query) | 2.6× slower |
 
-Reproduce:
-
-```sh
-CGO_ENABLED=1 go test -tags sqlite_fts5 -bench . -benchtime 3x -run '^$' ./internal/db/driverbench
-```
+The benchmark package was removed after the decision; the numbers are kept as the record.
 
 ## Decision
 
@@ -45,9 +41,5 @@ Adopt **modernc.org/sqlite** for the v2 store.
 
 ## Consequences
 
-- v2 packages (`internal/db`, …) use driver name `sqlite` with
-  `_pragma=`-style DSNs; v1 packages stay on mattn until deleted at parity.
-- Both drivers coexist in `go.mod` during the transition.
-- Fallback: v2 code speaks `database/sql` only, so swapping back to a CGO
-  driver is a DSN/import change, not a rewrite. Revisit only if real-world
-  histories (multi-GB, ≥100k-doc FTS) miss the §5.6 performance targets.
+- The store uses driver name `sqlite` with `_pragma=`-style DSNs; CI builds with `CGO_ENABLED=0`, so a cgo dependency fails the build.
+- The code speaks `database/sql` only, so swapping back to a CGO driver is a DSN and import change, not a rewrite. Revisit only if multi-GB histories make search or ingest feel slow.

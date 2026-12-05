@@ -15,7 +15,7 @@ import (
 // Broadcaster fans THIS process's status changes (readiness, bootstrap
 // outcome, index progress) out to SSE subscribers. Archive data changes
 // do not go through it: they come from the change feed, which also sees
-// writes from other ccpeek processes (docs/live-plan.md).
+// writes from other ccpeek processes (docs/design.md, Live updates).
 type Broadcaster struct {
 	mu   sync.Mutex
 	subs map[chan struct{}]bool

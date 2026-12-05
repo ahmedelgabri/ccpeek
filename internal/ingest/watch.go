@@ -47,7 +47,7 @@ type pollTimings struct {
 
 // Watch re-runs the pipeline whenever any resolved agent root changes,
 // replacing v1's fixed-interval ticker with real notifications
-// (docs/v2-plan.md §5.5). Events are debounced — agents write in bursts —
+// (docs/adr/0002-kqueue-watch-fd-exhaustion.md). Events are debounced — agents write in bursts —
 // and onChange fires only for runs that changed data. Roots that appear
 // after startup (an agent installed mid-session) are picked up by a slow
 // rescan tick.

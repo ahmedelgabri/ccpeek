@@ -1,6 +1,6 @@
 # ADR-0002: Poll instead of fsnotify on kqueue platforms
 
-Status: accepted · Date: 2026-08-05 · Phase: P4 (see `docs/v2-plan.md` §5.5)
+Status: accepted · Date: 2026-08-05
 
 ## Context
 
@@ -12,7 +12,7 @@ Options considered:
 
 - **FSEvents** — the native macOS API watches trees recursively with no per-file fds, but the Go bindings (`fsnotify/fsevents`) require CGO and the CoreServices framework. ADR-0001 moved the store to pure Go specifically to keep `CGO_ENABLED=0` cross-compilation and working `go install`; a darwin-only CGO dependency reverses that.
 - **Watch fewer directories** — transcripts live two levels deep and the leaf directories hold the thousands of files; any subset that still sees changes still opens the fds.
-- **Poll on a fixed interval** — v1's model. Change detection is already a stat-only fingerprint sweep (size+mtime, no bytes read on match — `docs/incremental-indexing.md`), so a no-change pass costs metadata syscalls and holds no descriptors between passes. Simple, but up to 30 s of latency for everything, including the live session tail.
+- **Poll on a fixed interval** — v1's model. Change detection is already a stat-only fingerprint sweep (size+mtime, no bytes read on match — `internal/ingest/ingest.go`), so a no-change pass costs metadata syscalls and holds no descriptors between passes. Simple, but up to 30 s of latency for everything, including the live session tail.
 - **Watch only the hot files** — kqueue's cost is per watched _item_: `Add(file)` on an individual file is exactly one descriptor; it is `Add(directory)` that fans out to one per contained file. Sessions being appended to right now are a bounded set (dozens, not tens of thousands), so watching them individually restores instant append detection for the case that matters. New files are invisible to per-file watches, so a scan backstop is still required.
 
 ## Decision

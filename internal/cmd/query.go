@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Exit codes for the agent-facing query surface (docs/v2-plan.md §5.7):
+// Exit codes for the agent-facing query surface:
 // 0 results found, 1 error, 2 scan findings, 3 valid query but no
 // matches — so scripts and agents branch without parsing.
 const (

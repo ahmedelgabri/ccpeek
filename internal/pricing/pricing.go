@@ -1,5 +1,5 @@
 // Package pricing computes estimated USD cost from token usage
-// (docs/v2-plan.md §5.3). Rates come from a pruned snapshot of LiteLLM's
+// (docs/design.md, Cost). Rates come from a pruned snapshot of LiteLLM's
 // cross-provider pricing database: one built into the binary (refreshed at
 // build time with scripts/update-pricing.sh), or a newer one the archive
 // stores after `ccpeek pricing update` (docs/pricing-plan.md).

@@ -38,8 +38,8 @@ type engine struct {
 	runner  *ingest.Runner
 }
 
-// storeDBPath places the store next to the legacy v1 file (docs/v2-plan.md
-// §8.2: a distinct name so neither binary can corrupt the other's store).
+// storeDBPath places the store next to the legacy v1 file, under a
+// distinct name so neither binary can corrupt the other's store.
 // The v2 name derives from the data-file's own name — the default
 // ccpeek.db keeps its historical ccpeek2.db sibling, and any explicit
 // name gets its own <name>.v2.db — so two different --data-file paths
@@ -89,7 +89,7 @@ func skipFlag(cmd *cobra.Command, name string) indexSkip {
 // decides whether to run it synchronously (CLI commands) or in the
 // background (the serving path, so the UI is reachable immediately).
 //
-// First-run contract (docs/v2-plan.md §8.1): when the database does not
+// First-run contract: when the database does not
 // exist yet, bootstrap runs a full ingest of all detected agent roots
 // and THEN — if a legacy v1 database is present — imports the rows that
 // ingest cannot re-derive, plus user state. Zero flags, zero prompts.
@@ -485,7 +485,7 @@ func (e *engine) Close() error { return e.store.Close() }
 // uniformly to all five adapters — but the only flag feeding it was
 // --claude-dir, so users of the other four could relocate their data only
 // through each agent's own environment variable. --root <agent>=<path>
-// (docs/v2-plan.md §5.4) is the general mechanism the layer below already
+// is the general mechanism the layer below already
 // implemented; it repeats, and --claude-dir remains its Claude-specific
 // alias for v1 CLI compatibility (§8.2).
 //
@@ -637,7 +637,7 @@ func resolveIndexFile(cmd *cobra.Command, legacy string) (string, error) {
 	return absolute, nil
 }
 
-// launchAdapters is THE launch set (docs/v2-plan.md §6): Claude Code, Pi,
+// launchAdapters is THE launch set: Claude Code, Pi,
 // Codex, OpenCode, Cursor. The pipeline, `ccpeek doctor`, and --root's
 // validator all derive from it — listing them separately meant a sixth
 // adapter needed three coordinated edits, and missing the validator's

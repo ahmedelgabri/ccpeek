@@ -17,7 +17,7 @@ import (
 
 // md renders GFM to sanitized HTML: html.WithUnsafe is deliberately NOT
 // enabled, so raw HTML in agent-produced content is escaped — the same XSS
-// posture v1's renderer had (one hardened path, per docs/v2-plan.md §4.1).
+// posture v1's renderer had (one hardened path, per docs/design.md).
 var md = goldmark.New(goldmark.WithExtensions(extension.GFM), goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(privateImages{}, 100))))
 
 // An image URL can contain private text. Render an explicit link rather than

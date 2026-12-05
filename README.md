@@ -320,8 +320,8 @@ steps, no flags. It ingests your detected agent roots into a new index
 v1-only data that cannot be re-derived from source files: sessions
 whose sources were deleted, and your scan-ignore flags. The v1 database
 is opened read-only and never modified, so rolling back is just running
-the old version. See [docs/v2-plan.md](docs/v2-plan.md) for the full
-design.
+the old version. See [docs/design.md](docs/design.md) for the design
+decisions.
 
 ### Do my old bookmarks and URLs still work?
 

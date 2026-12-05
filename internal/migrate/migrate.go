@@ -1,5 +1,5 @@
 // Package migrate imports the two data categories a v1 database holds that
-// cannot be re-derived from sources (docs/v2-plan.md §8.1):
+// cannot be re-derived from sources:
 //
 //  1. rows whose source files no longer exist on disk — v1's
 //     deleted-source retention feature — imported with origin='imported-v1';

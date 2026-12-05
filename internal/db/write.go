@@ -14,7 +14,7 @@ import (
 )
 
 // Writer applies canonical records inside a single transaction — the
-// pipeline opens one Writer per changed source file (docs/v2-plan.md §5.6).
+// pipeline opens one Writer per changed source file.
 // It resolves natural keys ((agent, external_id) for sessions,
 // (agent, kind, name) for artifacts) to row ids, caching within the
 // transaction, and routes links whose target session isn't ingested yet to

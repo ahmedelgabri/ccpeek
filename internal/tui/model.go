@@ -1,5 +1,5 @@
 // Package tui is `ccpeek tui`: a live terminal view over the same query
-// service and change feed as the web UI (docs/live-plan.md, part 2).
+// service and change feed as the web UI.
 //
 // Three views — active sessions, the selected session's live tail, and a
 // cost meter. Every refresh is driven by the change feed, so the screen

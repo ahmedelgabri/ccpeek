@@ -34,7 +34,7 @@ var routeNotes = map[string]string{
 }
 
 // agentCheatsheet renders the document agents read to use ccpeek without
-// hand-written prompts (docs/v2-plan.md §5.7), so the parts that
+// hand-written prompts, so the parts that
 // enumerate the surface are GENERATED from the surface itself: the op
 // list from ops.Registry(), the endpoint list from api.Routes() with the
 // canonical parameter names the server actually accepts, the tool list

@@ -688,7 +688,7 @@ var migrations = []migration{
 		}
 		return nil
 	},
-	// v25: the change feed (docs/live-plan.md). It starts empty: followers
+	// v25: the change feed. It starts empty: followers
 	// begin at the current head, and nothing before this version can be
 	// replayed anyway.
 	func(ctx context.Context, tx *sql.Tx) error {

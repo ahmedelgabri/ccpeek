@@ -34,7 +34,7 @@ func (h *switchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // buildServeHandler assembles the v2.0 serving layout: the SPA at /, the
 // JSON API at /api/v1, and 301 redirects from every v1 UI route so
-// bookmarks keep working (docs/v2-plan.md §8.2).
+// bookmarks keep working.
 //
 // api.LoopbackOnly wraps the whole layout, not just the API: binding
 // 127.0.0.1 stops other machines from connecting, but it does not stop a

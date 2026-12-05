@@ -1,6 +1,6 @@
 // Package agent defines the adapter framework: the interface every
 // supported coding agent implements, plus root discovery with the
-// precedence rules from docs/v2-plan.md §5.1 (explicit config > the agent's
+// precedence rules (explicit config > the agent's
 // own env overrides > platform defaults).
 //
 // Adapters are pure translation — agent-native formats in, canonical

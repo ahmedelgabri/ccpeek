@@ -56,8 +56,7 @@ test.describe("navigation", () => {
   });
 });
 
-// The v2.0 cutover keeps every v1 bookmark working via 301 redirects
-// (docs/v2-plan.md §8.2).
+// The v2.0 cutover keeps every v1 bookmark working via 301 redirects.
 test.describe("legacy v1 redirects", () => {
   const cases = [
     { from: "/projects/", to: "/" },
