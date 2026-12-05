@@ -280,7 +280,8 @@ func WorkspaceDisplayName(canonical string) string {
 }
 
 // RegenerateWorkspaces rebuilds the derived workspace facet from
-// sessions.cwd (a grouping facet, never a container: docs/design.md). Sessions with empty cwd simply have no workspace link.
+// sessions.cwd (a grouping facet, never a container). Sessions with empty
+// cwd simply have no workspace link.
 //
 // Canonicalization and the display name are computed in Go. They used to
 // be a nested replace(cwd, rtrim(cwd, replace(cwd,'/',”)), ”) — clever,

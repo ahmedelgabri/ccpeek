@@ -2,7 +2,7 @@
 // (pure-Go driver, ADR-0001) holding canonical records, usage/cost data,
 // and user state.
 //
-// Discipline (docs/design.md, The archive is not a cache): initialSchema is
+// Discipline (the archive is not a cache): initialSchema is
 // always the latest schema; migrations run only for existing older
 // databases; opening a current database performs no scans, no backfills,
 // no repairs. The store is an archive, not a cache — see schemaVersion

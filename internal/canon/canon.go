@@ -2,7 +2,7 @@
 // v2. Adapters translate each agent's native format into these records; the
 // ingest pipeline and store never see agent-specific shapes.
 //
-// The model is session-centric (docs/design.md): the session is the
+// The model is session-centric: the session is the
 // hub, every other record either belongs to exactly one session or is
 // connected to sessions through an explicit, evidence-carrying link.
 // Directories and paths appear only as session attributes (CWD) and ingest

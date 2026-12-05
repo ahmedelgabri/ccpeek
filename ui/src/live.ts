@@ -1,6 +1,6 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-// Live updates (docs/design.md). The server streams the archive's
+// Live updates. The server streams the archive's
 // change feed over SSE; each change says WHAT changed, so only the views
 // that show it refetch:
 //

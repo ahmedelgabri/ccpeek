@@ -1,8 +1,8 @@
 // Package codex is the OpenAI Codex CLI adapter. Codex persists every
 // session as a JSONL event stream under
 // ~/.codex/sessions/YYYY/MM/DD/rollout-<id>.jsonl — organized by DATE, not
-// project, which is one of the reasons v2's model is session-centric
-// (docs/design.md). Token usage arrives as `token_count` events with
+// project, which is one of the reasons v2's model is session-centric.
+// Token usage arrives as `token_count` events with
 // CUMULATIVE totals; per-turn usage is recovered from `last_token_usage`
 // when present, else by delta against the previous total with reset
 // detection (§5.3 correctness notes). Logs from before 2025-09 carry no

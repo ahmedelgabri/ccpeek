@@ -1,6 +1,6 @@
 // Package webui embeds and serves the SPA (built from ui/ by
 // `just ui`). The build output ships inside the binary via go:embed, so
-// distribution stays a single binary (docs/design.md). Since the
+// distribution stays a single binary. Since the
 // v2.0 cutover the SPA mounts at /; /v2/ bookmarks redirect there.
 //
 // Two build variants exist, chosen by the `withui` build tag (see

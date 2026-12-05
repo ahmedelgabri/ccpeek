@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// Change kinds recorded in the changes table — the archive's change feed
-// (docs/design.md, Live updates). Every surface that shows live data
-// follows it: the SSE endpoint, `ccpeek query feed --follow`, and the TUI.
+// Change kinds recorded in the changes table — the archive's change feed.
+// Every surface that shows live data follows it: the SSE endpoint,
+// `ccpeek query feed --follow`, and the TUI.
 const (
 	// ChangeSessionTail: only the session's transcript from from_seq
 	// onward changed (new messages, or late tool results and usage on
