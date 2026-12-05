@@ -92,6 +92,8 @@ jobs:
         run: just test-unit
       - name: Race tests
         run: just test-race
+      - name: Static build (no cgo)
+        run: CGO_ENABLED=0 go build ./...
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: E2E tests

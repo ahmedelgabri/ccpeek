@@ -36,6 +36,21 @@ func TestBuiltUIServesIndexWithFallback(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "app") {
 		t.Errorf("client route = %d %q, want index fallback", rec.Code, rec.Body.String())
 	}
+	// The SPA renders transcripts, tool output and HTML reports from
+	// agents: the policy must keep scripts first-party and the page
+	// unframeable, whatever else it allows.
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("Content-Security-Policy %q lacks %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "'unsafe-eval'") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Errorf("Content-Security-Policy %q allows script eval or inline scripts", csp)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Error("nosniff or no-referrer header missing")
+	}
 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/x.js", nil))

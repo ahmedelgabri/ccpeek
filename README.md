@@ -36,7 +36,7 @@ nix profile install github:ahmedelgabri/ccpeek
 
 ### Build from source (full product)
 
-Requires Go 1.25+, Node.js, pnpm, curl, jq, and Playwright's Chromium browser:
+Requires Go 1.26+, Node.js, pnpm, and Playwright's Chromium browser:
 
 ```sh
 # Clone and build
@@ -282,7 +282,7 @@ override (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `CODEX_HOME`,
 ## Development
 
 Use [Nix](https://nixos.org/) with `nix develop` for a complete dev environment,
-or install Go 1.25+, Node.js, pnpm, and [just](https://github.com/casey/just) manually.
+or install Go 1.26+, Node.js, pnpm, and [just](https://github.com/casey/just) manually.
 
 ```sh
 pnpm install
