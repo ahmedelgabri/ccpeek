@@ -234,6 +234,11 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 			default:
 				tailFrom = -1 // reload the whole tail
 			}
+		case db.ChangePricing:
+			// New prices change every cost, the open session's included.
+			if m.tail.id != "" {
+				tailFrom = -1
+			}
 		}
 	}
 	var cmd tea.Cmd

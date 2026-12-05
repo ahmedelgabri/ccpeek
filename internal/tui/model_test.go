@@ -594,3 +594,44 @@ func firesWithin(cmd tea.Cmd, d time.Duration) bool {
 		return false
 	}
 }
+
+// TestNewPricesReloadTheOpenSession: a pricing change alters every cost,
+// so the open session reloads at once, not only lists and totals.
+func TestNewPricesReloadTheOpenSession(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	m = press(t, m, "enter")
+	if m.view != viewTail {
+		t.Fatal("enter did not open a session")
+	}
+	_, cmd := m.Update(feedMsg(query.Feed{Changes: []query.FeedChange{{Kind: db.ChangePricing}}}))
+	for _, msg := range collect(cmd) {
+		if _, ok := msg.(detailMsg); ok {
+			return
+		}
+	}
+	t.Fatal("a pricing change did not reload the open session")
+}
+
+// collect runs cmd and every command in its batches, skipping the broad
+// refresh timer.
+func collect(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	got := make(chan tea.Msg, 1)
+	go func() { got <- cmd() }()
+	select {
+	case msg := <-got:
+		batch, ok := msg.(tea.BatchMsg)
+		if !ok {
+			return []tea.Msg{msg}
+		}
+		var out []tea.Msg
+		for _, c := range batch {
+			out = append(out, collect(c)...)
+		}
+		return out
+	case <-time.After(time.Second):
+		return nil
+	}
+}

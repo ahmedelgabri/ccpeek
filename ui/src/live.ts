@@ -126,6 +126,10 @@ export function startLive(queryClient: QueryClient) {
       case "scan":
         broad = true;
         return;
+      case "pricing":
+        // New prices change costs everywhere, transcripts included.
+        everything = true;
+        return;
     }
   };
 
