@@ -104,7 +104,7 @@ var rulesFingerprint = sync.OnceValue(func() string {
 // each switch between those binaries re-scanned the whole archive.
 func fingerprintFor(deps []*debug.Module) string {
 	h := sha256.New()
-	fmt.Fprint(h, "scan-v4-canonical-text-tools-and-full-results-without-media\n", config.DefaultConfig)
+	fmt.Fprint(h, "scan-v4-one-unescaped-text-per-message-without-media-and-signatures\n", config.DefaultConfig)
 	for _, dep := range deps {
 		if dep.Path == "github.com/zricethezav/gitleaks/v8" {
 			fmt.Fprint(h, dep.Version)
@@ -420,16 +420,19 @@ const (
 // naturalKey is the agent-qualified finding key ("message/<agent>/<id>").
 func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, naturalKey string, from int) ([]Finding, error) {
 	type row struct {
-		seq     int
-		content string
+		seq           int
+		content, text string
 	}
 	var out []Finding
+	// Every secret found in a message, so a tool row repeating it (a
+	// Claude result excerpt) does not report it a second time.
+	seen := map[string]bool{}
 	lastSeq := from - 1
 	for {
 		batch := make([]row, 0, scanBatchSize)
 		batchBytes := 0
 		rows, err := sc.store.ReadDB().QueryContext(ctx, `
-			SELECT m.seq, m.content || char(10) || m.text_content
+			SELECT m.seq, m.content, m.text_content
 			FROM messages m
 			WHERE m.session_id = ? AND m.seq > ?
 			ORDER BY m.seq
@@ -439,12 +442,12 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 		}
 		for rows.Next() {
 			var r row
-			if err := rows.Scan(&r.seq, &r.content); err != nil {
+			if err := rows.Scan(&r.seq, &r.content, &r.text); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			batch = append(batch, r)
-			batchBytes += len(r.content)
+			batchBytes += len(r.content) + len(r.text)
 			if batchBytes >= scanBatchBytes {
 				break
 			}
@@ -455,14 +458,15 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 		}
 		rows.Close()
 		if len(batch) == 0 {
-			return sc.detectSessionTools(ctx, sessionID, naturalKey, from, out)
+			return sc.detectSessionTools(ctx, sessionID, naturalKey, from, out, seen)
 		}
 
 		for _, r := range batch {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			for _, g := range sc.detector.DetectString(stripMedia(r.content)) {
+			for _, g := range sc.detector.DetectString(messageText(r.content, r.text)) {
+				seen[g.RuleID+"\x00"+g.Secret] = true
 				out = append(out, Finding{
 					RuleID:      g.RuleID,
 					Description: g.Description,

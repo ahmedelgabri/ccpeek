@@ -6,8 +6,11 @@ import (
 )
 
 // Some agents store tool events separately from conversation messages. Scan
-// their full arguments/results too, with findings anchored to the issuing turn.
-func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string, from int, out []Finding) ([]Finding, error) {
+// their full arguments/results too, with findings anchored to the issuing
+// turn. A secret the messages already showed (inMessages: rule and
+// secret) is not reported again: for Claude, a tool row only repeats an
+// excerpt of a result its message holds in full.
+func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string, from int, out []Finding, inMessages map[string]bool) ([]Finding, error) {
 	seen := map[string]bool{}
 	findingKey := func(f Finding) string { return fmt.Sprintf("%s/%d/%s", f.RuleID, f.Line, f.MatchRedacted) }
 	unique := out[:0]
@@ -57,6 +60,9 @@ func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string,
 				return nil, err
 			}
 			for _, g := range sc.detector.DetectString(stripMedia(t.text)) {
+				if inMessages[g.RuleID+"\x00"+g.Secret] {
+					continue
+				}
 				f := Finding{RuleID: g.RuleID, Description: g.Description, EntityType: "message", NaturalKey: key, MatchRedacted: redact(g.Secret), Line: t.msg}
 				k := findingKey(f)
 				if !seen[k] {

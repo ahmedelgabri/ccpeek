@@ -726,3 +726,52 @@ func TestGrowingSessionRescansOnlyItsTail(t *testing.T) {
 		t.Fatalf("finding lines = %v, want only 5", got)
 	}
 }
+
+// TestToolResultSecretIsReportedOnce: Claude keeps a tool result in full
+// in the user message and an excerpt in the tool row. A secret inside the
+// excerpt is one finding, at the message that holds the result.
+func TestToolResultSecretIsReportedOnce(t *testing.T) {
+	ctx := context.Background()
+	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "v2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	token := "xoxb-3336494366" + "76-7992618528" + "69-clFJVVIaoJahpORboa3Ba2al"
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := w.UpsertSession(canon.Session{Agent: "claude-code", ExternalID: "s"}, "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []canon.Message{
+		{Seq: 1, Role: canon.RoleAssistant, Content: []byte(`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"env"}}]}`)},
+		{Seq: 2, Role: canon.RoleUser, Content: []byte(`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"SLACK_TOKEN=` + token + `"}]}`)},
+	} {
+		if err := w.InsertMessage(id, "claude-code", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.InsertToolCall(id, canon.ToolCall{MessageSeq: 1, ExternalID: "t1", Name: "Bash", Kind: canon.ToolShell, Input: []byte(`{"command":"env"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.UpdateToolCallResult(id, canon.ToolResult{CallExternalID: "t1", Status: "ok", Excerpt: "SLACK_TOKEN=" + token}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := New(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, _, err := sc.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 1 || findings[0].Line != 2 {
+		t.Fatalf("findings = %+v, want one, at message 2", findings)
+	}
+}
