@@ -56,7 +56,7 @@ func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string,
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			for _, g := range sc.detector.DetectString(t.text) {
+			for _, g := range sc.detector.DetectString(stripMedia(t.text)) {
 				f := Finding{RuleID: g.RuleID, Description: g.Description, EntityType: "message", NaturalKey: key, MatchRedacted: redact(g.Secret), Line: t.msg}
 				k := findingKey(f)
 				if !seen[k] {

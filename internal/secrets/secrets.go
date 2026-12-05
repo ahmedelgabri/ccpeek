@@ -90,7 +90,7 @@ var rulesFingerprint = sync.OnceValue(func() string {
 // each switch between those binaries re-scanned the whole archive.
 func fingerprintFor(deps []*debug.Module) string {
 	h := sha256.New()
-	fmt.Fprint(h, "scan-v3-canonical-text-tools-and-full-results\n", config.DefaultConfig)
+	fmt.Fprint(h, "scan-v4-canonical-text-tools-and-full-results-without-media\n", config.DefaultConfig)
 	for _, dep := range deps {
 		if dep.Path == "github.com/zricethezav/gitleaks/v8" {
 			fmt.Fprint(h, dep.Version)
@@ -344,7 +344,7 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			for _, g := range sc.detector.DetectString(r.content) {
+			for _, g := range sc.detector.DetectString(stripMedia(r.content)) {
 				out = append(out, Finding{
 					RuleID:      g.RuleID,
 					Description: g.Description,
@@ -488,7 +488,7 @@ func (sc *Scanner) scanArtifactPage(ctx context.Context, page []artifactRef, sca
 // detectArtifact runs the detector over one artifact's text.
 func (sc *Scanner) detectArtifact(text, naturalKey string) []Finding {
 	var findings []Finding
-	for _, m := range sc.detector.DetectString(text) {
+	for _, m := range sc.detector.DetectString(stripMedia(text)) {
 		findings = append(findings, Finding{
 			RuleID:        m.RuleID,
 			Description:   m.Description,
