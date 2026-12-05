@@ -44,9 +44,15 @@ func (r *Runner) reconcile(ctx context.Context, changed bool) (int, error) {
 	// Even unchanged sources need repricing when the pricing snapshot changes
 	// or a migration leaves empty rollups. RefreshRollups chooses full versus
 	// affected-day regeneration; workspace membership must be refreshed first.
+	// Prices are synced first so this process never rebuilds the rollups
+	// with a table another process already replaced.
+	if _, err := r.SyncPricing(ctx); err != nil {
+		return pending, err
+	}
+	pricer := r.prices()
 	needRollups := dirty
 	if !needRollups {
-		needRollups, err = r.store.RollupsNeedRegeneration(ctx, r.pricer)
+		needRollups, err = r.store.RollupsNeedRegeneration(ctx, pricer)
 		if err != nil {
 			return pending, err
 		}
@@ -55,7 +61,7 @@ func (r *Runner) reconcile(ctx context.Context, changed bool) (int, error) {
 		if err := r.store.RefreshWorkspaces(ctx); err != nil {
 			return pending, err
 		}
-		if err := r.store.RefreshRollups(ctx, r.pricer); err != nil {
+		if err := r.store.RefreshRollups(ctx, pricer); err != nil {
 			return pending, err
 		}
 	}

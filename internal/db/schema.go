@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 25
+const schemaVersion = 26
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -693,6 +693,12 @@ var migrations = []migration{
 	// replayed anyway.
 	func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, changesSchema)
+		return err
+	},
+	// v26: the archive's own price table (docs/pricing-plan.md). It starts
+	// empty, so the built-in snapshot stays in use until the first update.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, pricingSchema)
 		return err
 	},
 }

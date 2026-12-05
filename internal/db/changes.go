@@ -26,6 +26,9 @@ const (
 	ChangeAggregates = "aggregates"
 	// ChangeScan: secret findings or their ignore state changed.
 	ChangeScan = "scan"
+	// ChangePricing: the archive's price table changed, so any cost may
+	// differ. Processes reload their prices; clients refetch everything.
+	ChangePricing = "pricing"
 )
 
 // ChangeRetention is how many change rows the feed keeps. A follower

@@ -1,8 +1,8 @@
 // Package pricing computes estimated USD cost from token usage
-// (docs/v2-plan.md §5.3). Rates come from an embedded snapshot of LiteLLM's
-// cross-provider pricing database, refreshed at BUILD time with
-// scripts/update-pricing.sh — the snapshot is the only runtime source
-// (a runtime refresh is parked until it has a consumer).
+// (docs/v2-plan.md §5.3). Rates come from a pruned snapshot of LiteLLM's
+// cross-provider pricing database: one built into the binary (refreshed at
+// build time with scripts/update-pricing.sh), or a newer one the archive
+// stores after `ccpeek pricing update` (docs/pricing-plan.md).
 //
 // Unknown models must stay visible: Lookup reports found=false and callers
 // aggregate those tokens as "unpriced" — never silently $0.
@@ -14,9 +14,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ahmedelgabri/ccpeek/internal/canon"
@@ -196,10 +198,20 @@ func (r Rate) Cost(u canon.Usage) float64 {
 	return cost
 }
 
-// Table is a set of model rates plus snapshot provenance.
+// Where a Table came from.
+const (
+	OriginBuiltin = "builtin"
+	OriginArchive = "archive"
+)
+
+// Table is a set of model rates plus snapshot provenance. It is immutable
+// once built.
 type Table struct {
-	Source      string
-	FetchedAt   string
+	Source    string
+	FetchedAt string
+	// Origin is OriginBuiltin or OriginArchive; empty for tables tests build.
+	Origin      string
+	data        []byte
 	fingerprint string
 	rates       map[string]Rate
 	history     map[string][]RateCard
@@ -212,10 +224,17 @@ type snapshot struct {
 	History   map[string][]RateCard `json:"history,omitempty"`
 }
 
-// Embedded parses the built-in snapshot.
-func Embedded() (*Table, error) {
-	return Parse(embedded)
-}
+// Embedded returns the built-in snapshot, parsed once per process.
+func Embedded() (*Table, error) { return builtin() }
+
+var builtin = sync.OnceValues(func() (*Table, error) {
+	t, err := Parse(embedded)
+	if err != nil {
+		return nil, err
+	}
+	t.Origin = OriginBuiltin
+	return t, nil
+})
 
 // Parse builds a Table from snapshot JSON (embedded or freshly fetched).
 func Parse(data []byte) (*Table, error) {
@@ -239,8 +258,25 @@ func Parse(data []byte) (*Table, error) {
 	sum := sha256.Sum256(append(append([]byte(AlgorithmVersion), 0), data...))
 	return &Table{
 		Source: snap.Source, FetchedAt: snap.FetchedAt,
-		fingerprint: hex.EncodeToString(sum[:]), rates: rates, history: history,
+		data: data, fingerprint: hex.EncodeToString(sum[:]), rates: rates, history: history,
 	}, nil
+}
+
+// Data is the snapshot JSON the table was parsed from: the merge base for
+// the next Build.
+func (t *Table) Data() []byte { return t.data }
+
+// FetchedTime parses FetchedAt; zero when it is missing or malformed.
+func (t *Table) FetchedTime() time.Time {
+	at, _ := time.Parse(time.RFC3339, t.FetchedAt)
+	return at
+}
+
+// SameRates reports whether two tables price everything identically,
+// whatever their provenance. Unchanged upstream prices must not count as
+// a new table: that would rebuild every rollup for nothing.
+func (t *Table) SameRates(o *Table) bool {
+	return reflect.DeepEqual(t.rates, o.rates) && reflect.DeepEqual(t.history, o.history)
 }
 
 // Len reports how many models the table prices.

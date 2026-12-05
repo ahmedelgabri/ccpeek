@@ -342,6 +342,7 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 			},
 		}))
 		events.Notify()
+		go followPricing(ctx, eng, logf)
 		if bootstrap != nil {
 			err := bootstrap(ctx)
 			if err != nil {

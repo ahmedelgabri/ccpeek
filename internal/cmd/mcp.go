@@ -138,6 +138,7 @@ func runMCP(cmd *cobra.Command, stdin io.Reader, stdout, logw io.Writer, debounc
 // set up (the per-user inotify limit is reachable) degrades to serving
 // the bootstrap snapshot instead of taking the server down.
 func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context) error, opts ingest.Options, debounce time.Duration, index *indexState, logf func(string, ...any)) {
+	go followPricing(ctx, eng, logf)
 	if bootstrap != nil {
 		// The closure records its own outcome (openEngineDeferred wraps it),
 		// so the state a serving ccpeek reads describes the index it is
@@ -163,6 +164,14 @@ func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context)
 	}
 	if err := eng.runner.WatchShared(ctx, opts, debounce, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 		logf("WARNING: not watching for new sessions (serving the archive as last indexed): %v\n", err)
+	}
+}
+
+// followPricing reloads the prices whenever the archive gets new ones, for
+// processes that keep running (serve, mcp, tui).
+func followPricing(ctx context.Context, eng *engine, logf func(string, ...any)) {
+	if err := eng.runner.FollowPricing(ctx, logf); err != nil && ctx.Err() == nil {
+		logf("WARNING: not following price updates (restart to pick them up): %v\n", err)
 	}
 }
 

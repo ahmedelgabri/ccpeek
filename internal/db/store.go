@@ -287,6 +287,9 @@ func (s *Store) createAll(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, changesSchema); err != nil {
 		return fmt.Errorf("creating change feed: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, pricingSchema); err != nil {
+		return fmt.Errorf("creating price table: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, derivedVirtualSchema); err != nil {
 		return fmt.Errorf("creating search index: %w", err)
 	}

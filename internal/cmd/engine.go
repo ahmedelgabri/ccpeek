@@ -33,7 +33,7 @@ import (
 // engine bundles the open store with its services.
 type engine struct {
 	store   *db.Store
-	pricing *pricing.Table
+	pricing *pricing.Source
 	query   *query.Service
 	runner  *ingest.Runner
 }
@@ -137,16 +137,17 @@ func openEngineDeferred(ctx context.Context, cmd *cobra.Command, skip indexSkip,
 	}
 	firstRun := !initialized
 
-	table, err := pricing.Embedded()
+	table, err := ingest.LoadPricing(ctx, store)
 	if err != nil {
 		store.Close()
 		return nil, nil, err
 	}
-	runner := ingest.New(store, table, launchAdapters()...)
+	prices := pricing.NewSource(table)
+	runner := ingest.New(store, prices, launchAdapters()...)
 	eng := &engine{
 		store:   store,
-		pricing: table,
-		query:   query.New(store, table),
+		pricing: prices,
+		query:   query.New(store, prices),
 		runner:  runner,
 	}
 
