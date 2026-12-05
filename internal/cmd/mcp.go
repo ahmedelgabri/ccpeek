@@ -138,7 +138,16 @@ func runMCP(cmd *cobra.Command, stdin io.Reader, stdout, logw io.Writer, debounc
 // set up (the per-user inotify limit is reachable) degrades to serving
 // the bootstrap snapshot instead of taking the server down.
 func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context) error, opts ingest.Options, debounce time.Duration, index *indexState, logf func(string, ...any)) {
-	go followPricing(ctx, eng, logf)
+	// The price follower ends with ctx and is joined before liveIndex
+	// returns: callers close the store once liveIndex is done, and a
+	// follower still subscribing then would reopen the archive file.
+	var pricing sync.WaitGroup
+	pricing.Add(1)
+	go func() {
+		defer pricing.Done()
+		followPricing(ctx, eng, logf)
+	}()
+	defer pricing.Wait()
 	if bootstrap != nil {
 		// The closure records its own outcome (openEngineDeferred wraps it),
 		// so the state a serving ccpeek reads describes the index it is

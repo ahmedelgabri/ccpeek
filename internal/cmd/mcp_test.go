@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -203,6 +204,13 @@ func TestMCPEOFWaitsForBackgroundIndexing(t *testing.T) {
 
 	if log := stderr.String(); strings.Contains(log, "database is closed") {
 		t.Errorf("the store closed under the running pass:\n%s", log)
+	}
+	// Nothing may outlive the store: a price follower still subscribing
+	// after Close reopened the archive file (on CI, in a temp dir being
+	// deleted).
+	buf := make([]byte, 1<<20)
+	if stacks := string(buf[:runtime.Stack(buf, true)]); strings.Contains(stacks, "followPricing") {
+		t.Error("the price follower is still running after runMCP returned")
 	}
 }
 

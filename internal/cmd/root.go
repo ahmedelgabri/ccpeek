@@ -343,7 +343,13 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 			},
 		}))
 		events.Notify()
-		go followPricing(ctx, eng, logf)
+		// Joined with the rest of the background work, so it never
+		// touches the store after shutdown closes it.
+		indexing.Add(1)
+		go func() {
+			defer indexing.Done()
+			followPricing(ctx, eng, logf)
+		}()
 		if bootstrap != nil {
 			err := bootstrap(ctx)
 			if err != nil {
