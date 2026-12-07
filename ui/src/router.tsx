@@ -476,7 +476,7 @@ function SearchDoorway() {
 
 const rootRoute = createRootRoute({ component: Layout });
 
-// Session-centric URLs (docs/v2-plan.md §8.2): /sessions/$agent/$sessionId.
+// Session-centric URLs: /sessions/$agent/$sessionId.
 const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
@@ -529,8 +529,7 @@ const routeTree = rootRoute.addChildren([
     },
   }),
   // Commands and Usage keep their filters in the URL for the same reason
-  // Sessions does: every filtered view is a deep link (docs/v2-plan.md
-  // §5.2). They were the two views holding filter state privately, so the
+  // Sessions does: every filtered view is a deep link. They were the two views holding filter state privately, so the
   // one thing you could not do with a narrowed cost table or a filtered
   // command list was send it to somebody — or reach it again with the back
   // button.

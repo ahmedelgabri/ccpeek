@@ -74,7 +74,8 @@ jobs:
     name: Test
     needs: preflight
     if: needs.preflight.outputs.should_run == 'true'
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 does not support Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -91,6 +92,8 @@ jobs:
         run: just test-unit
       - name: Race tests
         run: just test-race
+      - name: Static build (no cgo)
+        run: CGO_ENABLED=0 go build ./...
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: E2E tests

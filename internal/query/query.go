@@ -1,6 +1,5 @@
 // Package query is the typed query service every surface consumes — web
-// UI, `ccpeek query` CLI, /api/v1, and the MCP server (docs/v2-plan.md
-// §5.7). One implementation, many transports: anything the UI can show, an
+// UI, `ccpeek query` CLI, /api/v1, and the MCP server. One implementation, many transports: anything the UI can show, an
 // agent can fetch.
 //
 // Responses carry locators and data, never presentation URLs; the payload

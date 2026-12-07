@@ -27,14 +27,14 @@ var docsCmd = &cobra.Command{
 var routeNotes = map[string]string{
 	"GET /api/v1/health":                              "server state: indexing progress, v1 import outcome",
 	"GET /api/v1/ready":                               "200 after a complete first pass; 503 while indexing or after a failed/partial pass",
-	"GET /api/v1/events":                              `SSE: "changed" when data updates`,
+	"GET /api/v1/events":                              `SSE: "changes" (the change feed, resumable via Last-Event-ID), "reset" (refetch everything), "status" (server state changed)`,
 	"GET /api/v1/artifacts/{agent}/{kind}/{name}/raw": "static sandboxed HTML reports; other artifact kinds as plain text",
 	"GET /api/v1/commands":                            "format=zsh|bash|fish|plain streams a shell history file",
 	"POST /api/v1/scan/{id}/ignore":                   `write: {"ignored":true|false}`,
 }
 
 // agentCheatsheet renders the document agents read to use ccpeek without
-// hand-written prompts (docs/v2-plan.md §5.7), so the parts that
+// hand-written prompts, so the parts that
 // enumerate the surface are GENERATED from the surface itself: the op
 // list from ops.Registry(), the endpoint list from api.Routes() with the
 // canonical parameter names the server actually accepts, the tool list
@@ -92,6 +92,12 @@ ccpeek scan [--format text|json] [--full] [--no-index]
   to scan the index as it stands); exit 2 when active findings exist.
   Scans stored content only. Unreadable, omitted or truncated source content
   is not covered. Use archive-status to check generation and rules freshness.
+
+ccpeek pricing update [--from FILE] | ccpeek pricing reset
+  Download LiteLLM's current prices into the archive (stored only when a
+  price changed; running processes switch at once), or drop them and use
+  the built-in ones. The indexing process also checks once a day unless
+  --no-pricing-refresh or CCPEEK_NO_PRICING_REFRESH=1.
 
 ccpeek backup DESTINATION
   Snapshot the archive without re-indexing or migrating it, including WAL data.

@@ -138,6 +138,16 @@ func runMCP(cmd *cobra.Command, stdin io.Reader, stdout, logw io.Writer, debounc
 // set up (the per-user inotify limit is reachable) degrades to serving
 // the bootstrap snapshot instead of taking the server down.
 func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context) error, opts ingest.Options, debounce time.Duration, index *indexState, logf func(string, ...any)) {
+	// The price follower ends with ctx and is joined before liveIndex
+	// returns: callers close the store once liveIndex is done, and a
+	// follower still subscribing then would reopen the archive file.
+	var pricing sync.WaitGroup
+	pricing.Add(1)
+	go func() {
+		defer pricing.Done()
+		followPricing(ctx, eng, logf)
+	}()
+	defer pricing.Wait()
 	if bootstrap != nil {
 		// The closure records its own outcome (openEngineDeferred wraps it),
 		// so the state a serving ccpeek reads describes the index it is
@@ -149,20 +159,41 @@ func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context)
 			return
 		}
 		if err := index.during(func() error {
-			return scanPending(ctx, eng, logf)
+			return scanPending(ctx, eng, logf, backgroundScanWorkers)
 		}); err != nil && ctx.Err() == nil {
 			logf("WARNING: %v\n", err)
 		}
 	}
+	opts.PricingChecked = pricingLogger(logf)
 	opts.WatchPass = func() {
 		if err := index.during(func() error {
-			return scanPending(ctx, eng, logf)
+			return scanPending(ctx, eng, logf, backgroundScanWorkers)
 		}); err != nil && ctx.Err() == nil {
 			logf("WARNING: %v\n", err)
 		}
 	}
-	if err := eng.runner.Watch(ctx, opts, debounce, nil); err != nil && ctx.Err() == nil {
+	if err := eng.runner.WatchShared(ctx, opts, debounce, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 		logf("WARNING: not watching for new sessions (serving the archive as last indexed): %v\n", err)
+	}
+}
+
+// followPricing reloads the prices whenever the archive gets new ones, for
+// processes that keep running (serve, mcp, tui).
+func followPricing(ctx context.Context, eng *engine, logf func(string, ...any)) {
+	if err := eng.runner.FollowPricing(ctx, logf); err != nil && ctx.Err() == nil {
+		logf("WARNING: not following price updates (restart to pick them up): %v\n", err)
+	}
+}
+
+// watchRoleLogger reports which process re-indexes on file changes: one
+// process holds the archive's watch lease, the others follow its commits.
+func watchRoleLogger(logf func(string, ...any)) func(bool) {
+	return func(indexing bool) {
+		if indexing {
+			logf("Watch mode enabled (re-indexing on changes)\n")
+		} else {
+			logf("Another ccpeek process is re-indexing this archive; following its changes\n")
+		}
 	}
 }
 

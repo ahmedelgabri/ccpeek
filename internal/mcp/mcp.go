@@ -1,7 +1,7 @@
 // Package mcp exposes the query service as an MCP (Model Context
 // Protocol) server over stdio, so any agent — Claude Code, Pi, Cursor —
 // can ask "have I solved this before?", pull compact transcripts, or
-// check spend natively (docs/v2-plan.md §5.7).
+// check spend natively.
 //
 // The transport is newline-delimited JSON-RPC 2.0 on stdin/stdout, per
 // the MCP stdio spec. The implementation is deliberately dependency-free:

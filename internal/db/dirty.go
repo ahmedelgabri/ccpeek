@@ -1,6 +1,9 @@
 package db
 
 func (w *Writer) markSessionDirty(id int64) error {
+	if _, err := w.trackSession(id); err != nil {
+		return err
+	}
 	if w.dirtySessions[id] {
 		return nil
 	}
@@ -16,8 +19,12 @@ func (w *Writer) markSessionDirty(id int64) error {
 
 func (w *Writer) markMessageDirty(id int64) error {
 	var sessionID int64
-	if err := w.tx.QueryRowContext(w.ctx, `SELECT session_id FROM messages WHERE id=?`, id).Scan(&sessionID); err != nil {
+	var seq int
+	if err := w.tx.QueryRowContext(w.ctx, `SELECT session_id, seq FROM messages WHERE id=?`, id).Scan(&sessionID, &seq); err != nil {
 		return err
 	}
-	return w.markSessionDirty(sessionID)
+	if err := w.markSessionDirty(sessionID); err != nil {
+		return err
+	}
+	return w.noteSessionSeq(sessionID, seq)
 }

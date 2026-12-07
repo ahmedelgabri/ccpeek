@@ -1,7 +1,7 @@
 // Package claude is the Claude Code adapter: it translates ~/.claude
 // session JSONL into canonical records, capturing the fields v1 dropped —
 // message.usage (real tokens), message.model, parentUuid, isSidechain,
-// requestId (docs/v2-plan.md §5.3, §6).
+// requestId.
 //
 // This covers the session transcript source. The sidecar sources (plans,
 // todos, tasks, shell snapshots, paste cache, memories, file history,

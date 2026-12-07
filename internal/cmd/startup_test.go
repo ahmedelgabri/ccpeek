@@ -149,7 +149,7 @@ func TestRunOpensBrowserWhileArchiveIsBusy(t *testing.T) {
 			startupResponse(t, url+"/api/v1/ready", http.StatusOK, `"status":"ready"`)
 			startupResponse(t, url+"/api/v1/sessions", http.StatusOK, `"data":[]`)
 			for reader.Scan() {
-				if reader.Text() == "event: changed" {
+				if reader.Text() == "event: status" {
 					return
 				}
 			}

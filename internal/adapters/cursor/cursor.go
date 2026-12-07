@@ -1,5 +1,5 @@
 // Package cursor is the Cursor CLI adapter — the launch set's only
-// non-file source (docs/v2-plan.md §6): one SQLite database per session at
+// non-file source: one SQLite database per session at
 // chats/{workspace-hash}/{session-uuid}/store.db, with hex-encoded (not
 // encrypted) JSON in `meta` and `blobs` tables. The SourceRef is the
 // per-session store.db file; change detection hashes it like any other

@@ -7,6 +7,7 @@ import {
   type SessionContext,
 } from "../../api";
 import { fmtWhen } from "../../time";
+import { sessionKey } from "../../live";
 import { EmptyNote, LoadError, Panel, SkeletonRows } from "../../ui";
 import { EventList } from "../insights/events";
 
@@ -26,7 +27,7 @@ export function ContextTab({
   onJump: (seq: number) => void;
 }) {
   const q = useQuery({
-    queryKey: ["sessionContext", agent, sessionId],
+    queryKey: [...sessionKey(agent, sessionId), "context"],
     queryFn: () => api.sessionContext(agent, sessionId),
   });
   if (q.isLoading) return <SkeletonRows rows={6} />;

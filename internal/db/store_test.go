@@ -114,6 +114,38 @@ func TestReadsDontQueueBehindWrites(t *testing.T) {
 func TestV13CostMigrationPreservesArchiveAndAddsColumns(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "v13.db")
+	seedV13(t, path)
+
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if n := count(t, s, `SELECT COUNT(*) FROM messages`); n != 1 {
+		t.Errorf("archive messages = %d, want preserved", n)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM rollup_usage_daily`); n != 0 {
+		t.Errorf("rollups = %d, want invalidated", n)
+	}
+	var reportedNanos int64
+	if err := s.db.QueryRowContext(ctx, `SELECT reported_cost_nanos FROM message_usage WHERE message_id = 1`).Scan(&reportedNanos); err != nil || reportedNanos != 125_000_000 {
+		t.Errorf("reported cost backfill = %d, %v; want 125000000", reportedNanos, err)
+	}
+	for table, column := range map[string]string{
+		"messages": "provider", "message_usage": "reported_cost_nanos",
+		"source_files": "parse_version", "rollup_usage_daily": "cost_nanos",
+	} {
+		if n := count(t, s, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column); n != 1 {
+			t.Errorf("%s.%s missing after migration", table, column)
+		}
+	}
+}
+
+// seedV13 writes an archive in the oldest shape this build migrates from:
+// the real table relationships, minus every column a later migration adds.
+func seedV13(t *testing.T, path string) {
+	t.Helper()
+	ctx := context.Background()
 	raw, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
@@ -154,28 +186,54 @@ func TestV13CostMigrationPreservesArchiveAndAddsColumns(t *testing.T) {
 		}
 	}
 	raw.Close()
+}
 
-	s, err := Open(ctx, path)
+// TestMigratedArchiveMatchesFreshSchema: migrations are the only way an
+// existing archive gets a new table, column or index, so a migrated
+// archive must end up exactly as a fresh one is created.
+func TestMigratedArchiveMatchesFreshSchema(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	seedV13(t, filepath.Join(dir, "old.db"))
+	migrated, err := Open(ctx, filepath.Join(dir, "old.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	if n := count(t, s, `SELECT COUNT(*) FROM messages`); n != 1 {
-		t.Errorf("archive messages = %d, want preserved", n)
+	defer migrated.Close()
+	fresh, err := Open(ctx, filepath.Join(dir, "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := count(t, s, `SELECT COUNT(*) FROM rollup_usage_daily`); n != 0 {
-		t.Errorf("rollups = %d, want invalidated", n)
+	defer fresh.Close()
+	shape := func(s *Store) map[string]bool {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT m.type || ' ' || m.name || COALESCE(' ' || c.name || ' ' || c.type || ' notnull=' || c."notnull" || ' pk=' || c.pk, '')
+			FROM sqlite_master m LEFT JOIN pragma_table_info(m.name) c ON m.type = 'table'
+			WHERE m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE 'search_fts_%'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			out[line] = true
+		}
+		return out
 	}
-	var reportedNanos int64
-	if err := s.db.QueryRowContext(ctx, `SELECT reported_cost_nanos FROM message_usage WHERE message_id = 1`).Scan(&reportedNanos); err != nil || reportedNanos != 125_000_000 {
-		t.Errorf("reported cost backfill = %d, %v; want 125000000", reportedNanos, err)
+	got, want := shape(migrated), shape(fresh)
+	for line := range want {
+		if !got[line] {
+			t.Errorf("migrated archive lacks: %s", line)
+		}
 	}
-	for table, column := range map[string]string{
-		"messages": "provider", "message_usage": "reported_cost_nanos",
-		"source_files": "parse_version", "rollup_usage_daily": "cost_nanos",
-	} {
-		if n := count(t, s, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column); n != 1 {
-			t.Errorf("%s.%s missing after migration", table, column)
+	for line := range got {
+		if !want[line] {
+			t.Errorf("migrated archive has extra: %s", line)
 		}
 	}
 }

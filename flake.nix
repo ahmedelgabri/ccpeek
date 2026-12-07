@@ -69,11 +69,11 @@
 
           ccpeek = pkgs.buildGo126Module {
             pname = "ccpeek";
-            version = "2.3.2";
+            version = "2.5.0";
 
             src = lib.cleanSource ./.;
 
-            vendorHash = "sha256-X8at69ojP9dob8uhq1fy0mu0FM1YstIHLBPTmEZBZFs=";
+            vendorHash = "sha256-QdiUpxO4PC+CEbH3pPrn4yC/wBoXSWcyhWDshWuLlKg=";
 
             ldflags = [
               "-s"

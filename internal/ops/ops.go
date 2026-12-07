@@ -70,6 +70,10 @@ type Op struct {
 	Desc   string
 	Params []Param
 	Run    func(ctx context.Context, svc *query.Service, a Args) (any, bool, error)
+	// Follow, when set, keeps the read open and calls emit with each new
+	// payload until ctx ends. Only a streaming transport offers it (the
+	// CLI's --follow); request/response transports use Run.
+	Follow func(ctx context.Context, svc *query.Service, a Args, emit func(any) error) error
 }
 
 // FlagName is the CLI flag for a param.
@@ -117,6 +121,33 @@ func Registry() []Op {
 			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
 				out, err := svc.ArchiveStatus(ctx)
 				return out, false, err
+			},
+		},
+		{
+			Name: "feed",
+			Desc: "The archive's change feed: what each index pass, scan or rollup changed, oldest first. Session entries name the session (session.tail also gives the changed transcript seq range, session.update means anything else changed, session.remove means it is gone); aggregates and scan entries cover cross-session data. Pass the returned last as after to continue; reset=true means changes were missed, so refetch what you need.",
+			Params: []Param{
+				{Name: "after", Type: "integer", Desc: "Return changes after this cursor (a change id); omit for the newest changes"},
+				limitParam("Maximum changes", query.FeedLimit),
+			},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				out, err := svc.Feed(ctx, query.FeedFilter{
+					After: int64(a.Int["after"]), Latest: a.Int["after"] == 0, Limit: a.Int["limit"],
+				})
+				// Never "no matches": an empty page still carries the cursor
+				// the caller continues from.
+				return out, false, err
+			},
+			Follow: func(ctx context.Context, svc *query.Service, a Args, emit func(any) error) error {
+				after := int64(a.Int["after"])
+				if after == 0 {
+					head, err := svc.FeedHead(ctx)
+					if err != nil {
+						return err
+					}
+					after = head
+				}
+				return svc.Follow(ctx, after, func(f query.Feed) error { return emit(f) })
 			},
 		},
 		{
@@ -235,7 +266,7 @@ func Registry() []Op {
 		},
 		{
 			Name: "pricing",
-			Desc: "Explain the embedded pricing snapshot and optionally resolve one provider/model key, including missing cache-rate dimensions.",
+			Desc: "Explain the prices in use (built-in or downloaded, and when they were last checked) and optionally resolve one provider/model key, including missing cache-rate dimensions.",
 			Params: []Param{
 				{Name: "model", Type: "string", Desc: "Optional model or provider/model identifier to resolve"},
 				{Name: "at", Type: "string", Desc: "Request time as RFC3339 or YYYY-MM-DD for historical pricing"},

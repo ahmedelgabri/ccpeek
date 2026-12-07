@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 25
+const schemaVersion = 27
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -690,9 +690,24 @@ var migrations = []migration{
 		}
 		return nil
 	},
-	// v25: source-owned workflow evidence, populated by normal discovery.
+	// v25: the change feed. It starts empty: followers
+	// begin at the current head, and nothing before this version can be
+	// replayed anyway.
 	func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, workflowSchema)
+		_, err := tx.ExecContext(ctx, changesSchema)
+		return err
+	},
+	// v26: the archive's own price table. It starts empty, so the built-in
+	// snapshot stays in use until the first update.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, pricingSchema)
+		return err
+	},
+	// v27: source-owned workflow evidence, populated by normal discovery.
+	// Development workflow builds used v25 before the change feed shipped.
+	// Create the feed idempotently too, preserving those archives in place.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, changesSchema+workflowSchema)
 		return err
 	},
 }

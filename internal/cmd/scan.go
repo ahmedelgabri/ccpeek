@@ -101,8 +101,8 @@ func runScan(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Scanned %d changed session(s), %d changed artifact(s)\n",
-		report.SessionsScanned, report.ArtifactsScanned)
+	fmt.Fprintf(os.Stderr, "Scanned %d changed session(s) (%d only from their new messages), %d changed artifact(s)\n",
+		report.SessionsScanned, report.SessionsFromTail, report.ArtifactsScanned)
 
 	active := 0
 	for _, f := range findings {

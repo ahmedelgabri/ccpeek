@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, type ToolCallRow, type TranscriptMessage } from "../../api";
 import { usePagedList } from "../../paged";
+import { onSessionTail, sessionKey } from "../../live";
 
 // Tool-call page size: bounds each /tools response; pages auto-fetch
 // until the session's full set is loaded.
@@ -48,7 +54,17 @@ export interface TranscriptWindow {
   copyPermalink: (seq: number) => void;
   /** Deliberate navigation from another tab; re-anchors when far away. */
   jumpToSeq: (seq: number) => void;
+  /** Messages the live tail appended that the reader has not seen yet. */
+  liveAdded: number;
+  /** The reader has seen them (scrolled to the end). */
+  ackLive: () => void;
 }
+
+interface PageParam {
+  from: number;
+  limit: number;
+}
+type TranscriptPages = InfiniteData<TranscriptMessage[] | null, PageParam>;
 
 // useTranscriptWindow owns the paged, anchored transcript and the URL's
 // ?seq. It is the whole reason the page used to be so long: the window,
@@ -77,6 +93,10 @@ export function useTranscriptWindow(
   const pendingSeq = useRef<number | undefined>(undefined);
   const spyTimer = useRef<number | undefined>(undefined);
 
+  const transcriptKey = useMemo(
+    () => [...sessionKey(agent, sessionId), "transcript", anchor],
+    [agent, sessionId, anchor],
+  );
   const transcript = useInfiniteQuery({
     // The anchor is in the query key so a far jump loads the page AROUND
     // the target, never everything up to it. Page parameters carry BOTH
@@ -84,7 +104,7 @@ export function useTranscriptWindow(
     // re-cover most of the anchored page (anchor 400 → previous request
     // 0..999 overlapping 400..999), producing duplicate seqs and duplicate
     // virtualizer keys.
-    queryKey: ["transcript", agent, sessionId, anchor],
+    queryKey: transcriptKey,
     queryFn: ({ pageParam }) =>
       api.transcript(agent, sessionId, {
         fromSeq: String(pageParam.from),
@@ -123,6 +143,67 @@ export function useTranscriptWindow(
     }
     return out;
   }, [transcript.data]);
+
+  // Live tail: a session.tail change says the transcript changed from
+  // from_seq on. Fetch just that suffix and swap it into the cached pages,
+  // instead of refetching every loaded page. Suffixes apply one at a time,
+  // in arrival order.
+  const queryClient = useQueryClient();
+  const [liveAdded, setLiveAdded] = useState(0);
+  const tailChain = useRef(Promise.resolve());
+  useEffect(() => {
+    setLiveAdded(0);
+    const applyTail = async (from: number) => {
+      // A page fetch in flight would overwrite the swap with older rows.
+      while (queryClient.isFetching({ queryKey: transcriptKey }) > 0)
+        await new Promise((r) => window.setTimeout(r, 200));
+      const data = queryClient.getQueryData<TranscriptPages>(transcriptKey);
+      if (!data) return;
+      const loaded = data.pages.flatMap((p) => p ?? []);
+      const last = loaded.length ? loaded[loaded.length - 1].seq : -1;
+      const lastPage = data.pages[data.pages.length - 1] ?? [];
+      const lastParam = data.pageParams[data.pageParams.length - 1];
+      const atEnd = lastPage.length < lastParam.limit;
+      // Past the end of a window that has not reached the end yet: the
+      // reader will load it fresh when they page forward.
+      if (!atEnd && from > last) return;
+      const start = atEnd ? Math.min(from, last + 1) : from;
+      const fresh =
+        (await api.transcript(agent, sessionId, {
+          fromSeq: String(start),
+          limit: String(TRANSCRIPT_PAGE),
+          thinking: "true",
+        })) ?? [];
+      queryClient.setQueryData<TranscriptPages>(transcriptKey, (old) => {
+        if (!old) return old;
+        const pages: (TranscriptMessage[] | null)[] = [];
+        const pageParams: PageParam[] = [];
+        old.pages.forEach((page, i) => {
+          const kept = (page ?? []).filter((m) => m.seq < start);
+          if (kept.length > 0) {
+            pages.push(kept);
+            pageParams.push(old.pageParams[i]);
+          }
+        });
+        pages.push(fresh);
+        pageParams.push({ from: start, limit: TRANSCRIPT_PAGE });
+        return { pages, pageParams };
+      });
+      const added = fresh.filter((m) => m.seq > last).length;
+      if (added > 0) setLiveAdded((n) => n + added);
+    };
+    return onSessionTail((change) => {
+      if (change.agent !== agent || change.session !== sessionId) return;
+      const from = change.from_seq;
+      if (from === undefined) return;
+      tailChain.current = tailChain.current
+        .then(() => applyTail(from))
+        .catch(() =>
+          // The swap failed: fall back to refetching the window.
+          queryClient.invalidateQueries({ queryKey: transcriptKey }),
+        );
+    });
+  }, [agent, sessionId, transcriptKey, queryClient]);
 
   // The route reuses this component across sessions: reset the window when
   // the session id changes.
@@ -224,7 +305,7 @@ export function useTranscriptWindow(
   const firstSeq = msgs[0]?.seq;
   const lastSeq = msgs[msgs.length - 1]?.seq;
   const chips = useQuery({
-    queryKey: ["toolchips", agent, sessionId, firstSeq, lastSeq],
+    queryKey: [...sessionKey(agent, sessionId), "toolchips", firstSeq, lastSeq],
     queryFn: () =>
       api.sessionTools(agent, sessionId, {
         compact: true,
@@ -254,6 +335,8 @@ export function useTranscriptWindow(
     trackSeq,
     copyPermalink,
     jumpToSeq,
+    liveAdded,
+    ackLive: () => setLiveAdded(0),
   };
 }
 
@@ -277,7 +360,7 @@ export function useSessionTools(
   }, [wanted]);
 
   const tools = usePagedList(
-    ["tools", agent, sessionId],
+    [...sessionKey(agent, sessionId), "tools"],
     (offset) =>
       api.sessionTools(agent, sessionId, { limit: TOOLS_PAGE, offset }),
     TOOLS_PAGE,

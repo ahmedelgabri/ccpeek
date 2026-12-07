@@ -1,7 +1,7 @@
 // Package ingest is the agent-agnostic v2 pipeline: resolve roots, discover
 // sources through adapters, hash-compare for incremental re-indexing, parse
 // changed sources into per-file write transactions, resolve pending links,
-// and regenerate derived facets (docs/v2-plan.md §5.1, §5.6).
+// and regenerate derived facets.
 //
 // The pipeline never sees agent-specific shapes — adapters emit canonical
 // records; everything here is uniform across agents.
@@ -59,6 +59,12 @@ type Options struct {
 	// WatchPass runs after each successful watch pass, including unchanged
 	// passes, so interrupted downstream scans can retry without new files.
 	WatchPass func()
+	// RefreshPricing downloads LiteLLM's price list (pricing.Fetch). When
+	// set, WatchShared compares it with the prices in use once a day while
+	// this process holds the watch lease; nil turns that check off.
+	RefreshPricing func(context.Context) ([]byte, error)
+	// PricingChecked is told the outcome of each automatic check.
+	PricingChecked func(PricingUpdate, error)
 }
 
 // Progress is one pipeline progress event.
@@ -269,6 +275,12 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 		report.Issues = append(report.Issues, canon.Issue{
 			Severity: canon.SeverityWarn, Category: "store",
 			Detail: fmt.Sprintf("trimming ingest run history: %v", err),
+		})
+	}
+	if _, err := r.store.TrimChanges(ctx, db.ChangeRetention); err != nil {
+		report.Issues = append(report.Issues, canon.Issue{
+			Severity: canon.SeverityWarn, Category: "store",
+			Detail: fmt.Sprintf("trimming the change feed: %v", err),
 		})
 	}
 	return report, nil
@@ -494,7 +506,7 @@ func (r *Runner) resolveRoots(opts Options) ([]resolvedRoot, []canon.Issue) {
 			if _, err := os.Stat(root.Path); err != nil {
 				// A missing default root just means the agent isn't
 				// installed; a missing explicit root is a user mistake that
-				// must surface (docs/v2-plan.md §5.1).
+				// must surface.
 				if root.Origin != agent.RootFromDefault || !os.IsNotExist(err) {
 					severity := canon.SeverityWarn
 					if !os.IsNotExist(err) {

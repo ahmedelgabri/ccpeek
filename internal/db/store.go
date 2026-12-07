@@ -2,7 +2,7 @@
 // (pure-Go driver, ADR-0001) holding canonical records, usage/cost data,
 // and user state.
 //
-// Discipline carried from docs/v2-plan.md §5.2 and §8.1: initialSchema is
+// Discipline (the archive is not a cache): initialSchema is
 // always the latest schema; migrations run only for existing older
 // databases; opening a current database performs no scans, no backfills,
 // no repairs. The store is an archive, not a cache — see schemaVersion
@@ -30,9 +30,11 @@ import (
 // pool, so queries stay responsive while ingest/scan transactions run
 // (WAL readers never block on the writer).
 type Store struct {
-	db     *sql.DB
-	readDB *sql.DB
-	path   string // "" for in-memory
+	db      *sql.DB
+	readDB  *sql.DB
+	path    string // "" for in-memory
+	readDSN string
+	commits commitWatcher
 }
 
 // Open opens (creating or migrating as needed) the database at path.
@@ -81,7 +83,8 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		// re-index of a large session used to stall every request for its
 		// whole duration). In-memory stores keep the single handle: a
 		// second pool would open a different database.
-		readDB, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+		s.readDSN = dsn + "&_pragma=query_only(1)"
+		readDB, err := sql.Open("sqlite", s.readDSN)
 		if err != nil {
 			sqlDB.Close()
 			return nil, fmt.Errorf("opening read pool: %w", err)
@@ -94,6 +97,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 // Close closes the underlying handles.
 func (s *Store) Close() error {
+	s.commits.stop()
 	var err error
 	if s.readDB != s.db {
 		err = s.readDB.Close()
@@ -279,6 +283,12 @@ func (s *Store) createAll(ctx context.Context) error {
 	}
 	if _, err := tx.ExecContext(ctx, userSchema+usageClaimsSchema+usageClaimVersionsSchema+dirtySessionsSchema); err != nil {
 		return fmt.Errorf("creating user schema: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, changesSchema); err != nil {
+		return fmt.Errorf("creating change feed: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, pricingSchema); err != nil {
+		return fmt.Errorf("creating price table: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, derivedVirtualSchema); err != nil {
 		return fmt.Errorf("creating search index: %w", err)

@@ -126,18 +126,29 @@ func (s *Service) SetScanIgnore(ctx context.Context, findingID int64, ignored bo
 		return fmt.Errorf("looking up scan finding %d: %w", findingID, err)
 	}
 	key := db.ScanIgnoreKey(naturalKey, ruleID, line)
+	tx, err := s.store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	if ignored {
-		_, err = s.store.DB().ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO user_annotations (entity_type, natural_key, kind, value_json, created_at)
 			VALUES (?, ?, ?, '{}', ?)
 			ON CONFLICT(entity_type, natural_key, kind) DO NOTHING`,
 			db.ScanFindingEntity, key, db.ScanIgnoreKind,
 			time.Now().UTC().Format(time.RFC3339))
 	} else {
-		_, err = s.store.DB().ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			DELETE FROM user_annotations
 			WHERE entity_type = ? AND kind = ? AND natural_key = ?`,
 			db.ScanFindingEntity, db.ScanIgnoreKind, key)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if err := db.RecordChange(ctx, tx, db.ChangeScan); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

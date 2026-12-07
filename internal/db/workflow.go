@@ -131,5 +131,13 @@ func (w *Writer) WriteWorkflowSource(source canon.WorkflowSource, contentHash st
 			return fmt.Errorf("writing workflow record %d: %w", record.Ordinal, err)
 		}
 	}
+	// Workflow evidence can arrive before its parent transcript. Address the
+	// parent by natural key so followers refresh without creating a session.
+	_, err = w.tx.ExecContext(w.ctx,
+		`INSERT INTO changes(at,kind,agent,external_id) VALUES (?,?,?,?)`,
+		changeTime(), ChangeSessionUpdate, source.Agent, source.ParentSessionExternalID)
+	if err != nil {
+		return fmt.Errorf("recording workflow change: %w", err)
+	}
 	return nil
 }

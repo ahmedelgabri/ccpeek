@@ -75,6 +75,7 @@ func init() {
 	rootCmd.PersistentFlags().String("data-file", defaultDataFile,
 		"Path of the LEGACY v1 database (imported once, never modified). The v2 index this ccpeek reads and writes lives at a sibling derived from this name — ccpeek2.db for the default ccpeek.db, <name>.v2.db otherwise. Do NOT point it at a v2 index")
 
+	rootCmd.PersistentFlags().Bool("no-pricing-refresh", false, "Do not download LiteLLM's prices once a day while indexing (also CCPEEK_NO_PRICING_REFRESH=1)")
 	rootCmd.PersistentFlags().String("index-file", "", "Use this v2 archive directly; --data-file may optionally name a legacy database to import")
 
 	rootCmd.Flags().IntP("port", "p", 3000, "Server port")
@@ -252,11 +253,11 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 	// pages through several read snapshots: an interleaved ingest could pair
 	// a new content hash with stale pages. The lock keeps that view stable;
 	// finishing the startup scan before watch also preserves this ordering.
-	runScan := func(ctx context.Context, eng *engine) error {
+	runScan := func(ctx context.Context, eng *engine, workers int) error {
 		if skipScan {
 			return nil
 		}
-		return scanPending(ctx, eng, logf)
+		return scanPending(ctx, eng, logf, workers)
 	}
 
 	if indexOnly {
@@ -270,7 +271,7 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 				return err
 			}
 		}
-		return runScan(ctx, eng)
+		return runScan(ctx, eng, foregroundScanWorkers)
 	}
 
 	// Serve first: the port is reachable immediately and the first index
@@ -342,6 +343,13 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 			},
 		}))
 		events.Notify()
+		// Joined with the rest of the background work, so it never
+		// touches the store after shutdown closes it.
+		indexing.Add(1)
+		go func() {
+			defer indexing.Done()
+			followPricing(ctx, eng, logf)
+		}()
 		if bootstrap != nil {
 			err := bootstrap(ctx)
 			if err != nil {
@@ -363,23 +371,22 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 		events.Notify()
 		// Catch up on scans even when bootstrap indexing was skipped.
 		// Finish this scan before starting the watch loop.
-		if err := runScan(ctx, eng); err != nil && ctx.Err() == nil {
+		if err := runScan(ctx, eng, backgroundScanWorkers); err != nil && ctx.Err() == nil {
 			logf("WARNING: %v\n", err)
 		}
-		events.Notify()
 		if watch {
-			logf("Watch mode enabled (re-indexing on changes)\n")
 			// Watch passes carry the prune policy the serve run started
 			// with, and re-scan what each pass changed — otherwise new
 			// secrets (and pruned sources) stay stale until a restart.
+			// Clients learn about the pass and the scan from the change
+			// feed, which both write to.
 			watchOpts.WatchPass = func() {
-				events.Notify() // fresh data first; the scan follows
-				if err := runScan(ctx, eng); err != nil && ctx.Err() == nil {
+				if err := runScan(ctx, eng, backgroundScanWorkers); err != nil && ctx.Err() == nil {
 					logf("WARNING: %v\n", err)
 				}
-				events.Notify()
 			}
-			if err := eng.runner.Watch(ctx, watchOpts, 0, nil); err != nil && ctx.Err() == nil {
+			watchOpts.PricingChecked = pricingLogger(logf)
+			if err := eng.runner.WatchShared(ctx, watchOpts, 0, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 				logf("WARNING: watch stopped: %v\n", err)
 			}
 		}
@@ -394,7 +401,14 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 
 // scanPending catches up from persisted scan coverage, independently of
 // whether the latest ingest changed files. HTTP and MCP share this path.
-func scanPending(ctx context.Context, eng *engine, logf func(string, ...any)) error {
+// Secret detection is regex CPU work. A scan the user runs and waits for
+// uses up to 8 cores; one that runs behind a server or the TUI uses two,
+// so it never takes the whole machine.
+const backgroundScanWorkers = 2
+
+var foregroundScanWorkers = min(runtime.GOMAXPROCS(0), 8)
+
+func scanPending(ctx context.Context, eng *engine, logf func(string, ...any), workers int) error {
 	status, err := eng.query.ArchiveStatus(ctx)
 	if err != nil {
 		return err
@@ -407,12 +421,13 @@ func scanPending(ctx context.Context, eng *engine, logf func(string, ...any)) er
 	if err != nil {
 		return fmt.Errorf("initializing scanner: %w", err)
 	}
+	scanner.SetWorkers(workers)
 	findings, report, err := scanner.Run(ctx)
 	if err != nil {
 		return fmt.Errorf("scan failed: %w", err)
 	}
-	logf("  Scanned %d changed session(s), %d changed artifact(s)\n",
-		report.SessionsScanned, report.ArtifactsScanned)
+	logf("  Scanned %d changed session(s) (%d only from their new messages), %d changed artifact(s)\n",
+		report.SessionsScanned, report.SessionsFromTail, report.ArtifactsScanned)
 	active := 0
 	for _, f := range findings {
 		if !f.Ignored {

@@ -18,7 +18,7 @@ func TestAutomaticScanCatchesUpAfterUnchangedIndex(t *testing.T) {
 	defer eng.Close()
 	// No scan accompanied the first index. An unchanged later pass must still
 	// discover the scan backlog, rather than gate work on FilesChanged.
-	if err := scanPending(context.Background(), eng, func(string, ...any) {}); err != nil {
+	if err := scanPending(context.Background(), eng, func(string, ...any) {}, backgroundScanWorkers); err != nil {
 		t.Fatal(err)
 	}
 	var n int

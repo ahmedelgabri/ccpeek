@@ -3,6 +3,7 @@ import { LoadError } from "../../ui";
 import { useQuery } from "@tanstack/react-query";
 import { useHighlight } from "../../highlight";
 import { api } from "../../api";
+import { sessionKey } from "../../live";
 import { formatScript } from "../../formatScript";
 
 // Lazy so @pierre/diffs ships as its own chunk, loaded on the first
@@ -34,7 +35,7 @@ export function ToolExpansion({
   seq: number;
 }) {
   const q = useQuery({
-    queryKey: ["tooldetail", agent, sessionId, seq],
+    queryKey: [...sessionKey(agent, sessionId), "tooldetail", seq],
     queryFn: () => api.sessionToolDetail(agent, sessionId, seq),
   });
   // The payload highlights ITSELF, keyed on the answer that arrives. Its
@@ -44,7 +45,7 @@ export function ToolExpansion({
   // opened in the tools or files tab stayed unstyled.
   const isScript = q.data?.kind === "script";
   const script = useQuery({
-    queryKey: ["toolscript", agent, sessionId, seq],
+    queryKey: [...sessionKey(agent, sessionId), "toolscript", seq],
     queryFn: () => formatScript(q.data?.detail ?? ""),
     enabled: isScript,
     staleTime: Infinity,

@@ -12,8 +12,7 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
-// BlockRow is one FIXED, UTC-aligned 5-hour window of usage
-// (docs/v2-plan.md §7 P0 "blocks view").
+// BlockRow is one FIXED, UTC-aligned 5-hour window of usage.
 //
 // It is an APPROXIMATION of a provider quota window, not the thing itself.
 // Real subscription windows anchor to the first activity after an idle

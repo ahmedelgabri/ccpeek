@@ -478,6 +478,7 @@ function durationMs(session: SessionDetail): number {
 
 function useQueryDetail(agent: string | undefined, id: string | undefined) {
   return useQuery({
+    // Same shape as sessionKey(), so live session changes reach it.
     queryKey: ["session", agent, id],
     queryFn: () => api.session(agent!, id!),
     enabled: Boolean(agent && id),

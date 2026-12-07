@@ -431,6 +431,7 @@ func TestAppendParsesOnlyNewBytes(t *testing.T) {
 	// fixture) — it must update the stored row across the parse boundary.
 	appendLines := `{"parentUuid":"u-105","isSidechain":false,"cwd":"/home/u/demo/api","sessionId":"11111111-aaaa-bbbb-cccc-111111111111","gitBranch":"main","type":"assistant","message":{"id":"msg_z","role":"assistant","model":"claude-sonnet-5","content":[{"type":"tool_use","id":"toolu_late","name":"Bash","input":{"command":"go test"}}]},"uuid":"a-late","timestamp":"2026-07-01T14:00:00.000Z"}` + "\n" +
 		`{"parentUuid":"a-late","isSidechain":false,"cwd":"/home/u/demo/api","sessionId":"11111111-aaaa-bbbb-cccc-111111111111","gitBranch":"main","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-002","content":"refreshed output"}]},"uuid":"u-late","timestamp":"2026-07-01T14:00:05.000Z"}` + "\n"
+	feedHead := queryInt(t, store, `SELECT COALESCE(MAX(id), 0) FROM changes`)
 	f, err := os.OpenFile(target, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -499,6 +500,32 @@ func TestAppendParsesOnlyNewBytes(t *testing.T) {
 	}
 	if sigs[target].ParseState == cursorBefore {
 		t.Error("cursor did not advance after the append")
+	}
+	// The feed reports a tail change that starts at the message whose call
+	// got the late result, then one aggregates entry for the rollups.
+	var feed []string
+	rows, err := store.DB().QueryContext(ctx, `SELECT kind || ' ' || external_id || ' ' || COALESCE(from_seq, '') || '..' || COALESCE(to_seq, '') FROM changes WHERE id > ? ORDER BY id`, feedHead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		feed = append(feed, line)
+	}
+	rows.Close()
+	from := queryInt(t, store, `SELECT message_seq FROM tool_calls WHERE external_id = 'tu-002'`)
+	to := queryInt(t, store, `
+		SELECT MAX(m.seq) FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE s.external_id = '11111111-aaaa-bbbb-cccc-111111111111'`)
+	want := []string{
+		fmt.Sprintf("session.tail 11111111-aaaa-bbbb-cccc-111111111111 %d..%d", from, to),
+		"aggregates  ..",
+	}
+	if strings.Join(feed, "\n") != strings.Join(want, "\n") {
+		t.Errorf("feed after append:\n%s\nwant:\n%s", strings.Join(feed, "\n"), strings.Join(want, "\n"))
 	}
 }
 

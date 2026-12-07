@@ -8,6 +8,7 @@ import {
   type WorkflowSourceView,
 } from "../../api";
 import { LoadMore, usePagedList } from "../../paged";
+import { sessionKey } from "../../live";
 import { fmtDuration, fullWhen, localClock } from "../../time";
 import {
   CopyButton,
@@ -32,7 +33,7 @@ const EVENT_PAGE = 200;
 // first page of runs is enough to know the tab has content.
 export function useSessionWorkflows(agent: string, sessionId: string) {
   return useQuery({
-    queryKey: ["workflows", agent, sessionId],
+    queryKey: [...sessionKey(agent, sessionId), "workflows"],
     queryFn: () => api.sessionWorkflows(agent, sessionId),
   });
 }
@@ -106,7 +107,7 @@ export function WorkflowsTab({
   };
   const navigate = useNavigate({ from: "/sessions/$agent/$sessionId" });
   const runs = usePagedList(
-    ["workflows", agent, sessionId, "paged"],
+    [...sessionKey(agent, sessionId), "workflows", "paged"],
     (offset) => api.sessionWorkflows(agent, sessionId, offset, RUN_PAGE),
     RUN_PAGE,
   );
@@ -220,7 +221,7 @@ function RunView({
   // The run is fetched by its own id — never resolved through the loaded
   // list page, so a run on a later page (or a stale link) behaves the same.
   const q = useQuery({
-    queryKey: ["workflow", agent, sessionId, runId],
+    queryKey: [...sessionKey(agent, sessionId), "workflow", runId],
     queryFn: () => api.sessionWorkflow(agent, sessionId, runId),
   });
   const [collapsedPhases, togglePhase] = useToggleSet<string>();
@@ -556,7 +557,7 @@ function SourceEvents({
   attemptId: string;
 }) {
   const q = useInfiniteQuery({
-    queryKey: ["workflow", agent, sessionId, runId, "events", sourceId, attemptId],
+    queryKey: [...sessionKey(agent, sessionId), "workflow", runId, "events", sourceId, attemptId],
     queryFn: ({ pageParam }) =>
       api.sessionWorkflow(agent, sessionId, runId, {
         source: sourceId,
@@ -652,7 +653,7 @@ function RawRecord({
   ordinal: number;
 }) {
   const q = useQuery({
-    queryKey: ["workflow", agent, sessionId, runId, "raw", sourceId, ordinal],
+    queryKey: [...sessionKey(agent, sessionId), "workflow", runId, "raw", sourceId, ordinal],
     queryFn: () =>
       api.sessionWorkflow(agent, sessionId, runId, {
         source: sourceId,

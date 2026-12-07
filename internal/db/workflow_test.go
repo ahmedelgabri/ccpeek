@@ -101,36 +101,139 @@ func TestWorkflowSourceOwnershipAndRecovery(t *testing.T) {
 	}
 }
 
-func TestWorkflowMigrationFrom24(t *testing.T) {
-	s, path := openTemp(t)
-	for _, q := range []string{
-		`DROP TABLE workflow_records`, `DROP TABLE workflow_sources`,
-		`UPDATE meta SET value='24' WHERE key='schema_version'`,
-		`INSERT INTO user_annotations(entity_type,natural_key,kind,value_json,created_at) VALUES('session','claude-code/parent','note','{}','2026-01-01')`,
+func TestWorkflowMigrationPreservesArchives(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		version    int
+		workflows  bool
+		changeFeed bool
+		pricing    bool
+	}{
+		{name: "v24", version: 24},
+		{name: "upstream-v25", version: 25, changeFeed: true},
+		{name: "upstream-v26", version: 26, changeFeed: true, pricing: true},
+		{name: "workflow-development-v25", version: 25, workflows: true},
 	} {
-		if _, err := s.db.Exec(q); err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, path := openTemp(t)
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`INSERT INTO agents(id,slug) VALUES(1,'claude-code')`)
+			exec(`INSERT INTO sessions(id,agent_id,external_id) VALUES(1,1,'retained')`)
+			exec(`INSERT INTO user_annotations(entity_type,natural_key,kind,value_json,created_at) VALUES('session','claude-code/parent','note','{}','2026-01-01')`)
+			if tc.workflows {
+				exec(`INSERT INTO workflow_sources(id,agent_id,source_path,root_path,parent_session_external_id,run_id,kind,indexed_at,content_hash)
+					VALUES(1,1,'/gone/journal.jsonl','/gone','parent','run','journal','','hash')`)
+				exec(`INSERT INTO workflow_records(source_id,ordinal,kind,raw_json) VALUES(1,1,'started','{"type":"started"}')`)
+			} else {
+				exec(`DROP TABLE workflow_records`)
+				exec(`DROP TABLE workflow_sources`)
+			}
+			if tc.changeFeed {
+				exec(`INSERT INTO changes(id,at,kind) VALUES(42,'','aggregates')`)
+			} else {
+				exec(`DROP TABLE changes`)
+			}
+			if tc.pricing {
+				exec(`INSERT INTO pricing_snapshot(id,fetched_at,data) VALUES(1,'2026-01-01','retained-price-data')`)
+			} else {
+				exec(`DROP TABLE pricing_snapshot`)
+			}
+			if err := s.writeVersion(ctx, tc.version); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			s, err = Open(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			for table, want := range map[string]int{
+				"sessions": 1, "user_annotations": 1,
+				"workflow_sources": 0, "workflow_records": 0, "changes": 0, "pricing_snapshot": 0,
+			} {
+				if tc.workflows && (table == "workflow_sources" || table == "workflow_records") ||
+					tc.changeFeed && table == "changes" || tc.pricing && table == "pricing_snapshot" {
+					want = 1
+				}
+				if got := count(t, s, `SELECT COUNT(*) FROM `+table); got != want {
+					t.Errorf("%s rows = %d, want %d", table, got, want)
+				}
+			}
+			if tc.workflows {
+				var raw string
+				if err := s.db.QueryRow(`SELECT raw_json FROM workflow_records WHERE source_id=1 AND ordinal=1`).Scan(&raw); err != nil || raw != `{"type":"started"}` {
+					t.Fatalf("workflow evidence = %q, err %v", raw, err)
+				}
+			}
+			if err := RecordChange(ctx, s.db, ChangeAggregates); err != nil {
+				t.Fatalf("change feed unavailable: %v", err)
+			}
+			if tc.changeFeed && count(t, s, `SELECT MAX(id) FROM changes`) != 43 {
+				t.Fatal("migration reset the change feed cursor")
+			}
+			if version, err := s.readVersion(ctx); err != nil || version != schemaVersion {
+				t.Fatalf("version=%d err=%v, want %d", version, err, schemaVersion)
+			}
+		})
+	}
+}
+
+func TestWorkflowChangesCommitAndPruneWithEvidence(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	batch := workflowBatch("/synthetic/journal.jsonl")
+	write := func(commit bool) {
+		t.Helper()
+		w, err := s.BeginWrite(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	for _, table := range []string{"workflow_sources", "workflow_records", "user_annotations"} {
-		var count int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil {
+		defer w.Rollback()
+		if err := w.WriteWorkflowSource(batch, "hash"); err != nil {
 			t.Fatal(err)
 		}
-		if table == "user_annotations" && count != 1 {
-			t.Fatal("migration lost annotation")
+		if err := w.RecordSourceFile(batch.SourcePath, batch.Agent, "hash", "", "", 15); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if err := w.Commit(); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	version, err := s.readVersion(context.Background())
-	if err != nil || version != 25 {
-		t.Fatalf("version=%d err=%v", version, err)
+	assertChanges := func(want int) {
+		t.Helper()
+		if got := count(t, s, `SELECT COUNT(*) FROM changes WHERE kind='session.update' AND agent='claude-code' AND external_id='parent'`); got != want {
+			t.Fatalf("parent updates = %d, want %d", got, want)
+		}
+		if got := count(t, s, `SELECT COUNT(*) FROM sessions`); got != 0 {
+			t.Fatalf("workflow fabricated %d session rows", got)
+		}
+	}
+	write(false)
+	assertChanges(0)
+	if got := count(t, s, `SELECT COUNT(*) FROM workflow_sources`); got != 0 {
+		t.Fatalf("rollback retained %d workflow sources", got)
+	}
+	write(true)
+	assertChanges(1)
+	if got := count(t, s, `SELECT COUNT(*) FROM workflow_records`); got != 2 {
+		t.Fatalf("commit retained %d records, want 2", got)
+	}
+	if _, err := s.PruneMissingSources(ctx, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	assertChanges(2)
+	if got := count(t, s, `SELECT COUNT(*) FROM workflow_sources`); got != 0 {
+		t.Fatalf("prune retained %d workflow sources", got)
 	}
 }

@@ -33,7 +33,7 @@ const PAGE = 100;
 
 // The primary surface of the session-centric model: a filterable stream
 // grouped by day. Filters live in the URL, so every filtered view is a
-// deep link (docs/v2-plan.md §5.2).
+// deep link.
 export function SessionsPage() {
   const search = useSearch({ from: "/sessions" });
   const setFilter = useSetFilter("/sessions");

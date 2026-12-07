@@ -6,8 +6,7 @@ Explore your coding-agent history. A local web app that indexes
 session-centric database — conversations, plans, todos, tasks, shell
 snapshots, file history, paste cache, memories, and commands — with real
 token usage and estimated cost, plus an agent-facing query surface
-(`ccpeek query`, `/api/v1`, `ccpeek mcp`) and live updates. Everything
-stays on this machine.
+(`ccpeek query`, `/api/v1`, `ccpeek mcp`), live updates, and an experimental live terminal view (`ccpeek tui`). Everything stays on this machine. The one network request is a daily download of LiteLLM's public price list, which `--no-pricing-refresh` turns off.
 
 <img width="1728" height="1085" alt="Screenshot 2026-07-28 at 14 38 11" src="https://github.com/user-attachments/assets/734e5f7d-207a-4b60-8df3-b32a49f11349" />
 
@@ -37,7 +36,7 @@ nix profile install github:ahmedelgabri/ccpeek
 
 ### Build from source (full product)
 
-Requires Go 1.25+, Node.js, pnpm, curl, jq, and Playwright's Chromium browser:
+Requires Go 1.26+, Node.js, pnpm, and Playwright's Chromium browser:
 
 ```sh
 # Clone and build
@@ -96,20 +95,21 @@ them, so warm startups stay fast even on multi-GB histories.
 
 ### Flags
 
-| Flag            | Default                           | Description                                                                                                  |
-| --------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `-p`, `--port`  | `3000`                            | Server port                                                                                                  |
-| `--claude-dir`  | `~/.claude`                       | Source directory (Claude data)                                                                               |
-| `--index-file`  | derived from `--data-file`        | Actual archive path. Used alone, skips default legacy import                                                 |
-| `--data-file`   | `$XDG_DATA_HOME/ccpeek/ccpeek.db` | Legacy import path and compatibility option; see the [FAQ](#faq)                                             |
-| `--skip-index`  | `false`                           | Skip indexing, serve existing data                                                                           |
-| `--index-only`  | `false`                           | Index and exit                                                                                               |
-| `-o`, `--open`  | `false`                           | Open browser after starting                                                                                  |
-| `-w`, `--watch` | `false`                           | Re-index while serving, on filesystem changes                                                                |
-| `--rebuild`     | `false`                           | Back up, reparse available sources and repair derived data; retain unavailable and v1-only history           |
-| `--prune`       | `false`                           | Remove verifiably missing sources under available roots; access errors and imported v1 sessions are retained |
-| `--skip-scan`   | `false`                           | Skip secret scanning after indexing                                                                          |
-| `-q`, `--quiet` | `false`                           | Suppress informational output                                                                                |
+| Flag                   | Default                           | Description                                                                                                  |
+| ---------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `-p`, `--port`         | `3000`                            | Server port                                                                                                  |
+| `--claude-dir`         | `~/.claude`                       | Source directory (Claude data)                                                                               |
+| `--index-file`         | derived from `--data-file`        | Actual archive path. Used alone, skips default legacy import                                                 |
+| `--data-file`          | `$XDG_DATA_HOME/ccpeek/ccpeek.db` | Legacy import path and compatibility option; see the [FAQ](#faq)                                             |
+| `--skip-index`         | `false`                           | Skip indexing, serve existing data                                                                           |
+| `--index-only`         | `false`                           | Index and exit                                                                                               |
+| `-o`, `--open`         | `false`                           | Open browser after starting                                                                                  |
+| `-w`, `--watch`        | `false`                           | Re-index while serving, on filesystem changes                                                                |
+| `--rebuild`            | `false`                           | Back up, reparse available sources and repair derived data; retain unavailable and v1-only history           |
+| `--prune`              | `false`                           | Remove verifiably missing sources under available roots; access errors and imported v1 sessions are retained |
+| `--skip-scan`          | `false`                           | Skip secret scanning after indexing                                                                          |
+| `-q`, `--quiet`        | `false`                           | Suppress informational output                                                                                |
+| `--no-pricing-refresh` | `false`                           | Do not download LiteLLM's prices once a day while indexing (also `CCPEEK_NO_PRICING_REFRESH=1`)              |
 
 ### Archive maintenance
 
@@ -174,6 +174,18 @@ ccpeek export commands --format fish >> ~/.local/share/fish/fish_history
 ccpeek export commands --project myapp --from 2025-01-01 --to 2025-06-01
 ```
 
+#### `ccpeek pricing`
+
+Estimated cost comes from LiteLLM's price list. Every release has a copy built in, and ccpeek keeps a newer one in the archive:
+
+```sh
+ccpeek pricing update   # download the current prices now
+ccpeek pricing reset    # drop the downloaded prices, use the built-in ones
+ccpeek query pricing    # which prices are in use, and when they were checked
+```
+
+The process that indexes on file changes (`--watch`, `mcp`, `tui`) also checks once a day. It stores the list only when a price changed, and every running ccpeek process switches to the new prices without a restart. Models LiteLLM no longer lists keep their last price, so older sessions stay priced. Turn the daily check off with `--no-pricing-refresh` or `CCPEEK_NO_PRICING_REFRESH=1`; `ccpeek pricing update` still works.
+
 ## What it indexes
 
 - **Sessions** - Conversations from every supported agent, with tokens and cost
@@ -195,6 +207,36 @@ ccpeek export commands --project myapp --from 2025-01-01 --to 2025-06-01
 
 Markdown images do not load automatically. HTML reports are static, sandboxed previews with scripts and external resources blocked, including on direct navigation. Original report content remains available through the artifact JSON API. Interactive charts may not work in the preview.
 
+## Live updates
+
+Every write to the archive also records what it changed in a change feed: which session, and for a growing session which transcript messages. Open web pages refresh only what changed, and an open transcript shows new messages as the agent writes them. The feed lives in the archive, so a page sees changes indexed by any ccpeek process.
+
+Only one process re-indexes an archive on file changes. `ccpeek --watch`, `ccpeek mcp` and `ccpeek tui` share a lock: the first one indexes, the others follow its changes, and one of them takes over when it exits.
+
+## Terminal view (experimental)
+
+```sh
+ccpeek tui
+```
+
+The terminal view is experimental: its keys, layout and graphics may change between releases.
+
+The web UI's design and pages in the terminal, all live: Overview, Sessions (and each session's page: transcript, commands, tools, files, artifacts, subagents, events, context), Usage, Insights, Commands, Artifacts, Scan and Compare. Colours come from the web UI's palette and follow the terminal's light or dark background.
+
+| Key                                                     | Action                                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `1`–`8`, `tab`                                          | Overview, Sessions, Usage, Insights, Commands, Artifacts, Scan, Compare                |
+| `j` `k`, `ctrl+d` `ctrl+u`, `ctrl+f` `ctrl+b`, `gg` `G` | Move or scroll (arrows, page keys and home/end work too)                               |
+| `enter`, `esc`                                          | Open the selected item, go back                                                        |
+| `h` `l`                                                 | Switch tabs (session page, Insights) or grouping (Usage)                               |
+| `f`                                                     | Transcript: toggle following new messages (`G` also resumes it)                        |
+| `a` `m` `d` `k` `/` `s` `c` `x`                         | Filters: agent, model, date range, artifact kind, text, subagents, compact rows, clear |
+| `v`                                                     | Sessions: pick two sessions to compare (`w` swaps them)                                |
+| `i`, `t`                                                | Scan: ignore or restore a finding, show active or all                                  |
+| `r`, `q`                                                | Reload, quit                                                                           |
+
+In terminals that support the Kitty graphics protocol (Kitty, Ghostty, Rex and others), charts are images; elsewhere they are drawn with text in the same colours. Set `CCPEEK_GRAPHICS=text` or `CCPEEK_GRAPHICS=kitty` to skip detection. Under tmux, images need `set -g allow-passthrough on`.
+
 ## Agent-facing surface
 
 Every read is available three ways — `ccpeek query` (JSON on the
@@ -209,9 +251,13 @@ ccpeek query transcript pi <session-id> --limit 50
 ccpeek query usage --group model
 ccpeek query search "rate limiting"
 ccpeek query event-stats --kind api_error   # errors by class (also on the Insights page)
+ccpeek query feed --follow                  # what each index pass changed, as NDJSON
 
-# Serve the UI + API (--watch adds fsnotify re-indexing + SSE live updates)
+# Serve the UI + API (--watch re-indexes on file changes)
 ccpeek --watch
+
+# Live terminal view (experimental)
+ccpeek tui
 
 # MCP server over stdio (register: claude mcp add ccpeek -- ccpeek mcp)
 ccpeek mcp
@@ -236,7 +282,7 @@ override (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `CODEX_HOME`,
 ## Development
 
 Use [Nix](https://nixos.org/) with `nix develop` for a complete dev environment,
-or install Go 1.25+, Node.js, pnpm, and [just](https://github.com/casey/just) manually.
+or install Go 1.26+, Node.js, pnpm, and [just](https://github.com/casey/just) manually.
 
 ```sh
 pnpm install
@@ -274,8 +320,7 @@ steps, no flags. It ingests your detected agent roots into a new index
 v1-only data that cannot be re-derived from source files: sessions
 whose sources were deleted, and your scan-ignore flags. The v1 database
 is opened read-only and never modified, so rolling back is just running
-the old version. See [docs/v2-plan.md](docs/v2-plan.md) for the full
-design.
+the old version.
 
 ### Do my old bookmarks and URLs still work?
 

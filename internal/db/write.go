@@ -14,7 +14,7 @@ import (
 )
 
 // Writer applies canonical records inside a single transaction — the
-// pipeline opens one Writer per changed source file (docs/v2-plan.md §5.6).
+// pipeline opens one Writer per changed source file.
 // It resolves natural keys ((agent, external_id) for sessions,
 // (agent, kind, name) for artifacts) to row ids, caching within the
 // transaction, and routes links whose target session isn't ingested yet to
@@ -26,6 +26,7 @@ type Writer struct {
 	sessions      map[sessionKey]int64
 	orphanUsage   []usageKey
 	dirtySessions map[int64]bool
+	changes       map[int64]*sessionChange
 	usageSource   string
 	usageVersion  int
 }
@@ -56,6 +57,9 @@ func (s *Store) BeginWrite(ctx context.Context) (*Writer, error) {
 // Commit commits the transaction.
 func (w *Writer) Commit() error {
 	if err := w.restoreUsageOwners(); err != nil {
+		return err
+	}
+	if err := w.recordSessionChanges(); err != nil {
 		return err
 	}
 	if _, err := w.tx.ExecContext(w.ctx, `INSERT INTO meta(key,value) VALUES ('derived_dirty','1'),('archive_generation','1') ON CONFLICT(key) DO UPDATE SET value=CASE WHEN excluded.key='archive_generation' THEN CAST(meta.value AS INTEGER)+1 ELSE excluded.value END`); err != nil {
@@ -127,6 +131,9 @@ func (w *Writer) UpsertSession(sess canon.Session, contentHash string) (int64, e
 	if err != nil {
 		return 0, err
 	}
+	if err := w.noteSessionUpdate(id); err != nil {
+		return 0, err
+	}
 	return id, w.markSessionDirty(id)
 }
 
@@ -166,6 +173,9 @@ func (w *Writer) AdvanceSession(sess canon.Session, contentHash string) (int64, 
 // ClearSessionChildren removes messages, tool calls, and search documents
 // for a session prior to re-inserting them when its source changed.
 func (w *Writer) ClearSessionChildren(sessionID int64) error {
+	if err := w.noteSessionUpdate(sessionID); err != nil {
+		return err
+	}
 	if err := w.rememberUsage(sessionID); err != nil {
 		return err
 	}
@@ -228,6 +238,9 @@ func (w *Writer) ClearArtifactSearchDocs(artifactID int64) error {
 // stay complete.
 func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon.Message) error {
 	if err := w.markSessionDirty(sessionID); err != nil {
+		return err
+	}
+	if err := w.noteSessionSeq(sessionID, msg.Seq); err != nil {
 		return err
 	}
 	requestID := ""
@@ -390,6 +403,9 @@ func (w *Writer) InsertToolCall(sessionID int64, tc canon.ToolCall) error {
 	if input == "" {
 		input = "{}"
 	}
+	if err := w.noteSessionSeq(sessionID, tc.MessageSeq); err != nil {
+		return err
+	}
 	// The excerpt bound is applied here, where every adapter's calls
 	// converge, rather than trusted from each of them.
 	_, err := w.tx.ExecContext(w.ctx, `
@@ -418,6 +434,9 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 	if payload == "" {
 		payload = "{}"
 	}
+	if err := w.noteSessionSeq(sessionID, ev.MessageSeq); err != nil {
+		return err
+	}
 	_, err := w.tx.ExecContext(w.ctx, `
 		INSERT INTO session_events
 			(session_id, message_seq, kind, at, label, status, duration_ms, detail, payload_json)
@@ -436,7 +455,7 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) error {
 	// A result timestamp before its call's (clock skew, a rewritten line)
 	// is not a negative duration; the duration stays unknown.
-	_, err := w.tx.ExecContext(w.ctx, `
+	rows, err := w.tx.QueryContext(w.ctx, `
 		UPDATE tool_calls SET result_status = ?, result_excerpt = ?, result_content = ?,
 			duration_ms = CASE
 				WHEN ? IS NOT NULL AND started_ms IS NOT NULL AND ? >= started_ms THEN ? - started_ms
@@ -444,13 +463,34 @@ func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) err
 			END,
 			lines_added = COALESCE(?, lines_added),
 			lines_removed = COALESCE(?, lines_removed)
-		WHERE session_id = ? AND external_id = ?`,
+		WHERE session_id = ? AND external_id = ?
+		RETURNING message_seq`,
 		res.Status, res.Excerpt, res.Content,
 		unixMillis(res.At), unixMillis(res.At), unixMillis(res.At),
 		linesAdded(res.Lines), linesRemoved(res.Lines),
 		sessionID, res.CallExternalID)
 	if err != nil {
 		return fmt.Errorf("updating tool call result %s: %w", res.CallExternalID, err)
+	}
+	// The result lands on an earlier message, so the changed transcript
+	// range starts there, not at the newest seq.
+	var seqs []int
+	for rows.Next() {
+		var seq int
+		if err := rows.Scan(&seq); err != nil {
+			rows.Close()
+			return err
+		}
+		seqs = append(seqs, seq)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("updating tool call result %s: %w", res.CallExternalID, err)
+	}
+	for _, seq := range seqs {
+		if err := w.noteSessionSeq(sessionID, seq); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -562,7 +602,7 @@ func (w *Writer) LinkArtifact(artifactID int64, link canon.ArtifactLink) (resolv
 		if err != nil {
 			return false, fmt.Errorf("linking artifact %d: %w", artifactID, err)
 		}
-		return true, nil
+		return true, w.noteSessionUpdate(sessionID)
 
 	case errors.Is(err, ErrUnknownSession):
 		agentID, aerr := w.EnsureAgent(link.Agent)
@@ -606,7 +646,10 @@ func (w *Writer) AddSessionRelation(rel canon.SessionRelation) (resolved bool, e
 		if err != nil {
 			return false, fmt.Errorf("adding relation %s: %w", rel.Kind, err)
 		}
-		return true, nil
+		if err := w.noteSessionUpdate(fromID); err != nil {
+			return false, err
+		}
+		return true, w.noteSessionUpdate(toID)
 	}
 	for _, e := range []error{errFrom, errTo} {
 		if e != nil && !errors.Is(e, ErrUnknownSession) {
@@ -924,6 +967,14 @@ func (s *Store) PruneMissingSources(ctx context.Context, exists func(path string
 	defer w.Rollback()
 	tx := w.tx
 	for _, p := range stale {
+		// A pruned workflow source changes the parent's inspector even when
+		// the parent transcript has never been indexed.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO changes(at,kind,agent,external_id)
+			SELECT ?, ?, a.slug, ws.parent_session_external_id
+			FROM workflow_sources ws JOIN agents a ON a.id = ws.agent_id
+			WHERE ws.source_path = ?`, changeTime(), ChangeSessionUpdate, p); err != nil {
+			return 0, fmt.Errorf("recording pruned workflow change: %w", err)
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE source_path = ? AND origin = 'ingest'`, p)
 		if err != nil {
 			return 0, err

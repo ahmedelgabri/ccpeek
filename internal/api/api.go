@@ -1,5 +1,5 @@
 // Package api serves /api/v1: versioned JSON over the query service,
-// mirroring the `ccpeek query` CLI 1:1 (docs/v2-plan.md §5.7). The web
+// mirroring the `ccpeek query` CLI 1:1. The web
 // UI is this API's first client, which keeps the agent-facing surface
 // complete by construction. Local-only, like everything else.
 package api
@@ -82,6 +82,7 @@ func Routes() []Route {
 		{"GET /api/v1/sessions/{agent}/{id}/transcript/{seq}/images/{index}", "", "transport", nil}, // image bytes
 		{"GET /api/v1/stats", "stats", "op", nil},
 		{"GET /api/v1/archive-status", "archive-status", "op", nil},
+		{"GET /api/v1/feed", "feed", "op", nil},
 		{"GET /api/v1/sessions", "sessions", "op", nil},
 		{"GET /api/v1/sessions/{agent}/{id}", "session", "op", nil},
 		{"GET /api/v1/sessions/{agent}/{id}/transcript", "transcript", "op", nil},
@@ -149,6 +150,7 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 		"GET /api/v1/ready":                            h.readiness,
 		"GET /api/v1/stats":                            h.stats,
 		"GET /api/v1/archive-status":                   h.archiveStatus,
+		"GET /api/v1/feed":                             h.feed,
 		"GET /api/v1/sessions":                         h.sessions,
 		"GET /api/v1/sessions/{agent}/{id}":            h.session,
 		"GET /api/v1/sessions/{agent}/{id}/transcript": h.transcript,

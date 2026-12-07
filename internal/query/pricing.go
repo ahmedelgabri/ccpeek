@@ -8,11 +8,16 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
-// PricingInfo explains the immutable price source and, optionally, one model
+// PricingInfo explains the price table in use and, optionally, one model
 // resolution. It is diagnostic provenance for the single cost policy.
 type PricingInfo struct {
-	Source           string       `json:"source,omitempty"`
-	FetchedAt        string       `json:"fetchedAt,omitempty"`
+	Source    string `json:"source,omitempty"`
+	FetchedAt string `json:"fetchedAt,omitempty"`
+	// Origin is "builtin" (the binary's snapshot) or "archive" (downloaded
+	// by `ccpeek pricing update` or the daily check).
+	Origin string `json:"origin,omitempty"`
+	// CheckedAt is the last comparison with upstream, changed or not.
+	CheckedAt        string       `json:"checkedAt,omitempty"`
 	Algorithm        string       `json:"algorithm,omitempty"`
 	Fingerprint      string       `json:"fingerprint,omitempty"`
 	RollupsCurrent   bool         `json:"rollupsCurrent"`
@@ -74,6 +79,14 @@ func (s *Service) PricingAt(ctx context.Context, model, atRaw string, inputToken
 	}
 	if p, ok := s.pricer.(diagnosticPricer); ok {
 		info.Source, info.FetchedAt, info.Algorithm = p.Provenance()
+		if src, ok := p.(interface{ Current() *pricing.Table }); ok {
+			info.Origin = src.Current().Origin
+		}
+		checked, _, err := s.store.GetMeta(ctx, db.PricingCheckedMeta)
+		if err != nil {
+			return PricingInfo{}, err
+		}
+		info.CheckedAt = checked
 		info.Fingerprint = p.Fingerprint()
 		dirty, err := s.store.RollupsNeedRegeneration(ctx, p)
 		if err != nil {

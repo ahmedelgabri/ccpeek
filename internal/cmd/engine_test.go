@@ -63,7 +63,7 @@ func seedV1DB(t *testing.T, path, liveSourcePath string) {
 }
 
 // TestFirstRunBootstrapImportsV1 covers the upgrade path end to end at
-// the CLI-wiring layer (docs/v2-plan.md §8.1): a first run against a
+// the CLI-wiring layer: a first run against a
 // data-file that has a v1 database next to it must build the v2 store,
 // import the v1 orphans and ignore flags, and stamp the migration meta —
 // with zero flags.

@@ -28,6 +28,8 @@ export default defineConfig({
       CODEX_HOME: "testdata/agents/codex",
       OPENCODE_DATA_DIR: "testdata/agents/opencode",
       CCPEEK_CURSOR_DIR: "testdata/agents/cursor",
+      // No test downloads LiteLLM's prices.
+      CCPEEK_NO_PRICING_REFRESH: "1",
     },
     reuseExistingServer: !process.env.CI,
   },
