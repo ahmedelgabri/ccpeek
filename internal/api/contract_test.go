@@ -214,6 +214,7 @@ func TestListContractsEncodeEmptyAsArray(t *testing.T) {
 		"/api/v1/tool-stats",
 		"/api/v1/changes",
 		"/api/v1/effort",
+		"/api/v1/sessions/claude-code/x/workflows",
 	}
 	for _, path := range lists {
 		code, body := rawGet(t, h, path)
@@ -260,6 +261,9 @@ func TestParamContractsRejectMalformedInput(t *testing.T) {
 		"/api/v1/tool-stats?sort=random",
 		"/api/v1/changes?group=week",
 		"/api/v1/effort?group=model",
+		"/api/v1/sessions/claude-code/x/workflows?limit=abc",
+		"/api/v1/sessions/claude-code/x/workflows?offset=-1",
+		"/api/v1/sessions/claude-code/x/workflows/r?full=maybe",
 	}
 	for _, path := range bad {
 		code, body := rawGet(t, h, path)
@@ -295,6 +299,8 @@ func TestOverCapLimitsAreRejected(t *testing.T) {
 		"/api/v1/blocks?limit=201":                             200,
 		"/api/v1/session-events?limit=1001":                    1000,
 		"/api/v1/tool-stats?limit=1001":                        1000,
+		"/api/v1/sessions/claude-code/x/workflows?limit=501":   500,
+		"/api/v1/sessions/claude-code/x/workflows/r?limit=5001": 5000,
 	}
 	for path, max := range overCap {
 		code, body := rawGet(t, h, path)

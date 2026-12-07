@@ -967,6 +967,14 @@ func (s *Store) PruneMissingSources(ctx context.Context, exists func(path string
 	defer w.Rollback()
 	tx := w.tx
 	for _, p := range stale {
+		// A pruned workflow source changes the parent's inspector even when
+		// the parent transcript has never been indexed.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO changes(at,kind,agent,external_id)
+			SELECT ?, ?, a.slug, ws.parent_session_external_id
+			FROM workflow_sources ws JOIN agents a ON a.id = ws.agent_id
+			WHERE ws.source_path = ?`, changeTime(), ChangeSessionUpdate, p); err != nil {
+			return 0, fmt.Errorf("recording pruned workflow change: %w", err)
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE source_path = ? AND origin = 'ingest'`, p)
 		if err != nil {
 			return 0, err
@@ -1001,6 +1009,7 @@ func (s *Store) PruneMissingSources(ctx context.Context, exists func(path string
 			// history.jsonl left every command in the index with no path
 			// back out. --prune promises the opposite.
 			`DELETE FROM history WHERE source_path = ?`,
+			`DELETE FROM workflow_sources WHERE source_path = ?`,
 			`DELETE FROM source_files WHERE path = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, p); err != nil {

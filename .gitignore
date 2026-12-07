@@ -6,3 +6,6 @@ internal/webui/dist/*
 !internal/webui/dist/.gitkeep
 result
 .hooks/
+.workflow-dev/
+/.pnpm-store/
+/.dev-notes/

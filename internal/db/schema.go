@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 26
+const schemaVersion = 27
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -208,7 +208,7 @@ CREATE INDEX IF NOT EXISTS ` + IdxToolCallsFileWrites + `
 	ON tool_calls(file_path, session_id, message_seq, name, kind, input_json)
 	WHERE kind IN ('file_write', 'file_edit');
 
-` + sessionEventsSchema + `
+` + sessionEventsSchema + workflowSchema + `
 
 -- Artifacts stand alone; sessions attach via artifact_sessions with
 -- explicit relation + evidence.
@@ -517,6 +517,8 @@ CREATE TABLE IF NOT EXISTS user_annotations (
 // derivedTables lists every table ResetDerived drops, in an order that
 // respects foreign keys (children first). search_fts is handled separately.
 var derivedTables = []string{
+	"workflow_records",
+	"workflow_sources",
 	"scan_findings",
 	"scan_state",
 	"rollup_session_days",
@@ -695,10 +697,17 @@ var migrations = []migration{
 		_, err := tx.ExecContext(ctx, changesSchema)
 		return err
 	},
-	// v26: the archive's own price table (docs/pricing-plan.md). It starts
-	// empty, so the built-in snapshot stays in use until the first update.
+	// v26: the archive's own price table. It starts empty, so the built-in
+	// snapshot stays in use until the first update.
 	func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, pricingSchema)
+		return err
+	},
+	// v27: source-owned workflow evidence, populated by normal discovery.
+	// Development workflow builds used v25 before the change feed shipped.
+	// Create the feed idempotently too, preserving those archives in place.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, changesSchema+workflowSchema)
 		return err
 	},
 }

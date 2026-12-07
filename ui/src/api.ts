@@ -273,6 +273,107 @@ export interface UsageRow {
   unpricedTokenTypes?: TokenTotals;
 }
 
+// Workflow reads mirror the cp4 ops. Fields stay empty where the native
+// sources never evidenced them — the UI must not dress up absence.
+export interface WorkflowRun {
+  runId: string;
+  name?: string;
+  // Recorded human description from the snapshot's summary field.
+  summary?: string;
+  status?: string;
+  model?: string;
+  phases?: string[];
+  attempts?: string[];
+  /** Source kinds present: snapshot, journal, metadata. */
+  kinds: string[];
+  /** At least one source's last observation was incomplete. */
+  partial?: boolean;
+  /** Freshest indexing observation — never a native event time. */
+  indexedAt: string;
+}
+
+export interface WorkflowPhase {
+  index: number;
+  title: string;
+  detail?: string;
+}
+
+// WorkflowRecord is one retained occurrence: equal callKeys stay separate
+// records. raw is present only when the caller asked for full.
+export interface WorkflowRecord {
+  ordinal: number;
+  kind: string;
+  line?: number;
+  offset?: number;
+  attemptId?: string;
+  callKey?: string;
+  phaseTitle?: string;
+  phaseIndex?: number;
+  label?: string;
+  status?: string;
+  model?: string;
+  transcriptId?: string;
+  /** Snapshot-recorded attempt timing (epoch ms), on progress records. */
+  startedAt?: number;
+  lastProgressAt?: number;
+  durationMs?: number;
+  raw?: unknown;
+}
+
+export interface WorkflowSourceView {
+  /** Archive source id: the paging key, and half of a record's identity
+   *  (ordinals repeat across sources). */
+  sourceId: number;
+  kind: string;
+  attemptId?: string;
+  partial?: boolean;
+  indexedAt: string;
+  sourcePath: string;
+  total: number;
+  truncated?: boolean;
+  /** Ordinal to pass as `from` for the next page, when more follow. */
+  nextFrom?: number;
+  records: WorkflowRecord[];
+}
+
+// WorkflowAttempt is summarized server-side from EVERY stored record of the
+// attempt, so its counts never depend on a record page.
+export interface WorkflowAttempt {
+  id: string;
+  phaseTitle?: string;
+  label?: string;
+  model?: string;
+  transcriptId?: string;
+  /** Snapshot progress state, when recorded. */
+  status?: string;
+  events: number;
+  results: number;
+  startedAt?: number;
+  lastProgressAt?: number;
+  durationMs?: number;
+}
+
+export interface WorkflowQuery {
+  full?: boolean;
+  limit?: number;
+  source?: number;
+  attempt?: string;
+  from?: number;
+}
+
+export interface WorkflowDetail {
+  runId: string;
+  parentSessionId: string;
+  name?: string;
+  summary?: string;
+  status?: string;
+  model?: string;
+  phases?: WorkflowPhase[];
+  /** Present on unfiltered reads only. */
+  attempts?: WorkflowAttempt[];
+  sources: WorkflowSourceView[];
+}
+
 export interface SearchHit {
   docType: string;
   agent: string;
@@ -437,6 +538,24 @@ export const api = {
 
   sessionContext: (agent: string, id: string) =>
     get<SessionContext>(`/sessions/${agent}/${id}/context`),
+
+  sessionWorkflows: (agent: string, id: string, offset = 0, limit?: number) =>
+    get<WorkflowRun[]>(`/sessions/${agent}/${id}/workflows`, {
+      offset: offset || undefined,
+      limit,
+    }),
+
+  sessionWorkflow: (agent: string, id: string, run: string, q: WorkflowQuery = {}) =>
+    get<WorkflowDetail>(
+      `/sessions/${agent}/${id}/workflows/${encodeURIComponent(run)}`,
+      {
+        full: q.full ? "1" : "",
+        limit: q.limit,
+        source: q.source,
+        attempt: q.attempt,
+        from_ordinal: q.from || undefined,
+      },
+    ),
 
   sessionEvents: (
     f: InsightFilters & {

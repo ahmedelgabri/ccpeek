@@ -14,6 +14,7 @@ type Sink struct {
 	Artifacts     []canon.Artifact
 	ArtifactLinks []canon.ArtifactLink
 	HistoryItems  []canon.HistoryEntry
+	Workflows     []canon.WorkflowSource
 	Issues        []canon.Issue
 }
 
@@ -44,3 +45,8 @@ func (s *Sink) History(v canon.HistoryEntry) error {
 	return nil
 }
 func (s *Sink) Issue(v canon.Issue) error { s.Issues = append(s.Issues, v); return nil }
+
+func (s *Sink) Workflow(v canon.WorkflowSource) error {
+	s.Workflows = append(s.Workflows, v)
+	return nil
+}

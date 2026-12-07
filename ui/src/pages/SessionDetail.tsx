@@ -40,6 +40,7 @@ import {
   groupFiles,
 } from "./session/tabs";
 import { useSessionTools, useTranscriptWindow } from "./session/useSessionData";
+import { useSessionWorkflows, WorkflowsTab } from "./session/Workflows";
 
 const TABS = [
   "transcript",
@@ -48,6 +49,7 @@ const TABS = [
   "files",
   "artifacts",
   "subagents",
+  "workflows",
   "events",
   "context",
 ] as const;
@@ -153,6 +155,9 @@ function SessionContent() {
     queryKey: sessionKey(agent, sessionId),
     queryFn: () => api.session(agent, sessionId),
   });
+  // The runs list doubles as the tab's badge count and visibility gate;
+  // the tab component re-asks with the same query key, so one fetch.
+  const workflows = useSessionWorkflows(agent, sessionId);
   const win = useTranscriptWindow(agent, sessionId, search.seq);
   const {
     rows: toolRows,
@@ -225,13 +230,15 @@ function SessionContent() {
     files: toolCountsKnown ? files.length : null,
     artifacts: s.artifacts?.length ?? 0,
     subagents: s.subagentCount ?? 0,
+    workflows: workflows.data?.length ?? 0,
     events: eventCount,
     context: null,
   };
   // Most sessions spawn nothing and record no events; those tabs appear
   // only when there is something in them.
   const tabs = TABS.filter((t) => {
-    if (t === "subagents" || t === "events") return (counts[t] ?? 0) > 0;
+    if (t === "subagents" || t === "events" || t === "workflows")
+      return (counts[t] ?? 0) > 0;
     if (t === "context") return s.tokens.input + s.tokens.cacheRead > 0;
     return true;
   });
@@ -438,6 +445,9 @@ function SessionContent() {
       )}
       {tab === "subagents" && (
         <SubagentsTab subagents={s.subagents ?? []} total={s.subagentTotal} />
+      )}
+      {tab === "workflows" && (
+        <WorkflowsTab agent={agent} sessionId={sessionId} />
       )}
       {tab === "context" && (
         <ContextTab

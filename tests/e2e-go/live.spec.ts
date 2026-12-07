@@ -39,7 +39,7 @@ async function waitReady(origin: string, server: ChildProcess) {
   throw new Error("live server never became ready");
 }
 
-test("an open transcript shows appended messages without a reload", async ({
+test("open transcripts and workflows show appended evidence without a reload", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -118,6 +118,31 @@ test("an open transcript shows appended messages without a reload", async ({
     expect(navigations).toBe(1);
     expect(transcriptStarts.length).toBeGreaterThan(0);
     expect(Math.min(...transcriptStarts)).toBeGreaterThan(0);
+
+    // Workflow-only writes also publish a parent-session change. The
+    // selected run, attempt summary and journal must all catch up.
+    const workflowSession = "44444444-aaaa-bbbb-cccc-444444444444";
+    await page.goto(
+      `${origin}/sessions/claude-code/${workflowSession}?tab=workflows&run=wf_e2edemo01&attempt=a0e2e000000003`,
+    );
+    await expect(page.getByText("attempt a0e2e000000003")).toBeVisible();
+    const attempt = page.getByRole("button", { name: /a0e2e000000003/ });
+    await expect(attempt).toContainText("started, no result recorded");
+    appendFileSync(
+      join(fixtures, "projects/-Users-demo-code-web-app", workflowSession,
+        "subagents/workflows/wf_e2edemo01/journal.jsonl"),
+      JSON.stringify({
+        type: "result", key: "check:live", agentId: "a0e2e000000003",
+        result: { summary: "completed after the inspector opened" },
+      }) + "\n",
+    );
+    await expect(page.getByText("check:live", { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(attempt).toContainText("result recorded");
+    await expect(attempt).not.toContainText("no result recorded");
+    await expect(page).toHaveURL(/run=wf_e2edemo01&attempt=a0e2e000000003/);
+    expect(navigations).toBe(2);
   } finally {
     server.kill("SIGTERM");
     rmSync(dir, { recursive: true, force: true });

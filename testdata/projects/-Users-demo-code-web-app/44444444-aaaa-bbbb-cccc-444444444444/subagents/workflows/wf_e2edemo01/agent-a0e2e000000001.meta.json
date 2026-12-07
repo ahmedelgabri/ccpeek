@@ -1,0 +1,7 @@
+{
+  "agentType": "builder",
+  "description": "synthetic build attempt",
+  "workflowPhase": "Build",
+  "model": "synthetic-model",
+  "inWorkflowRun": true
+}

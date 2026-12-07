@@ -89,6 +89,8 @@ func Routes() []Route {
 		{"GET /api/v1/sessions/{agent}/{id}/tools", "tools", "op", nil},
 		{"GET /api/v1/sessions/{agent}/{id}/tools/{seq}", "tool", "op", nil},
 		{"GET /api/v1/sessions/{agent}/{id}/context", "context", "op", nil},
+		{"GET /api/v1/sessions/{agent}/{id}/workflows", "workflows", "op", nil},
+		{"GET /api/v1/sessions/{agent}/{id}/workflows/{run}", "workflow", "op", nil},
 		{"GET /api/v1/commands", "commands", "op", []string{"format"}}, // shell-history download
 		{"GET /api/v1/history", "history", "op", nil},
 		{"GET /api/v1/usage", "usage", "op", nil},
@@ -156,6 +158,8 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 		"GET /api/v1/sessions/{agent}/{id}/tools":                           h.sessionTools,
 		"GET /api/v1/sessions/{agent}/{id}/tools/{seq}":                     h.sessionTool,
 		"GET /api/v1/sessions/{agent}/{id}/context":                         h.sessionContext,
+		"GET /api/v1/sessions/{agent}/{id}/workflows":                       h.sessionWorkflows,
+		"GET /api/v1/sessions/{agent}/{id}/workflows/{run}":                 h.sessionWorkflow,
 		"GET /api/v1/commands":                                              h.commands,
 		"GET /api/v1/history":                                               h.history,
 		"GET /api/v1/usage":                                                 h.usage,
@@ -465,6 +469,40 @@ func (h *handlers) sessionTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail, err := h.svc.SessionToolDetail(r.Context(), r.PathValue("agent"), r.PathValue("id"), seq)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (h *handlers) sessionWorkflows(w http.ResponseWriter, r *http.Request) {
+	p := newParams(r)
+	f := query.WorkflowsFilter{Limit: p.Int("limit"), Offset: p.Int("offset")}
+	if err := p.Err(); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	runs, err := h.svc.SessionWorkflows(r.Context(), r.PathValue("agent"), r.PathValue("id"), f)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, runs)
+}
+
+func (h *handlers) sessionWorkflow(w http.ResponseWriter, r *http.Request) {
+	p := newParams(r)
+	opts := query.WorkflowOptions{
+		Full: p.Bool("full"), Limit: p.Int("limit"), SourceID: int64(p.Int("source")),
+		AttemptID: p.Str("attempt"), From: p.Int("from_ordinal"),
+	}
+	if err := p.Err(); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	detail, err := h.svc.Workflow(r.Context(),
+		r.PathValue("agent"), r.PathValue("id"), r.PathValue("run"), opts)
 	if err != nil {
 		writeError(w, err)
 		return

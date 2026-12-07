@@ -32,6 +32,9 @@ const (
 	srcUsageFacet
 	srcUsageReport
 	srcHistory
+	srcWorkflowSnapshot
+	srcWorkflowJournal
+	srcWorkflowMetadata
 	srcUnknown
 )
 
@@ -58,6 +61,9 @@ func classify(root agent.Root, path string) sourceKind {
 	}
 	rel = filepath.ToSlash(rel)
 	parts := strings.Split(rel, "/")
+	if coordinates, ok := workflowSourceCoordinates(parts); ok {
+		return coordinates.kind
+	}
 	switch {
 	case rel == "history.jsonl":
 		return srcHistory
@@ -149,6 +155,8 @@ func (a *Adapter) parseSidecar(ctx context.Context, kind sourceKind, src agent.S
 		return parseSimpleArtifact(src, sink, canon.ArtifactUsageReport)
 	case srcHistory:
 		return parseHistory(ctx, src, sink)
+	case srcWorkflowSnapshot, srcWorkflowJournal, srcWorkflowMetadata:
+		return parseWorkflowSource(ctx, src, sink)
 	default:
 		return sink.Issue(canon.Issue{
 			Agent: Slug, Severity: canon.SeverityWarn, Category: "format",

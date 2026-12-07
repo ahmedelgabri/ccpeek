@@ -206,6 +206,43 @@ func Registry() []Op {
 			},
 		},
 		{
+			Name: "workflows",
+			Desc: "List the native workflow runs observed for one session (Claude dynamic workflows), freshest observation first. Works even when the session transcript is not indexed: run evidence is stored by its own coordinates. Returns name/status/model from the run snapshot, declared phase titles, attempt ids, which source kinds exist (snapshot, journal, metadata), partial flags, and indexing freshness.",
+			Params: []Param{
+				{Name: "agent", Type: "string", Desc: "Agent slug", Required: true, Positional: true},
+				{Name: "id", Type: "string", Desc: "Parent session id", Required: true, Positional: true},
+				limitParam("Maximum runs", query.WorkflowsLimit),
+				{Name: "offset", Type: "integer", Desc: "Pagination offset"},
+			},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				out, err := svc.SessionWorkflows(ctx, a.Str["agent"], a.Str["id"], query.WorkflowsFilter{
+					Limit: a.Int["limit"], Offset: a.Int["offset"],
+				})
+				return out, len(out) == 0, err
+			},
+		},
+		{
+			Name: "workflow",
+			Desc: "Get one workflow run of a session: declared phases, per-attempt summaries computed from every stored record (journal event/result counts, recorded status and timing, transcript links), plus each source's records (snapshot phases/progress, ordered journal events, metadata) in occurrence order with call keys. Records are paged per source: each source reports sourceId, total, truncated and nextFrom; pass source and from_ordinal=nextFrom to read the next page, and attempt to restrict records to one attempt. full=true includes the raw native JSON per record (verbatim evidence, not secret-scanned).",
+			Params: []Param{
+				{Name: "agent", Type: "string", Desc: "Agent slug", Required: true, Positional: true},
+				{Name: "id", Type: "string", Desc: "Parent session id", Required: true, Positional: true},
+				{Name: "run", Type: "string", Desc: "Workflow run id", Required: true, Positional: true},
+				{Name: "full", Type: "boolean", Desc: "Include raw native JSON per record"},
+				limitParam("Maximum records per source", query.WorkflowRecordsLimit),
+				{Name: "source", Type: "integer", Desc: "Restrict to one source (its sourceId)"},
+				{Name: "attempt", Type: "string", Desc: "Restrict records to one attempt id"},
+				{Name: "from_ordinal", Type: "integer", Desc: "First record ordinal to return (a source's nextFrom)"},
+			},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				out, err := svc.Workflow(ctx, a.Str["agent"], a.Str["id"], a.Str["run"], query.WorkflowOptions{
+					Full: a.Bool["full"], Limit: a.Int["limit"], SourceID: int64(a.Int["source"]),
+					AttemptID: a.Str["attempt"], From: a.Int["from_ordinal"],
+				})
+				return out, false, err
+			},
+		},
+		{
 			Name: "usage",
 			Desc: "Token and cost aggregates from all agents, grouped by day, model, project, or agent, with optional date range and model filter. Unpriced groups are flagged.",
 			Params: []Param{

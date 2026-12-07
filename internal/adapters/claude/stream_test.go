@@ -99,6 +99,7 @@ func (discardSink) SessionEvent(canon.SessionEvent) error       { return nil }
 func (discardSink) Artifact(canon.Artifact) error               { return nil }
 func (discardSink) ArtifactLink(canon.ArtifactLink) error       { return nil }
 func (discardSink) History(canon.HistoryEntry) error            { return nil }
+func (discardSink) Workflow(canon.WorkflowSource) error         { return nil }
 func (discardSink) Issue(canon.Issue) error                     { return nil }
 
 // BenchmarkParseLargeSession pins the streaming property: allocations

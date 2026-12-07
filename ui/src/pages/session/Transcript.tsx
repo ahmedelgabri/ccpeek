@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useHighlight } from "../../highlight";
 import { useRowWindow } from "../../windowed";
@@ -82,6 +83,9 @@ export function Transcript({
   // Thinking starts folded: it is usually longer than the reply it led to.
   // Held at the list level for the same reason as the two sets beside it.
   const [openThinking, toggleThinking] = useToggleSet<number>();
+  // Long message bodies start clamped with a "see more", keyed by seq at
+  // the list level so an expanded message survives virtualized unmounts.
+  const [openLong, toggleLong] = useToggleSet<number>();
   // Which tool chips are expanded, keyed by call seq. This lives at the
   // LIST level, not inside the row: rows are virtualized, so state held in
   // one unmounts the moment the reader scrolls it off screen — an opened
@@ -545,18 +549,37 @@ export function Transcript({
                       onToggle={() => toggleThinking(m.seq)}
                     />
                   )}
-                  {!isMeta &&
-                    m.text.trim() !== "" &&
-                    (m.html ? (
-                      <div
-                        className="prose-msg measure"
-                        dangerouslySetInnerHTML={{ __html: m.html }}
-                      />
-                    ) : (
-                      <div className="measure text-sm leading-relaxed whitespace-pre-wrap">
-                        {m.text}
-                      </div>
-                    ))}
+                  {!isMeta && m.text.trim() !== "" && (
+                    <LongBody
+                      // A deep-linked target and find matches are never
+                      // clamped: the reader came for content that may sit
+                      // below the fold.
+                      long={isLongText(m.text) && m.seq !== focusSeq && !needle}
+                      open={openLong.has(m.seq)}
+                      onToggle={() => {
+                        const collapsing = openLong.has(m.seq);
+                        toggleLong(m.seq);
+                        // Collapsing from deep inside a long message would
+                        // strand the reader below it; return to its top.
+                        const row = document.getElementById(`seq-${m.seq}`);
+                        if (collapsing && row && row.getBoundingClientRect().top < 0) {
+                          quietSpy();
+                          row.scrollIntoView({ block: "start", behavior: "instant" });
+                        }
+                      }}
+                    >
+                      {m.html ? (
+                        <div
+                          className="prose-msg measure"
+                          dangerouslySetInnerHTML={{ __html: m.html }}
+                        />
+                      ) : (
+                        <div className="measure text-sm leading-relaxed whitespace-pre-wrap">
+                          {m.text}
+                        </div>
+                      )}
+                    </LongBody>
+                  )}
                   {(m.images?.length ?? 0) > 0 && (
                     <MessageImages agent={agent} sessionId={sessionId} m={m} />
                   )}
@@ -620,6 +643,58 @@ export function Transcript({
   );
 }
 // Thinking is the model's reasoning, folded to one dim line until opened.
+// isLongText is a cheap text heuristic, not a DOM measurement: rows are
+// virtualized, and measuring every mounted body to decide whether to clamp
+// it would fight the virtualizer's own height measurement.
+const LONG_CHARS = 1200;
+const LONG_LINES = 18;
+function isLongText(text: string): boolean {
+  if (text.length > LONG_CHARS) return true;
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10 && ++lines > LONG_LINES) return true;
+  }
+  return false;
+}
+
+// LongBody clamps a long message to a fixed height with a fade, and a
+// "see more" / "see less" toggle under it. The fade is a mask, so it
+// works over any row background (user, assistant, highlighted).
+function LongBody({
+  long,
+  open,
+  onToggle,
+  children,
+}: {
+  long: boolean;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  if (!long) return <>{children}</>;
+  return (
+    <div>
+      <div
+        className={
+          open
+            ? ""
+            : "max-h-[27rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
+        }
+      >
+        {children}
+      </div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="mt-1 font-mono text-micro text-accent hover:underline"
+      >
+        {open ? "see less" : "see more"}
+      </button>
+    </div>
+  );
+}
+
 function Thinking({
   text,
   open,

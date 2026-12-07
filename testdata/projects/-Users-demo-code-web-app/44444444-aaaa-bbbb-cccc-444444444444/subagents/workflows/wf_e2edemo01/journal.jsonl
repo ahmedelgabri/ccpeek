@@ -1,0 +1,6 @@
+{"type":"launched","key":"wf_e2edemo01"}
+{"type":"started","key":"build:x","agentId":"a0e2e000000001","label":"builder","phase":"Build"}
+{"type":"result","key":"build:x","agentId":"a0e2e000000001","result":{"summary":"built ok"}}
+{"type":"started","key":"check:x","agentId":"a0e2e000000003","label":"checker","phase":"Check"}
+{"type":"started","key":"check:x","agentId":"a0e2e000000002","label":"checker","phase":"Check"}
+{"type":"result","key":"check:x","agentId":"a0e2e000000002","result":{"summary":"checked ok"}}
