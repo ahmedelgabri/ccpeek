@@ -87,7 +87,11 @@ function attemptStatus(a: WorkflowAttempt): string {
   return a.status || "observed";
 }
 
-const isoOf = (ms: number) => new Date(ms).toISOString();
+function isoOf(ms: number): string {
+  const date = new Date(ms);
+  // Native int64 timestamps can exceed the browser's supported date range.
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
 
 export function WorkflowsTab({
   agent,
@@ -500,9 +504,9 @@ function AttemptPanel({
               className="font-mono text-micro text-ink-faint"
               title={fullWhen(isoOf(attempt.startedAt))}
             >
-              started {localClock(isoOf(attempt.startedAt))}
+              started {localClock(isoOf(attempt.startedAt)) || "unknown"}
               {attempt.lastProgressAt !== undefined &&
-                ` → last progress ${localClock(isoOf(attempt.lastProgressAt))}`}
+                ` → last progress ${localClock(isoOf(attempt.lastProgressAt)) || "unknown"}`}
               {attempt.durationMs !== undefined &&
                 ` · ${fmtDuration(attempt.durationMs)} recorded`}
             </span>

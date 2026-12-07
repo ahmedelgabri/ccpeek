@@ -255,26 +255,34 @@ func (s *Service) filterResolvableTranscripts(ctx context.Context, agentSlug str
 	for id := range set {
 		ids = append(ids, id)
 	}
-	rows, err := s.store.ReadDB().QueryContext(ctx,
-		`SELECT external_id FROM sessions WHERE agent_id = (SELECT id FROM agents WHERE slug = ?) AND external_id IN (`+placeholders(len(ids))+`)`,
-		append([]any{agentSlug}, ids...)...)
-	if err != nil {
-		return err
-	}
 	found := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	// Attempts are uncapped. Bound each lookup below SQLite's variable
+	// limit, leaving room for the agent parameter.
+	const batchSize = 900
+	for start := 0; start < len(ids); start += batchSize {
+		batch := ids[start:min(start+batchSize, len(ids))]
+		rows, err := s.store.ReadDB().QueryContext(ctx,
+			`SELECT external_id FROM sessions WHERE agent_id = (SELECT id FROM agents WHERE slug = ?) AND external_id IN (`+placeholders(len(batch))+`)`,
+			append([]any{agentSlug}, batch...)...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			found[id] = true
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
-		found[id] = true
+		if err := rows.Close(); err != nil {
+			return err
+		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	for si := range detail.Sources {
 		for ri := range detail.Sources[si].Records {
 			rec := &detail.Sources[si].Records[ri]

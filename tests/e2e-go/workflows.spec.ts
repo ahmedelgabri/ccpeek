@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import type { WorkflowDetail } from "../../ui/src/api";
 
 // Session 44444444 carries a synthetic workflow fixture: snapshot with
 // Build/Check phases, a journal with a replacement attempt (check:x was
@@ -6,6 +7,38 @@ import { test, expect } from "@playwright/test";
 const session = "44444444-aaaa-bbbb-cccc-444444444444";
 
 test.describe("workflows tab", () => {
+  for (const timestamp of [
+    9_223_372_036_854_775_807, -9_223_372_036_854_775_808,
+  ]) {
+    test(`renders out-of-range timestamps as unknown (${timestamp})`, async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.route("**/workflows/wf_e2edemo01*", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const detail: WorkflowDetail = body.data;
+        for (const attempt of detail.attempts ?? []) {
+          attempt.startedAt = timestamp;
+          attempt.lastProgressAt = timestamp;
+        }
+        await route.fulfill({ response, json: body });
+      });
+      await page.goto(
+        `/sessions/claude-code/${session}?tab=workflows&run=wf_e2edemo01&attempt=a0e2e000000001`,
+      );
+      await expect(page.getByText("attempt a0e2e000000001")).toBeVisible();
+      await expect(
+        page.getByText(/started unknown → last progress unknown/),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: /open transcript/ }),
+      ).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+  }
+
   test("lists the run with declared phases and attempts", async ({ page }) => {
     await page.goto(`/sessions/claude-code/${session}?tab=workflows`);
     await expect(

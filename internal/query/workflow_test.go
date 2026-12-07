@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/ahmedelgabri/ccpeek/internal/canon"
@@ -289,5 +290,56 @@ func TestWorkflowDetailTruncation(t *testing.T) {
 	src := detail.Sources[0]
 	if src.Total != 6 || len(src.Records) != 2 || !src.Truncated {
 		t.Fatalf("truncation view = total %d records %d truncated %v", src.Total, len(src.Records), src.Truncated)
+	}
+}
+
+// The detail page limit must not limit attempt summaries or cause the
+// transcript lookup to exceed SQLite's bind parameter limit.
+func TestWorkflowManyAttemptTranscripts(t *testing.T) {
+	store, table := newStore(t)
+	svc := New(store, table)
+	const count = 33000
+	src := canon.WorkflowSource{
+		Agent: "claude-code", RootPath: "/r", SourcePath: "/r/journal.jsonl",
+		ParentSessionExternalID: "parent", RunID: "wf_large", Kind: "journal",
+	}
+	for i := range count {
+		id := fmt.Sprintf("a%d", i)
+		src.Records = append(src.Records, canon.WorkflowRecord{
+			Ordinal: i + 1, Kind: "started", AttemptID: id,
+			TranscriptID: "agent-" + id, Raw: json.RawMessage(`{"type":"started"}`),
+		})
+	}
+	writeWorkflowSources(t, svc, src)
+	// Resolve IDs throughout the result set, including the final attempt.
+	indexed := map[string]bool{}
+	for i := 0; i < count; i += 1000 {
+		indexed[fmt.Sprintf("a%d", i)] = true
+	}
+	indexed[fmt.Sprintf("a%d", count-1)] = true
+	for id := range indexed {
+		if _, err := store.DB().Exec(`INSERT INTO sessions (agent_id, external_id)
+			SELECT id, ? FROM agents WHERE slug = 'claude-code'`, "agent-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detail, err := svc.Workflow(context.Background(), "claude-code", "parent", "wf_large", WorkflowOptions{Limit: 1})
+	if err != nil {
+		t.Fatalf("Workflow: %v", err)
+	}
+	if len(detail.Attempts) != count {
+		t.Fatalf("attempt count = %d, want %d", len(detail.Attempts), count)
+	}
+	for _, attempt := range detail.Attempts {
+		want := ""
+		if indexed[attempt.ID] {
+			want = "agent-" + attempt.ID
+		}
+		if attempt.TranscriptID != want {
+			t.Errorf("attempt %s transcript = %q, want %q", attempt.ID, attempt.TranscriptID, want)
+		}
+	}
+	if got := detail.Sources[0].Records; len(got) != 1 || got[0].TranscriptID != "agent-a0" {
+		t.Fatalf("paged records = %+v, want one resolved transcript", got)
 	}
 }
