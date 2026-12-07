@@ -123,14 +123,10 @@ func runMCP(cmd *cobra.Command, stdin io.Reader, stdout, logw io.Writer, debounc
 	return err
 }
 
-// liveIndex is the MCP server's index pipeline: bootstrap, then the
-// secret scan, then the watch loop — the serving path's order,
-// for the serving path's reason (the scanner pages messages across
-// several read snapshots, so an ingest running under it could pair a new
-// content hash with a stale page set; watch passes scan inside onChange,
-// which the loop runs synchronously between passes, so ingest and
-// scanning never overlap). One goroutine runs all of it, so unlike the
-// HTTP path there is nothing to serialize the two scan sites against.
+// liveIndex is the MCP server's and the TUI's index pipeline: bootstrap,
+// then the watch loop. The secret scan runs beside both (startScans):
+// once after the bootstrap and after every watch pass, so new messages
+// are indexed while a scan runs.
 //
 // Watch is unconditional here rather than a flag: an MCP server is
 // long-lived by nature, and an index frozen at startup is the wrong
@@ -158,20 +154,18 @@ func liveIndex(ctx context.Context, eng *engine, bootstrap func(context.Context)
 			}
 			return
 		}
-		if err := index.during(func() error {
+	}
+	scan, waitScans := startScans(ctx, func() error {
+		return index.during(func() error {
 			return scanPending(ctx, eng, logf, backgroundScanWorkers)
-		}); err != nil && ctx.Err() == nil {
-			logf("WARNING: %v\n", err)
-		}
+		})
+	}, logf)
+	defer waitScans()
+	if bootstrap != nil {
+		scan()
 	}
 	opts.PricingChecked = pricingLogger(logf)
-	opts.WatchPass = func() {
-		if err := index.during(func() error {
-			return scanPending(ctx, eng, logf, backgroundScanWorkers)
-		}); err != nil && ctx.Err() == nil {
-			logf("WARNING: %v\n", err)
-		}
-	}
+	opts.WatchPass = scan
 	if err := eng.runner.WatchShared(ctx, opts, debounce, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
 		logf("WARNING: not watching for new sessions (serving the archive as last indexed): %v\n", err)
 	}

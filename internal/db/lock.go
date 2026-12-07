@@ -8,7 +8,9 @@ import (
 	"time"
 )
 
-type maintenanceContextKey struct{}
+// heldLockKey marks a context as holding the lock file at path. Keyed by
+// path, so holding one lock never hides another.
+type heldLockKey struct{ path string }
 
 // LockMaintenance serializes complete maintenance passes across processes.
 // The returned context allows nested operations on the same archive to reuse
@@ -20,6 +22,16 @@ func (s *Store) LockMaintenance(ctx context.Context) (context.Context, func(), e
 	return lockPath(ctx, s.path)
 }
 
+// LockScan serializes secret scans across processes. It is separate from
+// LockMaintenance so a scan never makes indexing wait: the scanner
+// tolerates concurrent writes on its own (see secrets.Scanner.Run).
+func (s *Store) LockScan(ctx context.Context) (context.Context, func(), error) {
+	if s.path == "" || s.path == ":memory:" {
+		return ctx, func() {}, nil
+	}
+	return lockPath(ctx, s.path+".scan")
+}
+
 func lockPath(ctx context.Context, path string) (context.Context, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return ctx, nil, err
@@ -28,7 +40,7 @@ func lockPath(ctx context.Context, path string) (context.Context, func(), error)
 	if err != nil {
 		return ctx, nil, err
 	}
-	if held, _ := ctx.Value(maintenanceContextKey{}).(string); held == path {
+	if ctx.Value(heldLockKey{path}) != nil {
 		return ctx, func() {}, nil
 	}
 	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
@@ -48,7 +60,7 @@ func lockPath(ctx context.Context, path string) (context.Context, func(), error)
 			return ctx, nil, err
 		}
 		if acquired {
-			return context.WithValue(ctx, maintenanceContextKey{}, path), func() { unlockFile(f); f.Close() }, nil
+			return context.WithValue(ctx, heldLockKey{path}, true), func() { unlockFile(f); f.Close() }, nil
 		}
 		select {
 		case <-ctx.Done():

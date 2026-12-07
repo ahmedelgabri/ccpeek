@@ -293,6 +293,9 @@ func (s *Store) createAll(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, derivedVirtualSchema); err != nil {
 		return fmt.Errorf("creating search index: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, sessionWritesSchema); err != nil {
+		return fmt.Errorf("creating session write counts: %w", err)
+	}
 	return tx.Commit()
 }
 
@@ -336,6 +339,11 @@ func (s *Store) ResetDerived(ctx context.Context) error {
 	}
 	if _, err := tx.ExecContext(ctx, derivedVirtualSchema); err != nil {
 		return fmt.Errorf("recreating search index: %w", err)
+	}
+	// Dropping messages and tool_calls dropped their triggers; the counts
+	// themselves are kept (see sessionWritesSchema).
+	if _, err := tx.ExecContext(ctx, sessionWritesSchema); err != nil {
+		return fmt.Errorf("recreating session write counts: %w", err)
 	}
 	return tx.Commit()
 }

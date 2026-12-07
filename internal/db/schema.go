@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 26
+const schemaVersion = 27
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -449,6 +449,49 @@ CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
 END;
 `
 
+// sessionWritesSchema counts the writes to what the secret scanner reads
+// for a session: its messages and tool calls. The scanner reads a session
+// across several snapshots while ingest keeps writing, so it saves a
+// session's result only if the count did not move in between. Triggers
+// keep the count, so no write path can forget to; a migration that
+// rebuilds either table must run this again. The table is not derived
+// state: a row outlives its session, so a reused session id keeps
+// counting up and an old value never comes back.
+const sessionWritesSchema = `
+CREATE TABLE IF NOT EXISTS session_writes (
+	session_id INTEGER PRIMARY KEY,
+	n INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS messages_count_insert AFTER INSERT ON messages BEGIN
+	INSERT INTO session_writes(session_id, n) VALUES (new.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_count_update AFTER UPDATE ON messages BEGIN
+	INSERT INTO session_writes(session_id, n) VALUES (old.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+	INSERT INTO session_writes(session_id, n) VALUES (new.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_count_delete AFTER DELETE ON messages BEGIN
+	INSERT INTO session_writes(session_id, n) VALUES (old.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_calls_count_insert AFTER INSERT ON tool_calls BEGIN
+	INSERT INTO session_writes(session_id, n) VALUES (new.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_calls_count_update AFTER UPDATE ON tool_calls BEGIN
+	INSERT INTO session_writes(session_id, n) VALUES (old.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+	INSERT INTO session_writes(session_id, n) VALUES (new.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_calls_count_delete AFTER DELETE ON tool_calls BEGIN
+	INSERT INTO session_writes(session_id, n) VALUES (old.session_id, 1)
+		ON CONFLICT(session_id) DO UPDATE SET n = n + 1;
+END;
+`
+
 // sessionEventsSchema is shared by the initial schema and migration v20.
 const sessionEventsSchema = `
 -- Things an agent recorded about a session that are neither messages nor
@@ -699,6 +742,13 @@ var migrations = []migration{
 	// empty, so the built-in snapshot stays in use until the first update.
 	func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, pricingSchema)
+		return err
+	},
+	// v27: per-session write counts, so the secret scan can run while
+	// ingest writes. Sessions start without a row (a count of 0): every
+	// count read from here on is taken after this migration commits.
+	func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, sessionWritesSchema)
 		return err
 	},
 }

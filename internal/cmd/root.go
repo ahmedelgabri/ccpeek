@@ -248,11 +248,6 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 		})
 	}
 
-	// Scans run serially with watch passes and acquire the archive's
-	// maintenance lock themselves, including across processes. The scanner
-	// pages through several read snapshots: an interleaved ingest could pair
-	// a new content hash with stale pages. The lock keeps that view stable;
-	// finishing the startup scan before watch also preserves this ordering.
 	runScan := func(ctx context.Context, eng *engine, workers int) error {
 		if skipScan {
 			return nil
@@ -369,26 +364,27 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 		}
 		ready.Store(true)
 		events.Notify()
-		// Catch up on scans even when bootstrap indexing was skipped.
-		// Finish this scan before starting the watch loop.
-		if err := runScan(ctx, eng, backgroundScanWorkers); err != nil && ctx.Err() == nil {
-			logf("WARNING: %v\n", err)
+		if !watch {
+			// Catch up on scans even when bootstrap indexing was skipped.
+			if err := runScan(ctx, eng, backgroundScanWorkers); err != nil && ctx.Err() == nil {
+				logf("WARNING: %v\n", err)
+			}
+			return
 		}
-		if watch {
-			// Watch passes carry the prune policy the serve run started
-			// with, and re-scan what each pass changed — otherwise new
-			// secrets (and pruned sources) stay stale until a restart.
-			// Clients learn about the pass and the scan from the change
-			// feed, which both write to.
-			watchOpts.WatchPass = func() {
-				if err := runScan(ctx, eng, backgroundScanWorkers); err != nil && ctx.Err() == nil {
-					logf("WARNING: %v\n", err)
-				}
-			}
-			watchOpts.PricingChecked = pricingLogger(logf)
-			if err := eng.runner.WatchShared(ctx, watchOpts, 0, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
-				logf("WARNING: watch stopped: %v\n", err)
-			}
+		// Watch passes carry the prune policy the serve run started with,
+		// and re-scan what each pass changed — otherwise new secrets (and
+		// pruned sources) stay stale until a restart. Clients learn about
+		// the pass and the scan from the change feed, which both write to.
+		// The scans run beside the watch loop, so it never waits for one.
+		scan, waitScans := startScans(ctx, func() error {
+			return runScan(ctx, eng, backgroundScanWorkers)
+		}, logf)
+		defer waitScans()
+		scan() // catch up, even when bootstrap indexing was skipped
+		watchOpts.WatchPass = scan
+		watchOpts.PricingChecked = pricingLogger(logf)
+		if err := eng.runner.WatchShared(ctx, watchOpts, 0, watchRoleLogger(logf)); err != nil && ctx.Err() == nil {
+			logf("WARNING: watch stopped: %v\n", err)
 		}
 	}()
 
@@ -397,6 +393,36 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 	}
 
 	return serve(ctx, ln, buildServeHandler(pending))
+}
+
+// startScans runs secret scans on their own goroutine, so indexing never
+// waits for one: the scanner tolerates writes while it runs (see
+// secrets.Scanner.Run). request asks for a scan; requests made while one
+// runs merge into one more scan after it. The goroutine ends with ctx;
+// wait joins it.
+func startScans(ctx context.Context, scan func() error, logf func(string, ...any)) (request, wait func()) {
+	wake := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+			}
+			if err := scan(); err != nil && ctx.Err() == nil {
+				logf("WARNING: %v\n", err)
+			}
+		}
+	}()
+	request = func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	return request, func() { <-done }
 }
 
 // scanPending catches up from persisted scan coverage, independently of
