@@ -207,8 +207,9 @@ func addRecursive(watcher *fsnotify.Watcher, root string, watched map[string]boo
 		}
 		return nil
 	})
+	rootPrefix := strings.TrimRight(root, string(filepath.Separator)) + string(filepath.Separator)
 	for path := range watched {
-		if !seen[path] && strings.HasPrefix(path, root) {
+		if !seen[path] && (path == root || strings.HasPrefix(path, rootPrefix)) {
 			_ = watcher.Remove(path)
 			delete(watched, path)
 		}
@@ -268,10 +269,19 @@ func (r *Runner) poll(ctx context.Context, opts Options, t pollTimings, onChange
 		case <-ctx.Done():
 			return ctx.Err()
 
-		case _, ok := <-events:
+		case ev, ok := <-events:
 			if !ok {
 				events, werrs = nil, nil // watcher died: scan-only from here
 				continue
+			}
+			// On kqueue, atomic file rewrites (rename over target) or SQLite
+			// WAL recreations detach the watched vnode. Drop the stale entry so
+			// syncHotWatches re-registers the new inode on the next pass.
+			if ev.Op.Has(fsnotify.Remove) || ev.Op.Has(fsnotify.Rename) {
+				if watcher != nil {
+					_ = watcher.Remove(ev.Name)
+				}
+				delete(watched, ev.Name)
 			}
 			arm(t.debounce)
 
@@ -341,27 +351,61 @@ func (r *Runner) syncHotWatches(watcher *fsnotify.Watcher, opts Options, watched
 	}
 }
 
-// hotFiles walks the resolved roots for files modified within hotWindow
-// and returns the newest maxHotFiles of them — the sessions whose
-// appends are worth a descriptor each.
+// hotFiles discovers indexable source files (and their companions) modified
+// within hotWindow and returns the newest maxHotFiles of them. Scoping to
+// discovered sources keeps non-indexed noise directories (such as Claude debug
+// logs or Cursor browser caches) from evicting live transcripts out of the
+// kqueue watch budget or triggering spurious passes.
 func (r *Runner) hotFiles(opts Options) []string {
 	type hot struct {
 		path string
 		mod  time.Time
 	}
 	cutoff := time.Now().Add(-hotWindow)
+	seen := map[string]bool{}
 	var files []hot
+	consider := func(p string) {
+		if seen[p] {
+			return
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return
+		}
+		if info.IsDir() {
+			entries, err := os.ReadDir(p)
+			if err != nil {
+				return
+			}
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				cp := filepath.Join(p, e.Name())
+				if seen[cp] {
+					continue
+				}
+				if ci, err := os.Stat(cp); err == nil && ci.Mode().IsRegular() && ci.ModTime().After(cutoff) {
+					seen[cp] = true
+					files = append(files, hot{cp, ci.ModTime()})
+				}
+			}
+			return
+		}
+		if info.Mode().IsRegular() && info.ModTime().After(cutoff) {
+			seen[p] = true
+			files = append(files, hot{p, info.ModTime()})
+		}
+	}
 	roots, _ := r.resolveRoots(opts)
 	for _, rr := range roots {
-		filepath.WalkDir(rr.root.Path, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
+		sources, _ := rr.adapter.Discover(context.Background(), rr.root)
+		for _, src := range sources {
+			consider(src.Path)
+			for _, cp := range src.CompanionPaths {
+				consider(cp)
 			}
-			if info, err := d.Info(); err == nil && info.ModTime().After(cutoff) {
-				files = append(files, hot{path, info.ModTime()})
-			}
-			return nil
-		})
+		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
 	if len(files) > maxHotFiles {

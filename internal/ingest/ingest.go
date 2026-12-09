@@ -295,6 +295,14 @@ const RunHistoryLimit = 100
 // content hash as the source of truth. Hash-check failures are recorded
 // as warnings here, parse failures as errors by the caller.
 func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent.SourceRef, prior db.SourceSig, report *Report) error {
+	if err := checkSourceSafety(src); err != nil {
+		report.Issues = append(report.Issues, canon.Issue{
+			Agent: a.Slug(), Severity: canon.SeverityWarn,
+			Category: "io", SourcePath: src.Path,
+			Detail: err.Error(),
+		})
+		return nil
+	}
 	parseVersion := 1
 	if v, ok := a.(agent.ParseVersioner); ok && v.ParseVersion() > 0 {
 		parseVersion = v.ParseVersion()
@@ -319,18 +327,30 @@ func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent
 		}
 	}
 
-	var hash string
+	var hash, sh string
 	var err error
 	prefixOK := false
 	if haveCursor {
 		var resume []byte
 		hash, resume, err = hashFileWithPrefix(src.Path, cursor.Offset, cursor.PrefixHash)
-		if err == nil && resume != nil {
+		if err == nil {
+			hash, err = foldCompanions(hash, src.CompanionPaths, hashPath)
+			if err == nil {
+				hash = foldMetadataDigest(hash, src.MetadataDigest)
+			}
+		}
+		if err == nil {
+			sh, err = sidecarHash(src)
+		}
+		if err == nil && resume != nil && sh == cursor.SidecarHash {
 			cursor.ResumeHash = resume
 			prefixOK = true
 		}
 	} else {
 		hash, err = hashSource(src)
+		if err == nil && tailable {
+			sh, err = sidecarHash(src)
+		}
 	}
 	if err != nil {
 		report.Issues = append(report.Issues, canon.Issue{
@@ -366,7 +386,7 @@ func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent
 			return err
 		}
 	}
-	return r.ingestSource(ctx, a, src, hash, statSig, parseVersion, report)
+	return r.ingestSource(ctx, a, src, hash, statSig, sh, parseVersion, report)
 }
 
 // hashFileWithPrefix hashes a whole file in one pass, additionally
@@ -381,6 +401,13 @@ func hashFileWithPrefix(path string, offset int64, wantPrefix string) (full stri
 		return "", nil, err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("skipping non-regular file %s", path)
+	}
 
 	prefixHasher := sha256.New()
 	n, err := io.CopyN(prefixHasher, f, offset)
@@ -404,7 +431,7 @@ func hashFileWithPrefix(path string, offset int64, wantPrefix string) (full stri
 }
 
 // ingestSource fully parses one changed source inside its own transaction.
-func (r *Runner) ingestSource(ctx context.Context, a agent.Adapter, src agent.SourceRef, hash, statSig string, parseVersion int, report *Report) error {
+func (r *Runner) ingestSource(ctx context.Context, a agent.Adapter, src agent.SourceRef, hash, statSig, sidecar string, parseVersion int, report *Report) error {
 	w, err := r.store.BeginWrite(ctx)
 	if err != nil {
 		return err
@@ -429,6 +456,9 @@ func (r *Runner) ingestSource(ctx context.Context, a agent.Adapter, src agent.So
 		if err != nil {
 			sink.publishIssues(report) // terminal: keep the line-level detail
 			return err
+		}
+		if state.Offset > 0 {
+			state.SidecarHash = sidecar
 		}
 		parseState = marshalTailState(state)
 	} else if err := a.Parse(ctx, src, sink); err != nil {
@@ -470,6 +500,9 @@ func (r *Runner) ingestTail(ctx context.Context, a agent.Adapter, tp agent.TailP
 		// source in full (which re-emits these diagnostics) or surfaces
 		// the error itself.
 		return err
+	}
+	if newState.Offset > 0 {
+		newState.SidecarHash = state.SidecarHash
 	}
 	if err := w.RecordSourceFile(src.Path, a.Slug(), hash, statSig,
 		marshalTailState(newState), parseVersion); err != nil {
@@ -607,10 +640,24 @@ func statFingerprint(src agent.SourceRef) (string, error) {
 		return "", err
 	}
 	folded, err := foldCompanions(sig, src.CompanionPaths, statSignature)
-	if err != nil || len(src.CompanionPaths) == 0 {
-		return folded, err
+	if err != nil {
+		return "", err
 	}
-	return "c:" + folded, nil
+	if len(src.CompanionPaths) > 0 {
+		folded = "c:" + folded
+	}
+	return foldMetadataDigest(folded, src.MetadataDigest), nil
+}
+
+func foldMetadataDigest(base, digest string) string {
+	if digest == "" {
+		return base
+	}
+	h := sha256.New()
+	io.WriteString(h, base)
+	h.Write([]byte{0, 'm', 0})
+	io.WriteString(h, digest)
+	return "m:" + hex.EncodeToString(h.Sum(nil))
 }
 
 // foldCompanions combines a source's own signature with its companions'
@@ -647,11 +694,100 @@ func foldCompanions(base string, paths []string, per func(path string, isDir boo
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// checkSourceSafety rejects non-regular files (FIFOs, devices, sockets) and
+// symlinks that escape the source's canonical agent root, preventing both
+// arbitrary local file ingestion and infinite hangs while hashing special files.
+func checkSourceSafety(src agent.SourceRef) error {
+	canonRoot := ""
+	if src.Root.Path != "" {
+		r, err := filepath.EvalSymlinks(src.Root.Path)
+		if err != nil {
+			r = filepath.Clean(src.Root.Path)
+		}
+		canonRoot = r
+	}
+	checkOne := func(p string, allowDir, allowMissing bool) error {
+		fi, err := os.Stat(p)
+		if err != nil {
+			if allowMissing && os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if fi.IsDir() {
+			if !allowDir {
+				return fmt.Errorf("expected regular file, got directory: %s", p)
+			}
+		} else if !fi.Mode().IsRegular() {
+			return fmt.Errorf("refusing non-regular file: %s", p)
+		}
+		if canonRoot != "" {
+			resolved, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return err
+			}
+			if !isSubpath(canonRoot, resolved) {
+				return fmt.Errorf("refusing symlink outside agent root %s: %s", src.Root.Path, p)
+			}
+		}
+		if fi.IsDir() && canonRoot != "" {
+			entries, err := os.ReadDir(p)
+			if err != nil {
+				return err
+			}
+			for _, e := range entries {
+				child := filepath.Join(p, e.Name())
+				cfi, err := os.Stat(child)
+				if err != nil {
+					if os.IsNotExist(err) {
+						continue
+					}
+					return err
+				}
+				if cfi.IsDir() {
+					continue
+				}
+				if !cfi.Mode().IsRegular() {
+					return fmt.Errorf("refusing non-regular file: %s", child)
+				}
+				resolved, err := filepath.EvalSymlinks(child)
+				if err != nil {
+					return err
+				}
+				if !isSubpath(canonRoot, resolved) {
+					return fmt.Errorf("refusing symlink outside agent root %s: %s", src.Root.Path, child)
+				}
+			}
+		}
+		return nil
+	}
+	if err := checkOne(src.Path, src.Kind == agent.SourceDir, false); err != nil {
+		return err
+	}
+	for _, cp := range src.CompanionPaths {
+		if err := checkOne(cp, true, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isSubpath(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
 func statSignature(path string, isDir bool) (string, error) {
 	if !isDir {
 		fi, err := os.Stat(path)
 		if err != nil {
 			return "", err
+		}
+		if !fi.Mode().IsRegular() {
+			return "", fmt.Errorf("refusing non-regular file: %s", path)
 		}
 		return fmt.Sprintf("f:%d:%d", fi.Size(), fi.ModTime().UnixNano()), nil
 	}
@@ -663,12 +799,15 @@ func statSignature(path string, isDir bool) (string, error) {
 	names := make([]string, 0, len(entries))
 	infos := make(map[string]os.FileInfo, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		fi, err := e.Info()
+		fi, err := os.Stat(filepath.Join(path, e.Name()))
 		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
 			return "", err
+		}
+		if fi.IsDir() || !fi.Mode().IsRegular() {
+			continue
 		}
 		names = append(names, e.Name())
 		infos[e.Name()] = fi
@@ -682,6 +821,20 @@ func statSignature(path string, isDir bool) (string, error) {
 	return "d:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// sidecarHash fingerprints a source's external companions and MetadataDigest
+// independently of its primary file bytes so tail-resume can detect when
+// sidecar metadata moved and fall back to a full re-parse.
+func sidecarHash(src agent.SourceRef) (string, error) {
+	if len(src.CompanionPaths) == 0 && src.MetadataDigest == "" {
+		return "", nil
+	}
+	folded, err := foldCompanions("", src.CompanionPaths, hashPath)
+	if err != nil {
+		return "", err
+	}
+	return foldMetadataDigest(folded, src.MetadataDigest), nil
+}
+
 // hashSource fingerprints a source: files (including per-session SQLite
 // databases) by content, directories by sorted child names + contents, and
 // any CompanionPaths folded in after the primary.
@@ -690,7 +843,11 @@ func hashSource(src agent.SourceRef) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return foldCompanions(hash, src.CompanionPaths, hashPath)
+	folded, err := foldCompanions(hash, src.CompanionPaths, hashPath)
+	if err != nil {
+		return "", err
+	}
+	return foldMetadataDigest(folded, src.MetadataDigest), nil
 }
 
 func hashPath(path string, isDir bool) (string, error) {
@@ -706,6 +863,13 @@ func hashFile(path string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("refusing non-regular file: %s", path)
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -720,7 +884,14 @@ func hashDir(dir string) (string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() {
+		fi, err := os.Stat(filepath.Join(dir, e.Name()))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", err
+		}
+		if fi.Mode().IsRegular() {
 			names = append(names, e.Name())
 		}
 	}

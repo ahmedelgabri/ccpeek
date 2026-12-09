@@ -61,6 +61,10 @@ type SourceRef struct {
 	Path           string
 	Kind           SourceKind
 	CompanionPaths []string
+	// MetadataDigest folds source-specific external metadata (such as a single
+	// session's title from a shared index file) into both change-detection
+	// tiers without invalidating unrelated sources that share that index file.
+	MetadataDigest string
 	// HistorySnapshot marks a whole prompt-history source, including an empty
 	// file. Only these sources may replace previously indexed history rows.
 	HistorySnapshot bool
@@ -136,6 +140,10 @@ type TailState struct {
 	MessageSeq int    `json:"messageSeq"`
 	ToolSeq    int    `json:"toolSeq"`
 	LineNo     int    `json:"lineNo"` // lines consumed, so tail diagnostics report absolute lines
+	// SidecarHash records the companion/metadata digest at the time this cursor
+	// was saved. When a companion file or MetadataDigest changes, the pipeline
+	// forces a full re-parse instead of resuming from the JSONL tail.
+	SidecarHash string `json:"sidecarHash,omitempty"`
 
 	// ResumeHash, when set, is the marshaled state of a SHA-256 that has
 	// already consumed the first Offset bytes — the pipeline verifies the
