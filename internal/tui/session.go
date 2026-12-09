@@ -210,18 +210,22 @@ func (m Model) sessionHeader(width int) []string {
 	lines := []string{ui.Fit(ui.AgentChip(d.Agent)+"  "+ui.Ink(lipgloss.NewStyle().Bold(true).Render(title)), width)}
 	meta := []string{ui.ShortPath(d.CWD)}
 	if d.GitBranch != "" {
-		meta = append(meta, "⎇ "+d.GitBranch)
+		meta = append(meta, "⎇ "+ui.Sanitize(d.GitBranch))
 	}
 	if len(d.Models) > 0 {
-		meta = append(meta, strings.Join(d.Models, ", "))
+		models := make([]string, len(d.Models))
+		for i, mod := range d.Models {
+			models[i] = ui.Sanitize(mod)
+		}
+		meta = append(meta, strings.Join(models, ", "))
 	}
 	for _, r := range d.Relations {
 		if r.Kind != "subagent_of" || r.Direction == "out" {
-			short := r.SessionID
+			short := ui.Sanitize(r.SessionID)
 			if len(short) > 8 {
 				short = short[:8]
 			}
-			meta = append(meta, r.Kind+" → "+short)
+			meta = append(meta, ui.Sanitize(r.Kind)+" → "+short)
 		}
 	}
 	lines = append(lines, ui.Fit(ui.Faint(strings.Join(meta, "  ·  ")), width))
@@ -356,15 +360,15 @@ func (m Model) tailLines() []string {
 		switch {
 		case text == "":
 		case msg.Role == "user" && msg.Kind == "message":
-			lines = appendWrapped(lines, wrap, text, ui.Fg("accent").Bold(true).Render("› "), ui.Fg("ink"))
+			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), ui.Fg("accent").Bold(true).Render("› "), ui.Fg("ink"))
 		case msg.Role == "assistant":
-			lines = appendWrapped(lines, wrap, text, ui.Fg("assistant").Bold(true).Render("‹ "), ui.Fg("ink"))
+			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), ui.Fg("assistant").Bold(true).Render("‹ "), ui.Fg("ink"))
 		default:
 			// Meta entries (tool results, system notes) as one dim line.
 			lines = append(lines, ui.Faint("· "+ui.Truncate(ui.OneLine(text), width)))
 		}
 		for _, t := range chips {
-			name := ui.Fg(theme.Tool(t.Kind)).Render("⏵ " + t.Name)
+			name := ui.Fg(theme.Tool(t.Kind)).Render("⏵ " + ui.Sanitize(t.Name))
 			detail := ui.Faint(ui.Truncate(ui.OneLine(t.Detail), max(0, width-lipgloss.Width(name)-4)))
 			lines = append(lines, "  "+name+"  "+detail)
 		}
@@ -431,6 +435,7 @@ func (m Model) fileGroups() []fileGroup {
 }
 
 func statusText(s string) string {
+	s = ui.Sanitize(s)
 	switch s {
 	case "", "ok", "success":
 		return ui.Faint(s)
@@ -477,7 +482,7 @@ func (m Model) tabLines(width int) []string {
 		lines = append(lines, strings.Split(ui.KindBars(bars, min(width, 80)), "\n")...)
 		lines = append(lines, "")
 		for _, t := range m.tools {
-			name := ui.Fg(theme.Tool(t.Kind)).Render(ui.Fit(t.Name, 14))
+			name := ui.Fg(theme.Tool(t.Kind)).Render(ui.Fit(ui.Sanitize(t.Name), 14))
 			st := statusText(t.Status)
 			lines = append(lines, ui.Faint(clock(t.At))+"  "+name+" "+
 				ui.Fit(ui.Dim(ui.OneLine(t.Detail)), width-26-lipgloss.Width(st))+" "+st)
@@ -505,7 +510,7 @@ func (m Model) tabLines(width int) []string {
 			return none("No artifacts linked to this session.")
 		}
 		for _, a := range m.detail.Artifacts {
-			lines = append(lines, ui.Dim(ui.Fit(a.Kind, 14))+" "+ui.Fit(ui.Ink(a.Name), width-30)+" "+ui.Faint(a.Relation))
+			lines = append(lines, ui.Dim(ui.Fit(ui.Sanitize(a.Kind), 14))+" "+ui.Fit(ui.Ink(ui.Sanitize(a.Name)), width-30)+" "+ui.Faint(ui.Sanitize(a.Relation)))
 		}
 	case "subagents":
 		if m.detail == nil || len(m.detail.Subagents) == 0 {
@@ -516,13 +521,13 @@ func (m Model) tabLines(width int) []string {
 				ui.Plural(t.Sessions, "session"), ui.Plural(t.Messages, "message"), ui.Cost(t.CostUSD, t.UnpricedTokens > 0))), "")
 		}
 		for _, s := range m.detail.Subagents {
-			kind := s.SubagentType
+			kind := ui.Sanitize(s.SubagentType)
 			if kind == "" {
 				kind = "subagent"
 			}
 			cost := ui.Cost(s.CostUSD, s.UnpricedTokens > 0)
 			lines = append(lines, ui.Faint(localTime(s.CreatedAt))+"  "+ui.Dim(ui.Fit("↳ "+kind, 18))+" "+
-				ui.Fit(ui.Ink(ui.OneLine(s.Title)), width-36-len(cost))+"  "+ui.Ink(cost))
+				ui.Fit(ui.Ink(ui.OneLine(s.Title)), width-36-ui.Width(cost))+"  "+ui.Ink(cost))
 		}
 	case "events":
 		if len(m.events) == 0 {
@@ -533,8 +538,8 @@ func (m Model) tabLines(width int) []string {
 			if e.DurationMs > 0 {
 				dur = fmt.Sprintf("%.1fs", float64(e.DurationMs)/1000)
 			}
-			lines = append(lines, ui.Faint(clock(e.At))+"  "+ui.Fg("accent").Render(ui.Fit(e.Kind, 12))+" "+
-				ui.Fit(ui.Dim(e.Label), 18)+" "+statusText(ui.Fit(e.Status, 8))+" "+ui.Faint(ui.Fit(dur, 7))+" "+
+			lines = append(lines, ui.Faint(clock(e.At))+"  "+ui.Fg("accent").Render(ui.Fit(ui.Sanitize(e.Kind), 12))+" "+
+				ui.Fit(ui.Dim(ui.Sanitize(e.Label)), 18)+" "+statusText(ui.Fit(ui.Sanitize(e.Status), 8))+" "+ui.Faint(ui.Fit(dur, 7))+" "+
 				ui.Faint(ui.Truncate(ui.OneLine(e.Detail), max(0, width-60))))
 		}
 	case "context":

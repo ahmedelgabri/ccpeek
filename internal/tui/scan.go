@@ -128,22 +128,23 @@ func (m Model) viewScan(width int) string {
 	var rows [][]string
 	prev := ""
 	for _, f := range shown {
-		rule := ui.Fg("warn").Render(ui.Fit(f.RuleID, ruleW))
+		rule := ui.Fg("warn").Render(ui.Fit(ui.Sanitize(f.RuleID), ruleW))
 		if f.RuleID == prev {
 			rule = strings.Repeat(" ", ruleW) // the group continues
 		}
 		prev = f.RuleID
-		where := f.NaturalKey
+		where := ui.Sanitize(f.NaturalKey)
 		if parts := strings.SplitN(f.NaturalKey, "/", 3); f.EntityType == "message" && len(parts) == 3 && len(parts[2]) >= 8 {
-			where = "session " + parts[2][:8] + " #" + ui.Count(f.Line)
+			where = "session " + ui.Sanitize(parts[2][:8]) + " #" + ui.Count(f.Line)
 		}
 		state := ui.Faint("        ")
 		if f.Ignored {
 			state = ui.Faint("ignored ")
 		}
-		match := ui.Ink(f.MatchRedacted)
+		redacted := ui.Sanitize(f.MatchRedacted)
+		match := ui.Ink(redacted)
 		if f.Ignored {
-			match = ui.Faint(f.MatchRedacted)
+			match = ui.Faint(redacted)
 		}
 		rows = append(rows, []string{rule + " " + state + ui.Fit(match, matchW) + " " + ui.Fit(ui.Dim(where), width-1-ruleW-1-8-matchW-1)})
 	}

@@ -22,7 +22,7 @@ const sessionsPage = 100
 
 type sessionFilter struct {
 	agent, model, query string
-	subagents, compact  bool
+	subagents           bool
 }
 
 func (f sessionFilter) active() int {
@@ -115,9 +115,9 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 		m.sessFilter.subagents = !m.sessFilter.subagents
 		cmd = m.refilter()
 	case "c":
-		m.sessFilter.compact = !m.sessFilter.compact
+		m.sessCompact = !m.sessCompact
 	case "x":
-		m.sessFilter = sessionFilter{compact: m.sessFilter.compact}
+		m.sessFilter = sessionFilter{}
 		cmd = m.refilter()
 	}
 	// Near the end of what is loaded: load more, as the web page's
@@ -197,7 +197,7 @@ func cycle(options []string, current string) string {
 }
 
 func (m Model) rowHeight() int {
-	if m.sessFilter.compact {
+	if m.sessCompact {
 		return 1
 	}
 	return 3 // two lines and a divider
@@ -273,7 +273,7 @@ func (m Model) filterBar(width int) string {
 		ui.Dim("m:") + val(m.sessFilter.model, "models"),
 		ui.Dim("/:") + title,
 		ui.Dim("s:") + toggle(m.sessFilter.subagents, "subagents"),
-		ui.Dim("c:") + toggle(m.sessFilter.compact, "compact"),
+		ui.Dim("c:") + toggle(m.sessCompact, "compact"),
 	}
 	return ui.Fit(strings.Join(parts, "   "), width)
 }
@@ -303,7 +303,7 @@ func (m Model) filterPills() string {
 func (m Model) sessionLines(width int) ([]string, int) {
 	var lines []string
 	at := 0
-	inner := width - 2
+	inner := max(0, width-2)
 	day := ""
 	for i, s := range m.sessions {
 		d := localDay(s.ModifiedAt)
@@ -321,7 +321,7 @@ func (m Model) sessionLines(width int) ([]string, int) {
 			}
 			lines = append(lines, ui.Ink(d)+"  "+ui.Faint(ui.Plural(n, "session")),
 				ui.Fg("edge").Render("╭"+strings.Repeat("─", inner)+"╮"))
-		} else if !m.sessFilter.compact {
+		} else if !m.sessCompact {
 			lines = append(lines, ui.Fg("edge").Render("│"+strings.Repeat("─", inner)+"│"))
 		}
 		if i == m.cursor {
@@ -369,7 +369,7 @@ func (m Model) sessionRow(s query.SessionSummary, selected bool, inner int) []st
 	cost := ui.Cost(s.CostUSD, s.UnpricedTokens > 0)
 	left := edgeMark + ui.Faint(localTime(s.ModifiedAt)) + live + " " + ui.AgentChip(s.Agent) + "  "
 	if s.ParentID != "" {
-		sub := s.SubagentType
+		sub := ui.Sanitize(s.SubagentType)
 		if sub == "" {
 			sub = "subagent"
 		}
@@ -380,7 +380,7 @@ func (m Model) sessionRow(s query.SessionSummary, selected bool, inner int) []st
 		right += ui.Faint("+"+ui.Plural(s.SubagentCount, "subagent")) + "  "
 	}
 	counts := fmt.Sprintf("%s msgs · %s tools · %s tok", ui.Count(s.Messages), ui.Count(s.ToolCalls), ui.Tokens(tokens(s.Tokens)))
-	if m.sessFilter.compact {
+	if m.sessCompact {
 		right += ui.Faint(counts) + "  "
 	}
 	right += ui.Ink(cost) + " "
@@ -393,12 +393,12 @@ func (m Model) sessionRow(s query.SessionSummary, selected bool, inner int) []st
 	// Two cells always separate the title from what follows it.
 	titleW := max(4, inner-lineWidth(left)-lineWidth(right)-2)
 	rows := []string{left + ui.Fit(title, titleW) + "  " + right}
-	if m.sessFilter.compact {
+	if m.sessCompact {
 		return rows
 	}
 	meta := ui.ShortPath(s.CWD)
 	if s.GitBranch != "" {
-		meta += "  ⎇ " + s.GitBranch
+		meta += "  ⎇ " + ui.Sanitize(s.GitBranch)
 	}
 	tail := "  " + counts + " "
 	return append(rows, "  "+ui.Faint(ui.Fit(meta, inner-2-lineWidth(tail))+tail))

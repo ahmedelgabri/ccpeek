@@ -99,11 +99,11 @@ func (m Model) viewCommands(width int) string {
 	if len(m.commands) == 0 {
 		return strings.Join(append(header, ui.Faint("No commands match.")), "\n")
 	}
-	inner := width - 1
+	inner := max(1, width-1)
 	var rows [][]string
 	for _, c := range m.commands {
 		cmd := ui.Fg("tool-shell").Render("$ ") + ui.Ink(ui.OneLine(ui.ShortPath(c.Command)))
-		session := c.SessionID
+		session := ui.Sanitize(c.SessionID)
 		if len(session) > 8 {
 			session = session[:8]
 		}

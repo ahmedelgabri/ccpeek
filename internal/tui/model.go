@@ -66,13 +66,14 @@ type Model struct {
 	overview overviewData
 	canvas   *charts.Canvas
 
-	sessions   []query.SessionSummary
-	cursor     int
-	sessFilter sessionFilter
-	sessScroll int  // first list line on screen
-	sessMore   bool // more sessions match than are loaded
-	models     []string
-	input      textInput
+	sessions    []query.SessionSummary
+	cursor      int
+	sessFilter  sessionFilter
+	sessCompact bool
+	sessScroll  int  // first list line on screen
+	sessMore    bool // more sessions match than are loaded
+	models      []string
+	input       textInput
 	// changedAt marks sessions the feed touched while the TUI was open.
 	changedAt map[string]time.Time
 
@@ -104,6 +105,7 @@ type Model struct {
 	artFilter artifactsFilter
 	artList   cursorList
 	artMore   bool
+	artOpen   artifactKey
 	artifact  *query.ArtifactDetail
 
 	scan     scanMsg
@@ -117,9 +119,10 @@ type Model struct {
 	err      error
 	lastFeed time.Time
 	// Broad refreshes (lists, totals, pages) are throttled; see
-	// scheduleBroad.
-	broad, broadArmed bool
-	lastBroad         time.Time
+	// scheduleBroad. Off-screen pages mark dirty instead of querying while hidden.
+	broad, broadArmed                        bool
+	dirtyOverview, dirtySessions, dirtyUsage bool
+	lastBroad                                time.Time
 }
 
 type sessionRef struct{ agent, id string }

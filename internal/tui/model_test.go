@@ -359,7 +359,7 @@ func TestSessionsPageFiltersAndGroups(t *testing.T) {
 		t.Fatalf("x left %d of %d sessions, filter %+v", len(m.sessions), all, m.sessFilter)
 	}
 	m = press(t, m, "c")
-	if !m.sessFilter.compact || m.rowHeight() != 1 {
+	if !m.sessCompact || m.rowHeight() != 1 {
 		t.Fatal("c did not switch to compact rows")
 	}
 }
@@ -610,6 +610,24 @@ func TestNewPricesReloadTheOpenSession(t *testing.T) {
 		}
 	}
 	t.Fatal("a pricing change did not reload the open session")
+}
+
+func TestNarrowTerminalDoesNotPanic(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	for _, w := range []int{1, 10, 20, 21, 22, 23, 24, 25, 26} {
+		for _, page := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
+			cur := press(t, m, page)
+			cur.width, cur.height = w, 10
+			_ = cur.View()
+		}
+		// Session detail and artifact detail at narrow width too.
+		sess := press(t, press(t, m, "2"), "enter")
+		sess.width, sess.height = w, 10
+		_ = sess.View()
+		art := press(t, press(t, m, "6"), "enter")
+		art.width, art.height = w, 10
+		_ = art.View()
+	}
 }
 
 // collect runs cmd and every command in its batches, skipping the broad

@@ -29,6 +29,7 @@ type Canvas struct {
 	kitty        bool
 	cellW, cellH int
 	uploads      map[uint32]string
+	dirty        map[uint32]bool
 	keys         map[uint32]string
 }
 
@@ -37,7 +38,14 @@ func New(kitty bool, cellW, cellH int) *Canvas {
 	if cellW <= 0 || cellH <= 0 {
 		cellW, cellH = 8, 16
 	}
-	return &Canvas{kitty: kitty, cellW: cellW, cellH: cellH, uploads: map[uint32]string{}, keys: map[uint32]string{}}
+	return &Canvas{
+		kitty:   kitty,
+		cellW:   cellW,
+		cellH:   cellH,
+		uploads: map[uint32]string{},
+		dirty:   map[uint32]bool{},
+		keys:    map[uint32]string{},
+	}
 }
 
 // Images reports whether charts draw as images.
@@ -57,6 +65,26 @@ func (c *Canvas) Uploads() string {
 	return b.String()
 }
 
+// FlushUploads returns only the uploads created or updated since the last
+// flush and clears the dirty set, preventing unchanged PNGs from being
+// re-transmitted on every line-0 redraw.
+func (c *Canvas) FlushUploads() string {
+	if len(c.dirty) == 0 {
+		return ""
+	}
+	ids := make([]uint32, 0, len(c.dirty))
+	for id := range c.dirty {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	var b strings.Builder
+	for _, id := range ids {
+		b.WriteString(c.uploads[id])
+	}
+	clear(c.dirty)
+	return b.String()
+}
+
 // IDs lists the images this canvas uploaded, to delete them on exit.
 func (c *Canvas) IDs() []uint32 {
 	ids := make([]uint32, 0, len(c.uploads))
@@ -69,10 +97,12 @@ func (c *Canvas) IDs() []uint32 {
 // place returns the placeholder lines for image id, drawing it with draw
 // only when key (the data and size it depends on) changed.
 func (c *Canvas) place(id uint32, key string, cols, rows int, draw func(w, h int) *image.RGBA) []string {
+	cols, rows = max(1, min(cols, kitty.MaxCells)), max(1, min(rows, kitty.MaxCells))
 	if c.keys[id] != key {
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, draw(cols*c.cellW, rows*c.cellH)); err == nil {
 			c.uploads[id] = kitty.Upload(id, buf.Bytes(), cols, rows)
+			c.dirty[id] = true
 			c.keys[id] = key
 		}
 	}
@@ -103,8 +133,8 @@ func (c *Canvas) Sparkline(id uint32, values []float64, cols int) string {
 	for i := range cols {
 		v := values[i*len(values)/cols]
 		level := 0
-		if top > 0 {
-			level = min(len(sparkLevels)-1, int(v/top*float64(len(sparkLevels)-1)+0.5))
+		if top > 0 && v > 0 {
+			level = max(0, min(len(sparkLevels)-1, int(v/top*float64(len(sparkLevels)-1)+0.5)))
 		}
 		b.WriteRune(sparkLevels[level])
 	}
@@ -392,7 +422,7 @@ func (s Series) rgb() color.RGBA {
 // StackedBars draws one stacked bar per x position (summed into columns
 // when there are more positions than columns), cols×rows cells.
 func (c *Canvas) StackedBars(id uint32, series []Series, n, cols, rows int) string {
-	if n == 0 || cols <= 0 || rows <= 0 {
+	if n <= 0 || cols <= 0 || rows <= 0 {
 		return ""
 	}
 	cols = min(cols, max(n, 1)*4) // a bar is at most four cells wide

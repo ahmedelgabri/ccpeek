@@ -80,4 +80,11 @@ func TestTmuxPassthroughDoublesEscapes(t *testing.T) {
 	if got != want {
 		t.Errorf("Delete under tmux = %q, want %q", got, want)
 	}
+	// Each 4096-byte APC chunk must get its own tmux DCS envelope so large
+	// multi-chunk images stay within tmux's per-DCS buffer limit.
+	png := bytes.Repeat([]byte{0xAB, 0xCD, 0xEF}, 4000) // 4 chunks
+	up := Upload(7, png, 10, 3)
+	if n := strings.Count(up, "\x1bPtmux;"); n != 4 {
+		t.Errorf("tmux DCS envelopes = %d, want 4 (one per chunk)", n)
+	}
 }

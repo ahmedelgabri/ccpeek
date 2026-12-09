@@ -59,11 +59,16 @@ func (m Model) View() string {
 	}
 	body = lipgloss.NewStyle().Width(m.bodyWidth()).Height(h).MaxHeight(h).Render(body)
 	main := lipgloss.JoinHorizontal(lipgloss.Top, m.viewSidebar(h), " ", body)
-	return m.canvas.Uploads() + lipgloss.JoinVertical(lipgloss.Left, main, m.viewFooter())
+	return m.canvas.FlushUploads() + lipgloss.JoinVertical(lipgloss.Left, main, m.viewFooter())
 }
 
 func (m Model) bodyHeight() int { return max(1, m.height-1) }
-func (m Model) bodyWidth() int  { return max(20, m.width-sidebarW-2) } // sidebar, its border, a gap
+func (m Model) bodyWidth() int {
+	if w := m.width - sidebarW - 2; w > 0 {
+		return w
+	}
+	return max(1, m.width)
+}
 
 func (m Model) viewSidebar(height int) string {
 	brand := ui.Ink(lipgloss.NewStyle().Bold(true).Render("ccpeek"))
@@ -113,7 +118,7 @@ func (m Model) viewFooter() string {
 	case viewCompare:
 		help = "w swap · v on Sessions picks · 1-8 pages · q quit"
 	case viewUsage:
-		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-3 pages · q quit"
+		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewSessions:
 		help = "j/k ^d/^u gg/G move · enter open · v compare · a/m/s/c/x filters · / title · q quit"
 		if m.input.active {

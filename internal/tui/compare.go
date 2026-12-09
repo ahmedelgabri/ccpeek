@@ -14,13 +14,14 @@ import (
 // by side with the difference. v on the Sessions page picks them.
 
 type compareMsg struct {
-	a, b *query.SessionDetail
+	refA, refB sessionRef
+	a, b       *query.SessionDetail
 }
 
 func (m Model) loadCompare() tea.Cmd {
 	a, b := m.compareA, m.compareB
 	return func() tea.Msg {
-		out := compareMsg{}
+		out := compareMsg{refA: a, refB: b}
 		var err error
 		if a.id != "" {
 			if out.a, err = m.svc.Session(m.ctx, a.agent, a.id); err != nil {

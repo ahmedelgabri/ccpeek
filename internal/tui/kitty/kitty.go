@@ -44,14 +44,18 @@ func Upload(id uint32, png []byte, cols, rows int) string {
 		if len(data) > 0 {
 			more = 1
 		}
+		var seq string
 		if first {
-			fmt.Fprintf(&b, "\x1b_Ga=T,U=1,f=100,q=2,i=%d,c=%d,r=%d,m=%d;%s\x1b\\", id, cols, rows, more, chunk)
+			seq = fmt.Sprintf("\x1b_Ga=T,U=1,f=100,q=2,i=%d,c=%d,r=%d,m=%d;%s\x1b\\", id, cols, rows, more, chunk)
 			first = false
 		} else {
-			fmt.Fprintf(&b, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
+			seq = fmt.Sprintf("\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}
+		// Wrap each chunk individually so multi-chunk uploads stay within
+		// tmux's per-DCS passthrough buffer limit.
+		b.WriteString(wrap(seq))
 	}
-	return wrap(b.String())
+	return b.String()
 }
 
 // Delete returns the escape that frees image id and its placements.

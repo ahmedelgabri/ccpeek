@@ -43,7 +43,7 @@ func Table(cols []Col, rows [][]string, width int) string {
 	for i, c := range cols {
 		head = append(head, cell(i, Microlabel(c.Label)))
 	}
-	lines := []string{strings.Join(head, " "), Fg("edge").Render(strings.Repeat("─", width))}
+	lines := []string{strings.Join(head, " "), Fg("edge").Render(strings.Repeat("─", max(0, width)))}
 	for _, row := range rows {
 		var cells []string
 		for i := range cols {

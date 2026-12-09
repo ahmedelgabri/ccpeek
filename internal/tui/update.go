@@ -27,6 +27,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.filter != m.sessFilter {
 			return m, nil // answers a filter the reader already changed
 		}
+		m.err = nil
 		m.sessions = msg.rows
 		m.sessMore = len(msg.rows) == msg.limit && msg.limit < query.SessionsLimit.Max
 		m.cursor = min(m.cursor, max(0, len(m.sessions)-1))
@@ -39,16 +40,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.ref != m.tail {
 			return m, nil // the reader moved on to another session
 		}
-		before := len(m.tailLines())
-		m.transcript = mergeTail(m.transcript, msg.from, msg.msgs)
+		m.err = nil
 		if !m.follow {
+			before := len(m.tailLines())
+			m.transcript = mergeTail(m.transcript, msg.from, msg.msgs)
 			// Scroll counts lines up from the end: grow it with the tail so
 			// the lines the reader is on stay on screen.
 			m.scroll = max(0, m.scroll+len(m.tailLines())-before)
+		} else {
+			m.transcript = mergeTail(m.transcript, msg.from, msg.msgs)
 		}
 		return m, nil
 	case detailMsg:
 		if msg.ref == m.tail {
+			m.err = nil
 			m.detail = msg.detail
 		}
 		return m, nil
@@ -68,15 +73,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case overviewMsg:
+		m.err = nil
 		m.overview = overviewData(msg)
 		return m, nil
 	case insightsMsg:
 		if msg.filter == m.insights {
+			m.err = nil
 			m.insightsData = msg
 		}
 		return m, nil
 	case commandsMsg:
 		if msg.filter == m.cmdFilter {
+			m.err = nil
 			m.commands = msg.rows
 			m.cmdMore = len(msg.rows) == msg.limit && msg.limit < query.CommandsLimit.Max
 			m.cmdList.move(noMotion, len(m.commands), max(1, (m.bodyHeight()-4)/commandRowLines))
@@ -84,25 +92,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case artifactsMsg:
 		if msg.filter == m.artFilter {
+			m.err = nil
 			m.artifacts, m.artKinds = msg.rows, msg.kinds
-			m.artMore = len(msg.rows) == msg.limit
+			maxArt := query.ArtifactsLimit.Max
+			m.artMore = len(msg.rows) == msg.limit && (maxArt <= 0 || msg.limit < maxArt)
 			m.artList.move(noMotion, len(m.artifacts), m.artifactsPage())
 		}
 		return m, nil
 	case artifactMsg:
-		m.artifact = msg.detail
+		if msg.key == m.artOpen {
+			m.err = nil
+			m.artifact = msg.detail
+		}
 		return m, nil
 	case scanMsg:
+		m.err = nil
 		m.scan = msg
 		m.scanList.move(noMotion, len(m.shownFindings()), m.scanPage())
 		return m, nil
 	case scanIgnoredMsg:
+		m.err = nil
 		return m, m.loadScan()
 	case compareMsg:
-		m.compare = msg
+		if msg.refA == m.compareA && msg.refB == m.compareB {
+			m.err = nil
+			m.compare = msg
+		}
 		return m, nil
 	case usageMsg:
 		if msg.filter == m.usage {
+			m.err = nil
 			m.usageData = msg
 		}
 		return m, nil
@@ -137,9 +156,15 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "1", "2", "3", "4", "5", "6", "7", "8":
 		return m.enterPage(nav[msg.String()[0]-'1'].view)
 	case "r":
+		m.err = nil
+		m.dirtyOverview, m.dirtySessions, m.dirtyUsage = false, false, false
 		cmds := []tea.Cmd{m.loadOverview(), m.loadSessions(), m.loadUsage(), m.pageLoad()}
-		if m.tail.id != "" {
-			cmds = append(cmds, m.loadTail(m.tail, -1))
+		if m.view == viewTail && m.tail.id != "" {
+			cmds = append(cmds, m.reloadSession(-1))
+		} else if m.view == viewArtifact && m.artOpen.name != "" {
+			cmds = append(cmds, m.loadArtifact(query.ArtifactSummary{
+				Agent: m.artOpen.agent, Kind: m.artOpen.kind, Name: m.artOpen.name,
+			}))
 		}
 		return m, tea.Batch(cmds...)
 	}
@@ -179,9 +204,27 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // enterPage switches to a page and loads its data fresh: pages beyond
-// the first three load only when opened.
+// the first three load only when opened, and the first three reload lazily
+// if a broad refresh arrived while they were off-screen.
 func (m Model) enterPage(v view) (Model, tea.Cmd) {
-	m.view, m.pageScroll = v, 0
+	m.view, m.pageScroll, m.err = v, 0, nil
+	switch v {
+	case viewOverview:
+		if m.dirtyOverview {
+			m.dirtyOverview = false
+			return m, m.loadOverview()
+		}
+	case viewSessions:
+		if m.dirtySessions {
+			m.dirtySessions = false
+			return m, m.loadSessions()
+		}
+	case viewUsage:
+		if m.dirtyUsage {
+			m.dirtyUsage = false
+			return m, m.loadUsage()
+		}
+	}
 	return m, m.pageLoad()
 }
 
@@ -271,11 +314,31 @@ func (m *Model) scheduleBroad() tea.Cmd {
 	return tea.Tick(wait, func(time.Time) tea.Msg { return broadTickMsg{} })
 }
 
-// broadRefresh reloads everything a change can touch outside the open
-// session.
+// broadRefresh reloads only the active page and marks off-screen eager
+// pages dirty so they reload on entry instead of firing every aggregate
+// query every 3 seconds while hidden.
 func (m Model) broadRefresh() (Model, tea.Cmd) {
-	m.broad, m.broadArmed, m.lastBroad = false, false, time.Now()
-	return m, tea.Batch(m.loadOverview(), m.loadSessions(), m.loadUsage(), m.pageLoad())
+	now := time.Now()
+	m.broad, m.broadArmed, m.lastBroad = false, false, now
+	for k, at := range m.changedAt {
+		if now.Sub(at) >= recentlyChanged {
+			delete(m.changedAt, k)
+		}
+	}
+	m.dirtyOverview, m.dirtySessions, m.dirtyUsage = true, true, true
+	switch m.view {
+	case viewOverview:
+		m.dirtyOverview = false
+		return m, m.loadOverview()
+	case viewSessions:
+		m.dirtySessions = false
+		return m, m.loadSessions()
+	case viewUsage:
+		m.dirtyUsage = false
+		return m, m.loadUsage()
+	default:
+		return m, m.pageLoad()
+	}
 }
 
 // mergeTail swaps a fetched suffix into the loaded transcript: rows from

@@ -157,16 +157,17 @@ func (m Model) viewUsage(width int) string {
 		m.usageFilterBar(width),
 		"",
 	}
+	inner := max(1, width-4)
 	if f.group != "blocks" {
-		sections = append(sections, ui.Panel("Daily cost by agent", m.timeline(width-4), width))
+		sections = append(sections, ui.Panel("Daily cost by agent", m.timeline(inner), width))
 	}
 	label := "Grouped by " + f.group
 	if f.group == "blocks" {
 		label = "Rolling 5-hour windows"
 	}
-	table := m.usageTable(width - 4)
+	table := m.usageTable(inner)
 	if f.group == "blocks" {
-		table = m.blocksTable(width - 4)
+		table = m.blocksTable(inner)
 	}
 	sections = append(sections, ui.Panel(label, m.groupBar()+"\n"+table, width))
 	return strings.Join(sections, "\n")
@@ -215,12 +216,18 @@ func (m Model) timeline(width int) string {
 			}
 		}
 	}
-	if s := m.usage.since(); s != "" {
+	if s := m.usage.since(); s != "" && s < first {
 		first = s
 	}
-	start, _ := time.Parse("2006-01-02", first)
-	end, _ := time.Parse("2006-01-02", last)
+	start, errStart := time.Parse("2006-01-02", first)
+	end, errEnd := time.Parse("2006-01-02", last)
+	if errStart != nil || errEnd != nil || end.Before(start) {
+		return ui.Faint("No cost recorded in this range.")
+	}
 	n := int(end.Sub(start).Hours()/24) + 1
+	if n <= 0 {
+		return ui.Faint("No cost recorded in this range.")
+	}
 	var series []charts.Series
 	var legend []string
 	for _, a := range data {
@@ -267,12 +274,12 @@ func (m Model) usageTable(width int) string {
 	reported := theme.FgHex(theme.Mix(theme.RGB("accent"), theme.RGB("surface-2"), 0.7))
 	estimated := theme.FgHex(theme.Mix(theme.RGB("accent"), theme.RGB("surface-2"), 0.3))
 	for _, r := range rows {
-		group := r.Group
+		group := ui.Sanitize(r.Group)
 		switch {
 		case group == "":
 			group = ui.Faint("(none)")
 		case m.usage.group == "project":
-			group = ui.ClipPath(group, groupW)
+			group = ui.ClipPath(r.Group, groupW)
 		case m.usage.group == "agent":
 			group = ui.AgentChip(group)
 		}
@@ -280,8 +287,8 @@ func (m Model) usageTable(width int) string {
 		// largest cost, and the reported/estimated split sits inside it.
 		split := ""
 		if r.CostUSD > 0 && maxCost > 0 {
-			cells := max(1, int(r.CostUSD/maxCost*float64(splitW)+0.5))
-			rep := int(r.CostReportedUSD/r.CostUSD*float64(cells) + 0.5)
+			cells := max(1, min(splitW, int(r.CostUSD/maxCost*float64(splitW)+0.5)))
+			rep := max(0, min(cells, int(r.CostReportedUSD/r.CostUSD*float64(cells)+0.5)))
 			split = reported.Render(strings.Repeat("█", rep)) + estimated.Render(strings.Repeat("█", cells-rep))
 		}
 		lines = append(lines, ui.Fit(group, groupW)+" "+

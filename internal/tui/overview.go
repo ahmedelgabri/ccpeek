@@ -93,13 +93,13 @@ func (m Model) viewOverview(width int) string {
 			m.canvas.Heatmap(imgHeatmap, heatDays(st.Activity), width-4, today), width),
 	}
 
-	left, right := m.overviewRecent(width), m.overviewSide(st, width)
 	if width >= 120 {
 		leftW := width * 3 / 5
 		rightW := width - leftW - 1
-		left, right = m.overviewRecent(leftW), m.overviewSide(st, rightW)
+		left, right := m.overviewRecent(leftW), m.overviewSide(st, rightW)
 		sections = append(sections, lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right))
 	} else {
+		left, right := m.overviewRecent(width), m.overviewSide(st, width)
 		sections = append(sections, left, right)
 	}
 	return strings.Join(sections, "\n")
@@ -151,7 +151,7 @@ func (m Model) overviewTiles(st *query.Stats, width int, sessions, cost []float6
 }
 
 func (m Model) overviewRecent(width int) string {
-	inner := width - 4
+	inner := max(0, width-4)
 	if len(m.overview.recent) == 0 {
 		return ui.Panel("Latest sessions", ui.Faint("No sessions yet."), width)
 	}
@@ -165,22 +165,22 @@ func (m Model) overviewRecent(width int) string {
 		if title == "" {
 			title = ui.Faint("(untitled)")
 		}
-		rows = append(rows, ui.AgentDot(s.Agent)+" "+ui.Fit(title, inner-3-len(cost))+" "+ui.Ink(cost))
+		rows = append(rows, ui.AgentDot(s.Agent)+" "+ui.Fit(title, inner-3-ui.Width(cost))+" "+ui.Ink(cost))
 		meta := fmt.Sprintf("%s · %s tok", ui.Plural(s.Messages, "msg"), ui.Tokens(tokens(s.Tokens)))
 		when := ui.When(s.ModifiedAt)
-		path := ui.ClipPath(s.CWD, max(4, inner-2-len(when)-len(meta)-4))
-		rows = append(rows, "  "+ui.Faint(ui.Fit(when+"  "+path, inner-2-len(meta))+meta))
+		path := ui.ClipPath(s.CWD, max(4, inner-2-ui.Width(when)-ui.Width(meta)-4))
+		rows = append(rows, "  "+ui.Faint(ui.Fit(when+"  "+path, inner-2-ui.Width(meta))+meta))
 	}
 	return ui.Panel("Latest sessions", strings.Join(rows, "\n"), width)
 }
 
 func (m Model) overviewSide(st *query.Stats, width int) string {
-	inner := width - 4
+	inner := max(0, width-4)
 	var agents []string
 	for _, a := range st.Agents {
 		figures := fmt.Sprintf("%s sess  %s tok  %s", ui.Count(a.Sessions), ui.Tokens(a.Tokens),
 			ui.Cost(a.CostUSD, a.UnpricedTokens > 0))
-		agents = append(agents, ui.Fit(ui.AgentChip(a.Agent), inner-len(figures))+ui.Dim(figures))
+		agents = append(agents, ui.Fit(ui.AgentChip(a.Agent), inner-ui.Width(figures))+ui.Dim(figures))
 	}
 	if len(agents) == 0 {
 		agents = []string{ui.Faint("No agents detected.")}
@@ -207,8 +207,8 @@ func (m Model) overviewSide(st *query.Stats, width int) string {
 		if i == 8 {
 			break
 		}
-		kind := strings.TrimPrefix(f.Kind, "file_")
-		files = append(files, ui.AgentDot(f.Agent)+" "+ui.Fit(ui.ClipPath(f.Path, inner-len(kind)-3), inner-len(kind)-3)+" "+ui.Faint(kind))
+		kind := ui.Sanitize(strings.TrimPrefix(f.Kind, "file_"))
+		files = append(files, ui.AgentDot(f.Agent)+" "+ui.Fit(ui.ClipPath(f.Path, inner-ui.Width(kind)-3), inner-ui.Width(kind)-3)+" "+ui.Faint(kind))
 	}
 	if len(files) == 0 {
 		files = []string{ui.Faint("No file edits recorded.")}

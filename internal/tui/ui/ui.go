@@ -172,11 +172,12 @@ func KindBars(bars []Bar, width int) string {
 			token = "accent"
 		}
 		cells := 0.0
-		if top > 0 {
-			cells = b.Value / top * float64(barW)
+		if top > 0 && b.Value > 0 {
+			cells = min(float64(barW), b.Value/top*float64(barW))
 		}
-		full := int(cells)
-		bar := strings.Repeat("█", full) + eighths[int((cells-float64(full))*8)]
+		full := max(0, int(cells))
+		frac := max(0, min(len(eighths)-1, int((cells-float64(full))*8)))
+		bar := strings.Repeat("█", full) + eighths[frac]
 		if bar == "" && b.Value > 0 {
 			bar = "▏"
 		}
@@ -211,12 +212,53 @@ func Truncate(s string, width int) string {
 
 var spaces = regexp.MustCompile(`\s+`)
 
+// Sanitize strips terminal escape sequences (CSI, OSC, DCS, APC/Kitty) and
+// control characters from untrusted single-line text before rendering in the TUI.
+func Sanitize(s string) string {
+	s = ansi.Strip(s)
+	return strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// SanitizeMultiline strips terminal escape sequences and dangerous control
+// characters while preserving newlines and expanding tabs for multi-line
+// transcript and artifact bodies.
+func SanitizeMultiline(s string) string {
+	s = ansi.Strip(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteByte('\n')
+		case r == '\t':
+			b.WriteString("    ")
+		case r == '\r':
+			continue
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // OneLine reduces text to its first non-empty line with runs of
-// whitespace collapsed. Titles are often a whole first prompt, newlines
-// and all, and a newline inside a row breaks every table it is in.
+// whitespace collapsed and terminal escape sequences stripped. Titles are
+// often a whole first prompt, newlines and all, and a newline inside a row
+// breaks every table it is in.
 func OneLine(s string) string {
+	s = ansi.Strip(s)
 	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.TrimSpace(Sanitize(line)); line != "" {
 			return spaces.ReplaceAllString(line, " ")
 		}
 	}
@@ -265,8 +307,9 @@ func Count(n int) string {
 	return s
 }
 
-// ShortPath replaces the home directory with ~.
+// ShortPath replaces the home directory with ~ and strips control sequences.
 func ShortPath(p string) string {
+	p = Sanitize(p)
 	for _, prefix := range []string{"/Users/", "/home/"} {
 		if strings.HasPrefix(p, prefix) {
 			rest := strings.TrimPrefix(p, prefix)

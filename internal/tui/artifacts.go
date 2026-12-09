@@ -20,6 +20,7 @@ import (
 // markdown, and HTML reports open safely only in the browser.
 
 type artifactsFilter struct{ agent, kind string }
+type artifactKey struct{ agent, kind, name string }
 
 type (
 	artifactsMsg struct {
@@ -28,7 +29,10 @@ type (
 		kinds  []query.KindCount
 		limit  int
 	}
-	artifactMsg struct{ detail *query.ArtifactDetail }
+	artifactMsg struct {
+		key    artifactKey
+		detail *query.ArtifactDetail
+	}
 )
 
 const artifactsPage = 500
@@ -49,12 +53,13 @@ func (m Model) loadArtifacts(limit int) tea.Cmd {
 }
 
 func (m Model) loadArtifact(a query.ArtifactSummary) tea.Cmd {
+	key := artifactKey{agent: a.Agent, kind: a.Kind, name: a.Name}
 	return func() tea.Msg {
 		d, err := m.svc.Artifact(m.ctx, a.Agent, a.Kind, a.Name, nil)
 		if err != nil {
 			return errMsg{err}
 		}
-		return artifactMsg{d}
+		return artifactMsg{key: key, detail: d}
 	}
 }
 
@@ -90,14 +95,19 @@ func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 		return m, m.loadArtifacts(artifactsPage)
 	case "enter":
 		if m.artList.cursor < len(m.artifacts) {
-			m.view, m.artifact, m.tabScroll = viewArtifact, nil, 0
-			return m, m.loadArtifact(m.artifacts[m.artList.cursor])
+			a := m.artifacts[m.artList.cursor]
+			m.view, m.artOpen, m.artifact, m.tabScroll = viewArtifact, artifactKey{a.Agent, a.Kind, a.Name}, nil, 0
+			return m, m.loadArtifact(a)
 		}
 	}
 	m.artList.move(mo, len(m.artifacts), m.artifactsPage())
 	if m.artMore && m.artList.cursor >= len(m.artifacts)-5 {
 		m.artMore = false
-		return m, m.loadArtifacts(len(m.artifacts) + artifactsPage)
+		nextLimit := len(m.artifacts) + artifactsPage
+		if query.ArtifactsLimit.Max > 0 {
+			nextLimit = min(nextLimit, query.ArtifactsLimit.Max)
+		}
+		return m, m.loadArtifacts(nextLimit)
 	}
 	return m, nil
 }
@@ -144,7 +154,7 @@ func (m Model) viewArtifacts(width int) string {
 		}
 		right += ui.Dim(fmt.Sprintf("%9s", fmtBytes(a.Size)))
 		left := ui.AgentDot(a.Agent) + " " + ui.Faint(ui.Fit(kindLabel(a.Kind), 16)) + " "
-		rows = append(rows, []string{left + ui.Fit(ui.Ink(a.Name), width-1-ui.Width(left)-ui.Width(right)-2) + "  " + right})
+		rows = append(rows, []string{left + ui.Fit(ui.Ink(ui.Sanitize(a.Name)), width-1-ui.Width(left)-ui.Width(right)-2) + "  " + right})
 	}
 	return strings.Join(append(header, m.artList.window(rows, m.artifactsPage())...), "\n")
 }
@@ -157,7 +167,7 @@ func (m Model) viewArtifact(width int) string {
 		return ui.Faint("Loading artifact…")
 	}
 	header := []string{
-		ui.Fit(ui.AgentChip(a.Agent)+"  "+ui.Faint(kindLabel(a.Kind))+"  "+ui.Ink(lipgloss.NewStyle().Bold(true).Render(a.Name)), width),
+		ui.Fit(ui.AgentChip(a.Agent)+"  "+ui.Faint(kindLabel(a.Kind))+"  "+ui.Ink(lipgloss.NewStyle().Bold(true).Render(ui.Sanitize(a.Name))), width),
 		ui.Fit(ui.Faint(fmtBytes(a.Size)+"  ·  "+ui.Plural(len(a.SessionIDs), "linked session")), width),
 		ui.Fg("edge").Render(strings.Repeat("─", width)),
 	}
@@ -170,6 +180,7 @@ func (m Model) artifactBody(width int) []string {
 	if len(a.SessionIDs) > 0 {
 		var ids []string
 		for _, id := range a.SessionIDs {
+			id = ui.Sanitize(id)
 			if len(id) > 8 {
 				id = id[:8]
 			}
@@ -181,8 +192,8 @@ func (m Model) artifactBody(width int) []string {
 	case a.Kind == string(canon.ArtifactUsageReport): // the one HTML kind, as the API serves it
 		body = append(body, ui.Faint("An HTML report: open it in the web UI (ccpeek --open), where it renders sandboxed."))
 	case a.Content != "":
-		wrap := lipgloss.NewStyle().Width(min(measure, width-2))
-		body = append(body, strings.Split(wrap.Render(a.Content), "\n")...)
+		wrap := lipgloss.NewStyle().Width(max(1, min(measure, width-2)))
+		body = append(body, strings.Split(wrap.Render(ui.SanitizeMultiline(a.Content)), "\n")...)
 	default:
 		body = append(body, ui.Faint("(no content)"))
 	}
@@ -191,11 +202,13 @@ func (m Model) artifactBody(width int) []string {
 		if json.Indent(&pretty, []byte(a.Metadata), "", "  ") == nil {
 			body = append(body, "", ui.Microlabel("Structured metadata"))
 			for _, line := range strings.Split(pretty.String(), "\n") {
-				body = append(body, ui.Dim(ui.Fit(line, width)))
+				body = append(body, ui.Dim(ui.Fit(ui.Sanitize(line), width)))
 			}
 		}
 	}
-	start := min(m.tabScroll, max(0, len(body)-(m.bodyHeight()-3)))
+	page := max(1, m.bodyHeight()-3)
+	start := min(m.tabScroll, max(0, len(body)-page))
+	start = min(start, len(body))
 	return body[start:]
 }
 
@@ -205,7 +218,7 @@ func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.artifact != nil {
-		page := m.bodyHeight() - 3
+		page := max(1, m.bodyHeight()-3)
 		bottom := max(0, len(m.artifactBodyAll(m.bodyWidth()))-page)
 		switch mo {
 		case toTop:
