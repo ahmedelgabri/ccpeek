@@ -90,6 +90,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, fmt.Errorf("opening read pool: %w", err)
 		}
 		readDB.SetMaxOpenConns(4)
+		readDB.SetMaxIdleConns(4)
 		s.readDB = readDB
 	}
 	return s, nil
@@ -118,7 +119,7 @@ func (s *Store) ReadDB() *sql.DB { return s.readDB }
 // GetMeta reads a meta value; ok=false when the key is absent.
 func (s *Store) GetMeta(ctx context.Context, key string) (string, bool, error) {
 	var v string
-	err := s.db.QueryRowContext(ctx,
+	err := s.ReadDB().QueryRowContext(ctx,
 		`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil

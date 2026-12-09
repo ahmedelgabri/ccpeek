@@ -163,3 +163,51 @@ func TestRestoreOwnerProbeSeeksContentID(t *testing.T) {
 		t.Errorf("idx_messages_content_id used %d times, want 2 (outer query and probe):\n%s", n, plan)
 	}
 }
+
+func TestV28IndexesEngageOnHotQueries(t *testing.T) {
+	store := planStore(t)
+	cases := []struct {
+		name  string
+		query string
+		args  []any
+		want  string
+	}{
+		{
+			name:  "UpdateToolCallResult uses partial external_id index",
+			query: `UPDATE tool_calls SET result_status = ? WHERE session_id = ? AND external_id = ? AND external_id <> ''`,
+			args:  []any{"ok", 1, "call-1"},
+			want:  "idx_tool_calls_external",
+		},
+		{
+			name:  "health imported session count uses partial origin index",
+			query: `SELECT COUNT(*) FROM sessions WHERE origin = 'imported-v1'`,
+			want:  "idx_sessions_origin_imported",
+		},
+		{
+			name:  "incremental rollup dirty days uses rollup_session_days session index",
+			query: `SELECT day FROM rollup_session_days WHERE session_id = ?`,
+			args:  []any{1},
+			want:  "idx_rollup_session_days_session",
+		},
+		{
+			name:  "transcript tool chips range uses tool_calls(session_id, message_seq, seq)",
+			query: `SELECT seq FROM tool_calls WHERE session_id = ? AND message_seq >= ? AND message_seq <= ? ORDER BY seq`,
+			args:  []any{1, 0, 50},
+			want:  "idx_tool_calls_msg_seq",
+		},
+		{
+			name:  "history source cleanup uses history source index",
+			query: `DELETE FROM history WHERE agent_id = ? AND source_path = ?`,
+			args:  []any{1, "/tmp/history.jsonl"},
+			want:  "idx_history_source",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := planFor(t, store, tc.query, tc.args...)
+			if !strings.Contains(plan, tc.want) {
+				t.Errorf("plan missing %s:\n%s", tc.want, plan)
+			}
+		})
+	}
+}

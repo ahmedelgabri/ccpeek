@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 27
+const schemaVersion = 28
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -71,6 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_modified ON sessions(modified_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_cwd ON sessions(cwd);
 CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source_path);
+CREATE INDEX IF NOT EXISTS idx_sessions_origin_imported ON sessions(origin) WHERE origin = 'imported-v1';
 
 CREATE TABLE IF NOT EXISTS session_relations (
 	from_session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -127,7 +128,9 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_model ON messages(model) WHERE model <> '';
+CREATE INDEX IF NOT EXISTS idx_messages_model_session ON messages(model, session_id) WHERE model <> '';
 CREATE INDEX IF NOT EXISTS idx_messages_content_id ON messages(content_id) WHERE content_id <> '';
+CREATE INDEX IF NOT EXISTS idx_messages_external ON messages(session_id, external_id) WHERE external_id <> '';
 
 CREATE TABLE IF NOT EXISTS message_usage (
 	message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -185,6 +188,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_kind ON tool_calls(kind, started_at DE
 -- UPDATE ... WHERE session_id = ? AND external_id = ?; without this the
 -- unique (session_id, seq) prefix makes each update scan the session.
 CREATE INDEX IF NOT EXISTS idx_tool_calls_external ON tool_calls(session_id, external_id) WHERE external_id <> '';
+CREATE INDEX IF NOT EXISTS idx_tool_calls_msg_seq ON tool_calls(session_id, message_seq, seq);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_name ON tool_calls(name);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_file ON tool_calls(file_path) WHERE file_path <> '';
 -- The Overview's recent-file-edits feed: newest write/edit first, capped
@@ -224,6 +228,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
 	UNIQUE (agent_id, kind, name)
 );
 CREATE INDEX IF NOT EXISTS idx_artifacts_source ON artifacts(source_path);
+CREATE INDEX IF NOT EXISTS idx_artifacts_kind ON artifacts(kind, name);
 
 CREATE TABLE IF NOT EXISTS artifact_sessions (
 	artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
@@ -281,6 +286,8 @@ CREATE TABLE IF NOT EXISTS history (
 	source_path TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_history_ts ON history(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_history_session ON history(session_id) WHERE session_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_history_source ON history(source_path, agent_id);
 
 -- stat_sig is a cheap size+mtime fingerprint checked before content
 -- hashing: matching stat means "unchanged" without reading a byte, so
@@ -378,6 +385,7 @@ CREATE TABLE IF NOT EXISTS rollup_session_days (
 	-- never seeked and was rebuilt over every row on every regeneration.
 	PRIMARY KEY (day, agent_id, workspace_id, model, session_id)
 );
+CREATE INDEX IF NOT EXISTS idx_rollup_session_days_session ON rollup_session_days(session_id, day);
 
 -- Secret-scan findings are derived (rescannable); the user's ignore
 -- decisions live in user_annotations keyed by natural key.
@@ -750,6 +758,26 @@ var migrations = []migration{
 	func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, sessionWritesSchema)
 		return err
+	},
+	// v28: secondary indexes for incremental rollups, health polling,
+	// history FK/source deletes, artifact listings, transcript tool-chip
+	// range queries, and fork/model lookups.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_sessions_origin_imported ON sessions(origin) WHERE origin = 'imported-v1'`,
+			`CREATE INDEX IF NOT EXISTS idx_messages_model_session ON messages(model, session_id) WHERE model <> ''`,
+			`CREATE INDEX IF NOT EXISTS idx_messages_external ON messages(session_id, external_id) WHERE external_id <> ''`,
+			`CREATE INDEX IF NOT EXISTS idx_tool_calls_msg_seq ON tool_calls(session_id, message_seq, seq)`,
+			`CREATE INDEX IF NOT EXISTS idx_artifacts_kind ON artifacts(kind, name)`,
+			`CREATE INDEX IF NOT EXISTS idx_history_session ON history(session_id) WHERE session_id IS NOT NULL`,
+			`CREATE INDEX IF NOT EXISTS idx_history_source ON history(source_path, agent_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rollup_session_days_session ON rollup_session_days(session_id, day)`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
 	},
 }
 

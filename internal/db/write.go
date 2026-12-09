@@ -54,15 +54,19 @@ func (s *Store) BeginWrite(ctx context.Context) (*Writer, error) {
 	}, nil
 }
 
-// Commit commits the transaction.
+// Commit commits the transaction. Any pre-commit failure rolls back the
+// transaction so the single writer connection is never leaked.
 func (w *Writer) Commit() error {
 	if err := w.restoreUsageOwners(); err != nil {
+		_ = w.Rollback()
 		return err
 	}
 	if err := w.recordSessionChanges(); err != nil {
+		_ = w.Rollback()
 		return err
 	}
 	if _, err := w.tx.ExecContext(w.ctx, `INSERT INTO meta(key,value) VALUES ('derived_dirty','1'),('archive_generation','1') ON CONFLICT(key) DO UPDATE SET value=CASE WHEN excluded.key='archive_generation' THEN CAST(meta.value AS INTEGER)+1 ELSE excluded.value END`); err != nil {
+		_ = w.Rollback()
 		return err
 	}
 	return w.tx.Commit()
@@ -434,6 +438,18 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 	if payload == "" {
 		payload = "{}"
 	}
+	detail := canon.TruncateBytes(ev.Detail, canon.EventDetailLimit)
+	if ev.Kind == canon.EventPRLink && detail != "" {
+		var exists bool
+		if err := w.tx.QueryRowContext(w.ctx, `
+			SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id = ? AND kind = ? AND detail = ?)`,
+			sessionID, string(canon.EventPRLink), detail).Scan(&exists); err != nil {
+			return fmt.Errorf("checking %s event: %w", ev.Kind, err)
+		}
+		if exists {
+			return nil
+		}
+	}
 	if err := w.noteSessionSeq(sessionID, ev.MessageSeq); err != nil {
 		return err
 	}
@@ -442,7 +458,7 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 			(session_id, message_seq, kind, at, label, status, duration_ms, detail, payload_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sessionID, ev.MessageSeq, string(ev.Kind), timeText(ev.At), ev.Label, ev.Status,
-		ev.DurationMs, canon.TruncateBytes(ev.Detail, canon.EventDetailLimit), payload)
+		ev.DurationMs, detail, payload)
 	if err != nil {
 		return fmt.Errorf("inserting %s event: %w", ev.Kind, err)
 	}
@@ -453,8 +469,13 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 // its agent-native call id. A miss is not an error: the call may predate
 // the external_id column or belong to source bytes that never parsed.
 func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) error {
+	if res.CallExternalID == "" {
+		return nil
+	}
 	// A result timestamp before its call's (clock skew, a rewritten line)
 	// is not a negative duration; the duration stays unknown.
+	// The literal `external_id <> ''` lets SQLite prove the partial index
+	// idx_tool_calls_external applies instead of scanning the session's calls.
 	rows, err := w.tx.QueryContext(w.ctx, `
 		UPDATE tool_calls SET result_status = ?, result_excerpt = ?, result_content = ?,
 			duration_ms = CASE
@@ -463,7 +484,7 @@ func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) err
 			END,
 			lines_added = COALESCE(?, lines_added),
 			lines_removed = COALESCE(?, lines_removed)
-		WHERE session_id = ? AND external_id = ?
+		WHERE session_id = ? AND external_id = ? AND external_id <> ''
 		RETURNING message_seq`,
 		res.Status, res.Excerpt, res.Content,
 		unixMillis(res.At), unixMillis(res.At), unixMillis(res.At),

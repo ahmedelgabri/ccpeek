@@ -142,7 +142,7 @@ func (s *Store) ListRuns(ctx context.Context, limit int) ([]IngestRun, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.ReadDB().QueryContext(ctx, `
 		SELECT `+ingestRunColumns+`
 		FROM ingest_runs ORDER BY started_at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
@@ -166,9 +166,9 @@ func (s *Store) GetRun(ctx context.Context, id int64) (*IngestRun, error) {
 	q := `SELECT ` + ingestRunColumns + ` FROM ingest_runs `
 	var row *sql.Row
 	if id == 0 {
-		row = s.db.QueryRowContext(ctx, q+`ORDER BY started_at DESC, id DESC LIMIT 1`)
+		row = s.ReadDB().QueryRowContext(ctx, q+`ORDER BY started_at DESC, id DESC LIMIT 1`)
 	} else {
-		row = s.db.QueryRowContext(ctx, q+`WHERE id = ?`, id)
+		row = s.ReadDB().QueryRowContext(ctx, q+`WHERE id = ?`, id)
 	}
 	r, err := scanIngestRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -182,7 +182,7 @@ func (s *Store) GetRun(ctx context.Context, id int64) (*IngestRun, error) {
 
 // ListRunIssues returns all diagnostics recorded for a run.
 func (s *Store) ListRunIssues(ctx context.Context, runID int64) ([]IngestIssue, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.ReadDB().QueryContext(ctx, `
 		SELECT id, run_id, severity, category, agent_slug, source_path,
 		       line_number, detail, created_at
 		FROM ingest_issues WHERE run_id = ? ORDER BY id`, runID)
@@ -214,7 +214,7 @@ type SourceSig struct {
 
 // SourceSigs returns the stored signatures for every known source path.
 func (s *Store) SourceSigs(ctx context.Context) (map[string]SourceSig, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.ReadDB().QueryContext(ctx, `
 		SELECT sf.path, sf.content_hash, sf.stat_sig, sf.parse_state, sf.parse_version, a.slug
 		FROM source_files sf JOIN agents a ON a.id=sf.agent_id`)
 	if err != nil {
