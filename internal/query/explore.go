@@ -130,16 +130,26 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	st.CostUSD, st.CostUSDExact = totalAmount.USD(), totalAmount.String()
 	st.CostMonthUSD, st.CostMonthUSDExact = monthAmount.USD(), monthAmount.String()
 
-	// Per-agent: session counts from the hub, usage from the rollups.
+	// Per-agent: session counts from the hub, usage from one grouped rollup scan.
 	rows, err := rdb.QueryContext(ctx, fmt.Sprintf(`
 		SELECT a.slug,
-		       (SELECT COUNT(*) FROM sessions se WHERE se.agent_id = a.id),
-		       COALESCE((SELECT MAX(se.modified_at) FROM sessions se WHERE se.agent_id = a.id), ''),
-		       COALESCE((SELECT SUM(r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens)
-		                 FROM rollup_usage_daily r WHERE r.agent_id = a.id), 0),
-		       COALESCE((SELECT SUM(r.%s) FROM rollup_usage_daily r WHERE r.agent_id = a.id), 0),
-		       COALESCE((SELECT SUM(%s) FROM rollup_usage_daily r WHERE r.agent_id = a.id), 0)
+		       COALESCE(se.sessions, 0),
+		       COALESCE(se.last_active, ''),
+		       COALESCE(r.tokens, 0),
+		       COALESCE(r.cost, 0),
+		       COALESCE(r.unpriced, 0)
 		FROM agents a
+		LEFT JOIN (
+			SELECT agent_id, COUNT(*) AS sessions, MAX(modified_at) AS last_active
+			FROM sessions GROUP BY agent_id
+		) se ON se.agent_id = a.id
+		LEFT JOIN (
+			SELECT agent_id,
+			       SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) AS tokens,
+			       SUM(%s) AS cost,
+			       SUM(%s) AS unpriced
+			FROM rollup_usage_daily r GROUP BY agent_id
+		) r ON r.agent_id = a.id
 		ORDER BY 5 DESC, 2 DESC`, costColumn, unpricedExpr))
 	if err != nil {
 		return nil, fmt.Errorf("agent stats: %w", err)
@@ -162,19 +172,47 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	}
 	rows.Close()
 
-	// Activity: sessions touched per day + that day's cost. 371 days
+	// Activity: sessions active per day + that day's cost. 371 days
 	// covers the UI's 52-week grid plus the partial week at each end.
+	// Union session modified_at days with rollup_usage_daily days so Day 1
+	// spend of a multi-day session is never dropped when no other session
+	// ended on Day 1.
 	rows, err = rdb.QueryContext(ctx, fmt.Sprintf(`
-		SELECT act.day, act.n, COALESCE(r.cost, 0),
-		       COALESCE(r.unpriced, 0)
-		FROM (SELECT substr(modified_at, 1, 10) AS day, COUNT(*) AS n
-		      FROM sessions
-		      WHERE modified_at >= date('now', '-371 days')
-		      GROUP BY 1) act
-		LEFT JOIN (SELECT day, SUM(%s) AS cost,
-		                  SUM(%s) AS unpriced
-		           FROM rollup_usage_daily r GROUP BY day) r ON r.day = act.day
-		ORDER BY act.day`, costColumn, unpricedExpr))
+		WITH cutoff(d) AS (SELECT date('now', '-371 days')),
+		sess_days AS (
+			SELECT substr(modified_at, 1, 10) AS day, COUNT(*) AS n
+			FROM sessions, cutoff
+			WHERE modified_at >= cutoff.d
+			GROUP BY 1
+		),
+		rollup_days AS (
+			SELECT r.day,
+			       SUM(r.%s) AS cost,
+			       SUM(%s) AS unpriced
+			FROM rollup_usage_daily r, cutoff
+			WHERE r.day >= cutoff.d
+			GROUP BY r.day
+		),
+		usage_sess AS (
+			SELECT day, COUNT(DISTINCT session_id) AS n
+			FROM rollup_session_days, cutoff
+			WHERE day >= cutoff.d
+			GROUP BY day
+		),
+		all_days AS (
+			SELECT day FROM sess_days
+			UNION
+			SELECT day FROM rollup_days
+		)
+		SELECT d.day,
+		       MAX(COALESCE(sd.n, 0), COALESCE(us.n, 0)),
+		       COALESCE(rd.cost, 0),
+		       COALESCE(rd.unpriced, 0)
+		FROM all_days d
+		LEFT JOIN sess_days sd ON sd.day = d.day
+		LEFT JOIN usage_sess us ON us.day = d.day
+		LEFT JOIN rollup_days rd ON rd.day = d.day
+		ORDER BY d.day`, costColumn, unpricedExpr))
 	if err != nil {
 		return nil, fmt.Errorf("activity: %w", err)
 	}

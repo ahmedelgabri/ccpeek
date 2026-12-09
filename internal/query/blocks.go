@@ -69,58 +69,30 @@ func (s *Service) Blocks(ctx context.Context, agent string, limit int) ([]BlockR
 		agentArgs = append(agentArgs, agent)
 	}
 
-	// The cutoff is anchored on the newest indexed usage rather than on
-	// wall-clock now: an archive whose last session was a month ago must
-	// still show that month's windows, not an empty view. Everything after
-	// the anchor is a bounded range on idx_messages_created.
-	latest, err := s.latestUsageDay(ctx, agentFilter, agentArgs)
+	// The cutoff is anchored on the start of the newest day carrying usage
+	// rather than wall-clock now or end-of-day: an archive whose last
+	// session was a month ago still shows that month's windows, and limit=1
+	// covers the whole latest day (including early-morning usage) without
+	// scanning years of older history.
+	latestDayStart, err := s.latestUsageDay(ctx, agentFilter, agentArgs)
 	if err != nil {
 		return nil, err
 	}
-	if latest.IsZero() {
+	if latestDayStart.IsZero() {
 		return nil, nil
 	}
-	// One extra window of slack: the newest window is partial, so walking
-	// back exactly `limit` windows from inside it can clip the oldest.
-	cutoffWin := latest.Unix()/blockSeconds - int64(limit)
+	cutoffWin := latestDayStart.Unix()/blockSeconds - int64(limit)
 	cutoff := time.Unix(cutoffWin*blockSeconds, 0).UTC().Format(time.RFC3339)
 
 	where := "AND m.created_at >= ? " + agentFilter
 	args := append([]any{cutoff}, agentArgs...)
 
-	// True distinct sessions per window, computed apart from the
-	// per-model aggregation below: sessions that touch several models in
-	// one window would otherwise be under-counted (the old max-per-model
-	// figure was only a floor when the sets are disjoint).
-	sessionsByWin := map[int64]int64{}
-	srows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
-		SELECT (unixepoch(m.created_at) / %d) AS win, COUNT(DISTINCT se.id)
-		FROM message_usage u
-		JOIN messages m ON m.id = u.message_id
-		JOIN sessions se ON se.id = m.session_id
-		JOIN agents a ON a.id = se.agent_id
-		WHERE m.created_at IS NOT NULL %s
-		GROUP BY win`, blockSeconds, where), args...)
-	if err != nil {
-		return nil, fmt.Errorf("counting block sessions: %w", err)
-	}
-	for srows.Next() {
-		var win, sessions int64
-		if err := srows.Scan(&win, &sessions); err != nil {
-			srows.Close()
-			return nil, err
-		}
-		sessionsByWin[win] = sessions
-	}
-	srows.Close()
-	if err := srows.Err(); err != nil {
-		return nil, err
-	}
-
 	// created_at is RFC3339 text; unixepoch() handles it in SQLite ≥3.38.
+	// Include se.id in the same scan so distinct session counts come from
+	// the same snapshot and query as the token/cost totals.
 	rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
 		SELECT (unixepoch(m.created_at) / %d) AS win, m.created_at,
-		       m.provider, m.model,
+		       se.id, m.provider, m.model,
 		       u.input_tokens, u.output_tokens, u.cache_read_tokens,
 		       u.cache_write_tokens, u.cache_write_1h_tokens,
 		       `+db.ReportedCostNanosExpr+`
@@ -128,23 +100,23 @@ func (s *Service) Blocks(ctx context.Context, agent string, limit int) ([]BlockR
 		JOIN messages m ON m.id = u.message_id
 		JOIN sessions se ON se.id = m.session_id
 		JOIN agents a ON a.id = se.agent_id
-		WHERE m.created_at IS NOT NULL %s
-		ORDER BY win DESC, m.id`, blockSeconds, where), args...)
+		WHERE m.created_at IS NOT NULL %s`, blockSeconds, where), args...)
 	if err != nil {
 		return nil, fmt.Errorf("aggregating blocks: %w", err)
 	}
 	defer rows.Close()
 
 	byWin := map[int64]*BlockRow{}
+	seenSessions := map[int64]map[int64]bool{}
 	amounts := map[int64]pricing.Amount{}
 	reportedAmounts := map[int64]pricing.Amount{}
 	estimatedAmounts := map[int64]pricing.Amount{}
 	for rows.Next() {
-		var win int64
+		var win, sessionID int64
 		var occurredAt, provider, model string
 		var usage canon.Usage
 		var reported sql.NullInt64
-		if err := rows.Scan(&win, &occurredAt, &provider, &model,
+		if err := rows.Scan(&win, &occurredAt, &sessionID, &provider, &model,
 			&usage.InputTokens, &usage.OutputTokens, &usage.CacheReadTokens,
 			&usage.CacheWriteTokens, &usage.CacheWrite1hTokens, &reported); err != nil {
 			return nil, err
@@ -156,6 +128,11 @@ func (s *Service) Blocks(ctx context.Context, agent string, limit int) ([]BlockR
 				End:   time.Unix((win+1)*blockSeconds, 0).UTC().Format(time.RFC3339),
 			}
 			byWin[win] = b
+			seenSessions[win] = map[int64]bool{}
+		}
+		if !seenSessions[win][sessionID] {
+			seenSessions[win][sessionID] = true
+			b.Sessions++
 		}
 		b.Messages++
 		b.Tokens.Input += usage.InputTokens
@@ -199,7 +176,6 @@ func (s *Service) Blocks(ctx context.Context, agent string, limit int) ([]BlockR
 	out := make([]BlockRow, 0, len(wins))
 	for _, w := range wins {
 		b := byWin[w]
-		b.Sessions = sessionsByWin[w]
 		b.Active = w == nowWin
 		b.CostUSD = amounts[w].USD()
 		b.CostUSDExact = amounts[w].String()
@@ -212,22 +188,14 @@ func (s *Service) Blocks(ctx context.Context, agent string, limit int) ([]BlockR
 	return out, nil
 }
 
-// latestUsageDay returns the newest day carrying usage, which anchors the
-// blocks window. Empty when nothing is indexed.
-//
-// It reads rollup_session_days, NOT the message_usage join. SQLite's
-// min/max optimisation only applies to a single-table FROM, so taking
-// MAX(m.created_at) across that join walked idx_messages_created
-// backwards probing three tables per row until it found one with usage —
-// hundreds of milliseconds when the newest messages carry none, or when
-// an agent filter matches nothing. Day granularity is enough: the window
-// bound already carries a full window of slack.
+// latestUsageDay returns the UTC start of the newest day carrying usage,
+// which anchors the blocks window. Empty when nothing is indexed.
 func (s *Service) latestUsageDay(ctx context.Context, agentFilter string, args []any) (time.Time, error) {
 	var raw sql.NullString
 	row := s.store.ReadDB().QueryRowContext(ctx, fmt.Sprintf(`
 		SELECT MAX(r.day) FROM rollup_session_days r
 		JOIN agents a ON a.id = r.agent_id
-		WHERE 1=1 %s`, agentFilter), args...)
+		WHERE r.day <> '' %s`, agentFilter), args...)
 	if err := row.Scan(&raw); err != nil {
 		return time.Time{}, fmt.Errorf("finding newest usage: %w", err)
 	}
@@ -236,10 +204,7 @@ func (s *Service) latestUsageDay(ctx context.Context, agentFilter string, args [
 	}
 	t, err := time.Parse("2006-01-02", raw.String)
 	if err != nil {
-		// An unparseable day is not worth failing the view over; the caller
-		// falls back to reporting no windows.
 		return time.Time{}, nil
 	}
-	// The day's END, so the newest window inside it is inside the bound.
-	return t.UTC().Add(24 * time.Hour), nil
+	return t.UTC(), nil
 }

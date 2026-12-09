@@ -280,8 +280,7 @@ func (s *Service) priceSessions(ctx context.Context, rowIDs []int64, slot func(k
 		FROM message_usage u
 		JOIN messages m ON m.id = u.message_id
 		JOIN sessions se ON se.id = m.session_id
-		WHERE m.session_id IN (`+placeholders(len(rowIDs))+`)
-		ORDER BY m.id`, args...)
+		WHERE m.session_id IN (`+placeholders(len(rowIDs))+`)`, args...)
 	if err != nil {
 		return err
 	}
