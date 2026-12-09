@@ -33,6 +33,34 @@ export const sessionKey = (agent: string, id: string) =>
 const isTranscript = (key: QueryKey) =>
   key[0] === "session" && key[3] === "transcript";
 
+// Pure client-side Prettier formatting cache (staleTime: Infinity) does not
+// change when new messages or tool results append to a session's tail.
+// Tool details (tooldetail) ARE invalidated so expanded in-flight tool calls
+// pick up their late tool_result payload in realtime.
+const isTailImmutable = (key: QueryKey) =>
+  key[0] === "session" && key[3] === "toolscript";
+
+// Broad invalidation touches cross-session lists, aggregates, search, and open
+// artifacts (which share the aggregates feed event), leaving open session
+// details, health, and client-side formatting caches alone.
+const BROAD_ROOTS = new Set<unknown>([
+  "stats",
+  "sessions",
+  "usage",
+  "blocks",
+  "commands",
+  "artifact",
+  "artifacts",
+  "artifact-kinds",
+  "eventStats",
+  "toolStats",
+  "sessionEvents",
+  "changes",
+  "effort",
+  "compare-sessions",
+  "search",
+]);
+
 // A session's own views refetch quickly: the reader is watching it.
 const SESSION_FLUSH_MS = 250;
 // Lists and aggregates refetch at most this often. During a first index
@@ -57,6 +85,7 @@ export function startLive(queryClient: QueryClient) {
   // Transcripts to refetch whole (update/remove/scan), same keys.
   const transcripts = new Set<string>();
   let broad = false;
+  let scanChanged = false;
   let everything = false;
   let sessionTimer: number | undefined;
   let broadTimer: number | undefined;
@@ -78,7 +107,7 @@ export function startLive(queryClient: QueryClient) {
           k[0] === "session" &&
           k[1] === agent &&
           k[2] === id &&
-          (whole || !isTranscript(k)),
+          (whole || (!isTranscript(k) && !isTailImmutable(k))),
       );
     }
     sessions.clear();
@@ -88,18 +117,25 @@ export function startLive(queryClient: QueryClient) {
   const flushBroad = () => {
     broadTimer = undefined;
     lastBroad = Date.now();
-    // Session views follow their own changes; a broad refresh leaves
-    // transcripts alone unless changes were missed.
+    // Session views follow their own changes; a broad refresh only touches
+    // cross-session lists/aggregates (plus scan when scan findings changed).
     const all = everything;
-    invalidate((k) => all || !isTranscript(k));
+    const includeScan = scanChanged;
+    invalidate(
+      (k) =>
+        all ||
+        BROAD_ROOTS.has(k[0]) ||
+        (includeScan && (k[0] === "scan" || k[0] === "scan-rules")),
+    );
     broad = false;
+    scanChanged = false;
     everything = false;
   };
 
   const schedule = () => {
     if (sessions.size > 0 && sessionTimer === undefined)
       sessionTimer = window.setTimeout(flushSessions, SESSION_FLUSH_MS);
-    if ((broad || everything) && broadTimer === undefined) {
+    if ((broad || scanChanged || everything) && broadTimer === undefined) {
       const wait = Math.max(0, lastBroad + BROAD_FLUSH_MS - Date.now());
       broadTimer = window.setTimeout(flushBroad, wait);
     }
@@ -123,8 +159,11 @@ export function startLive(queryClient: QueryClient) {
         return;
       }
       case "aggregates":
+        broad = true;
+        return;
       case "scan":
         broad = true;
+        scanChanged = true;
         return;
       case "pricing":
         // New prices change costs everywhere, transcripts included.
@@ -133,26 +172,56 @@ export function startLive(queryClient: QueryClient) {
     }
   };
 
-  const events = new EventSource("/api/v1/events");
-  events.addEventListener("changes", (e: MessageEvent<string>) => {
-    // A claim about the server, checked like parseEnvelope (api.ts) does.
-    let body: { changes: FeedChange[] };
-    try {
-      body = JSON.parse(e.data);
-    } catch {
+  // EventSource does not auto-reconnect after an HTTP error status (4xx/5xx,
+  // e.g. dev proxy or server restart), which moves readyState to CLOSED.
+  // Reconnect with bounded exponential backoff when that happens.
+  let reconnectDelay = 1000;
+  let reconnectTimer: number | undefined;
+  const connect = (isReconnect: boolean) => {
+    const events = new EventSource("/api/v1/events");
+    events.addEventListener("open", () => {
+      reconnectDelay = 1000;
+      if (isReconnect) {
+        everything = true;
+        schedule();
+      }
+    });
+    events.addEventListener("changes", (e: MessageEvent<string>) => {
+      // A claim about the server, checked like parseEnvelope (api.ts) does.
+      let body: { changes: FeedChange[] };
+      try {
+        body = JSON.parse(e.data);
+      } catch {
+        everything = true;
+        schedule();
+        return;
+      }
+      if (!Array.isArray(body?.changes)) {
+        everything = true;
+        schedule();
+        return;
+      }
+      for (const c of body.changes) apply(c);
+      schedule();
+    });
+    events.addEventListener("reset", () => {
       everything = true;
       schedule();
-      return;
-    }
-    if (!Array.isArray(body?.changes)) return;
-    for (const c of body.changes) apply(c);
-    schedule();
-  });
-  events.addEventListener("reset", () => {
-    everything = true;
-    schedule();
-  });
-  events.addEventListener("status", () => {
-    void queryClient.invalidateQueries({ queryKey: ["health"] });
-  });
+    });
+    events.addEventListener("status", () => {
+      void queryClient.invalidateQueries({ queryKey: ["health"] });
+    });
+    events.addEventListener("error", () => {
+      if (events.readyState !== EventSource.CLOSED) return;
+      events.close();
+      if (reconnectTimer !== undefined) return;
+      const delay = reconnectDelay;
+      reconnectDelay = Math.min(reconnectDelay * 2, 15_000);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect(true);
+      }, delay);
+    });
+  };
+  connect(false);
 }

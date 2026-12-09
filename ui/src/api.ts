@@ -363,7 +363,9 @@ export const api = {
   }) => get<SessionSummary[]>("/sessions", filters),
 
   session: (agent: string, id: string) =>
-    get<SessionDetail>(`/sessions/${agent}/${id}`),
+    get<SessionDetail>(
+      `/sessions/${encodeURIComponent(agent)}/${encodeURIComponent(id)}`,
+    ),
 
   transcript: (
     agent: string,
@@ -375,12 +377,15 @@ export const api = {
       thinking?: string;
     },
   ) =>
-    get<TranscriptMessage[]>(`/sessions/${agent}/${id}/transcript`, {
-      from_seq: opts?.fromSeq,
-      limit: opts?.limit,
-      full: opts?.full,
-      thinking: opts?.thinking,
-    }),
+    get<TranscriptMessage[]>(
+      `/sessions/${encodeURIComponent(agent)}/${encodeURIComponent(id)}/transcript`,
+      {
+        from_seq: opts?.fromSeq,
+        limit: opts?.limit,
+        full: opts?.full,
+        thinking: opts?.thinking,
+      },
+    ),
 
   usage: (filters: {
     group?: string;
@@ -417,16 +422,21 @@ export const api = {
       compact?: boolean;
     },
   ) =>
-    get<ToolCallRow[]>(`/sessions/${agent}/${id}/tools`, {
-      limit: String(opts?.limit ?? 0),
-      offset: String(opts?.offset ?? 0),
-      from_seq: opts?.fromSeq ? String(opts.fromSeq) : "",
-      to_seq: opts?.toSeq ? String(opts.toSeq) : "",
-      compact: opts?.compact ? "1" : "",
-    }),
+    get<ToolCallRow[]>(
+      `/sessions/${encodeURIComponent(agent)}/${encodeURIComponent(id)}/tools`,
+      {
+        limit: String(opts?.limit ?? 0),
+        offset: String(opts?.offset ?? 0),
+        from_seq: opts?.fromSeq !== undefined ? String(opts.fromSeq) : "",
+        to_seq: opts?.toSeq !== undefined ? String(opts.toSeq) : "",
+        compact: opts?.compact ? "1" : "",
+      },
+    ),
 
   sessionToolDetail: (agent: string, id: string, seq: number) =>
-    get<ToolCallDetail>(`/sessions/${agent}/${id}/tools/${seq}`),
+    get<ToolCallDetail>(
+      `/sessions/${encodeURIComponent(agent)}/${encodeURIComponent(id)}/tools/${seq}`,
+    ),
 
   changes: (
     f: InsightFilters & { group?: "day" | "agent" | "file"; limit?: number },
@@ -436,7 +446,9 @@ export const api = {
     get<EffortRow[]>("/effort", f),
 
   sessionContext: (agent: string, id: string) =>
-    get<SessionContext>(`/sessions/${agent}/${id}/context`),
+    get<SessionContext>(
+      `/sessions/${encodeURIComponent(agent)}/${encodeURIComponent(id)}/context`,
+    ),
 
   sessionEvents: (
     f: InsightFilters & {
@@ -656,7 +668,7 @@ export const parityApi = {
     get<KindCount[]>("/artifacts/kinds", { agent: agent ?? "" }),
   artifact: (agent: string, kind: string, name: string) =>
     get<ArtifactDetail>(
-      `/artifacts/${agent}/${kind}/${encodeURIComponent(name)}`,
+      `/artifacts/${encodeURIComponent(agent)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`,
     ),
   scan: (includeIgnored: boolean) =>
     get<ScanFinding[]>("/scan", { ignored: includeIgnored ? "1" : "" }),

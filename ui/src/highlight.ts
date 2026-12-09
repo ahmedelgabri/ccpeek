@@ -51,7 +51,10 @@ type Highlights = typeof import("@pierre/highlights");
 let highlightsPromise: Promise<Highlights> | null = null;
 
 function loadHighlights() {
-  highlightsPromise ??= import("@pierre/highlights");
+  highlightsPromise ??= import("@pierre/highlights").catch((err) => {
+    highlightsPromise = null;
+    throw err;
+  });
   return highlightsPromise;
 }
 
@@ -82,34 +85,43 @@ export function useHighlight(
   useEffect(() => {
     if (!ref?.current) return undefined;
     let cancelled = false;
-    void loadHighlights().then((hl) => {
-      // Re-read: the container may have changed under the lazy import.
-      const el = ref.current;
-      if (cancelled || !el) return;
-      // data-hl marks a processed block, known language or not, so the
-      // re-runs the windowed lists trigger skip everything already done.
-      for (const block of el.querySelectorAll<HTMLElement>(
-        "pre code:not([data-hl])",
-      )) {
-        // Cap pathological blocks; a megabyte payload's span soup janks
-        // the tab however fast it tokenizes.
-        if ((block.textContent?.length ?? 0) > 100_000) continue;
-        const lang = blockLang(hl, block);
-        if (lang) {
-          const html = decoder.decode(
-            hl.codeToHtml(block.textContent ?? "", { lang, theme }),
-          );
-          // Keep only the token spans inside highlights' own <pre><code>
-          // wrapper, so the app's pre/code — and all the styling that
-          // hangs off it — stays exactly as rendered.
-          block.innerHTML = html.slice(
-            html.indexOf("<code>") + "<code>".length,
-            html.lastIndexOf("</code>"),
-          );
+    void loadHighlights()
+      .then((hl) => {
+        // Re-read: the container may have changed under the lazy import.
+        const el = ref.current;
+        if (cancelled || !el) return;
+        // data-hl marks a processed block, known language or not, so the
+        // re-runs the windowed lists trigger skip everything already done.
+        for (const block of el.querySelectorAll<HTMLElement>(
+          "pre code:not([data-hl])",
+        )) {
+          // Cap pathological blocks; a megabyte payload's span soup janks
+          // the tab however fast it tokenizes. Mark skipped so scroll frames
+          // do not re-measure it.
+          if ((block.textContent?.length ?? 0) > 100_000) {
+            block.dataset.hl = "skipped";
+            continue;
+          }
+          const lang = blockLang(hl, block);
+          if (lang) {
+            const html = decoder.decode(
+              hl.codeToHtml(block.textContent ?? "", { lang, theme }),
+            );
+            // Keep only the token spans inside highlights' own <pre><code>
+            // wrapper, so the app's pre/code — and all the styling that
+            // hangs off it — stays exactly as rendered.
+            const open = html.indexOf("<code>");
+            const close = html.lastIndexOf("</code>");
+            if (open >= 0 && close > open + "<code>".length) {
+              block.innerHTML = html.slice(open + "<code>".length, close);
+            }
+          }
+          block.dataset.hl = lang ?? "plain";
         }
-        block.dataset.hl = lang ?? "plain";
-      }
-    });
+      })
+      .catch(() => {
+        // Syntax highlighting is progressive enhancement; fall back to plain text.
+      });
     return () => {
       cancelled = true;
     };

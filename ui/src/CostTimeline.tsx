@@ -68,7 +68,7 @@ const fmtAxisDollars = (v: number) => `$${v}`;
 // stacked by agent, following the page's date/agent/model filters. The
 // rollup table below it stays the accessible/table view of the same data.
 export function CostTimeline({ since, until, agent, model }: TimelineFilters) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["usage", "daily-by-agent", since, until, agent, model],
     queryFn: () => fetchDailyCostByAgent({ since, until, agent, model }),
     placeholderData: (prev) => prev,
@@ -79,6 +79,7 @@ export function CostTimeline({ since, until, agent, model }: TimelineFilters) {
       label="Daily cost by agent"
       series={series}
       loading={isLoading}
+      error={error}
       emptyText="No cost recorded in this range."
       ariaLabel="Daily API-equivalent cost stacked by agent; drag across the plot to zoom into a time range; warning markers indicate incomplete cost coverage; the table below holds the same data"
       colorOf={agentColor}

@@ -152,13 +152,15 @@ export function useTranscriptWindow(
   const [liveAdded, setLiveAdded] = useState(0);
   const tailChain = useRef(Promise.resolve());
   useEffect(() => {
+    let cancelled = false;
     setLiveAdded(0);
     const applyTail = async (from: number) => {
       // A page fetch in flight would overwrite the swap with older rows.
-      while (queryClient.isFetching({ queryKey: transcriptKey }) > 0)
+      while (!cancelled && queryClient.isFetching({ queryKey: transcriptKey }) > 0)
         await new Promise((r) => window.setTimeout(r, 200));
+      if (cancelled) return;
       const data = queryClient.getQueryData<TranscriptPages>(transcriptKey);
-      if (!data) return;
+      if (!data || data.pages.length === 0) return;
       const loaded = data.pages.flatMap((p) => p ?? []);
       const last = loaded.length ? loaded[loaded.length - 1].seq : -1;
       const lastPage = data.pages[data.pages.length - 1] ?? [];
@@ -174,6 +176,7 @@ export function useTranscriptWindow(
           limit: String(TRANSCRIPT_PAGE),
           thinking: "true",
         })) ?? [];
+      if (cancelled) return;
       queryClient.setQueryData<TranscriptPages>(transcriptKey, (old) => {
         if (!old) return old;
         const pages: (TranscriptMessage[] | null)[] = [];
@@ -192,17 +195,21 @@ export function useTranscriptWindow(
       const added = fresh.filter((m) => m.seq > last).length;
       if (added > 0) setLiveAdded((n) => n + added);
     };
-    return onSessionTail((change) => {
+    const unsub = onSessionTail((change) => {
       if (change.agent !== agent || change.session !== sessionId) return;
       const from = change.from_seq;
       if (from === undefined) return;
       tailChain.current = tailChain.current
         .then(() => applyTail(from))
-        .catch(() =>
-          // The swap failed: fall back to refetching the window.
-          queryClient.invalidateQueries({ queryKey: transcriptKey }),
-        );
+        .catch(() => {
+          if (!cancelled)
+            void queryClient.invalidateQueries({ queryKey: transcriptKey });
+        });
     });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [agent, sessionId, transcriptKey, queryClient]);
 
   // The route reuses this component across sessions: reset the window when
@@ -316,6 +323,14 @@ export function useTranscriptWindow(
     placeholderData: (prev) => prev,
   });
 
+  const { fetchNextPage, fetchPreviousPage } = transcript;
+  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const loadOlder = useCallback(
+    () => void fetchPreviousPage(),
+    [fetchPreviousPage],
+  );
+  const ackLive = useCallback(() => setLiveAdded(0), []);
+
   return {
     msgs,
     focusSeq,
@@ -328,15 +343,15 @@ export function useTranscriptWindow(
     error: transcript.error,
     hasMore: transcript.hasNextPage,
     loadingMore: transcript.isFetchingNextPage,
-    loadMore: () => void transcript.fetchNextPage(),
+    loadMore,
     hasOlder: transcript.hasPreviousPage,
     loadingOlder: transcript.isFetchingPreviousPage,
-    loadOlder: () => void transcript.fetchPreviousPage(),
+    loadOlder,
     trackSeq,
     copyPermalink,
     jumpToSeq,
     liveAdded,
-    ackLive: () => setLiveAdded(0),
+    ackLive,
   };
 }
 
@@ -368,11 +383,13 @@ export function useSessionTools(
   );
 
   // Unlike the browse pages, this one runs itself to completion: the tabs
-  // show counts and group by file, both of which need every row.
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = tools;
+  // show counts and group by file, both of which need every row. Stop on
+  // error so a failing page 2+ does not spin in an infinite retry loop.
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, error } = tools;
   useEffect(() => {
-    if (requested && hasNextPage && !isFetchingNextPage) fetchNextPage();
-  }, [requested, hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (requested && hasNextPage && !isFetchingNextPage && !error)
+      fetchNextPage();
+  }, [requested, hasNextPage, isFetchingNextPage, fetchNextPage, error]);
 
   return {
     rows: tools.rows,

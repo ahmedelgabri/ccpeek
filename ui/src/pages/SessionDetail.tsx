@@ -235,6 +235,7 @@ function SessionContent() {
     if (t === "context") return s.tokens.input + s.tokens.cacheRead > 0;
     return true;
   });
+  const activeTab: Tab = tabs.includes(tab) ? tab : "transcript";
   // The subagent_of edges are the subagents tab; only the outgoing one (a
   // subagent naming its parent) belongs beside the models.
   const relations = s.relations?.filter(
@@ -378,7 +379,7 @@ function SessionContent() {
         <Segmented
           label="Session facet"
           variant="tab"
-          value={tab}
+          value={activeTab}
           // ?seq travels with the tab. Replacing the whole search object
           // dropped it, so opening the files tab from a permalink and
           // coming back landed at the top of the session — the message the
@@ -400,7 +401,7 @@ function SessionContent() {
         />
       </div>
 
-      {tab === "transcript" && (
+      {activeTab === "transcript" && (
         <Transcript
           key={sessionId}
           agent={agent}
@@ -413,9 +414,9 @@ function SessionContent() {
           tool fetch used to reach the tabs as an empty row set, which they
           reported as "No tool calls recorded" — the archive blamed for the
           request. */}
-      {tab === "commands" &&
+      {activeTab === "commands" &&
         toolPanel(<CommandsTab commands={commands} onJump={win.jumpToSeq} />)}
-      {tab === "tools" &&
+      {activeTab === "tools" &&
         toolPanel(
           <ToolsTab
             agent={agent}
@@ -424,7 +425,7 @@ function SessionContent() {
             onJump={win.jumpToSeq}
           />,
         )}
-      {tab === "files" &&
+      {activeTab === "files" &&
         toolPanel(
           <FilesTab
             agent={agent}
@@ -433,20 +434,20 @@ function SessionContent() {
             onJump={win.jumpToSeq}
           />,
         )}
-      {tab === "artifacts" && (
+      {activeTab === "artifacts" && (
         <ArtifactsTab agent={s.agent} artifacts={s.artifacts ?? []} />
       )}
-      {tab === "subagents" && (
+      {activeTab === "subagents" && (
         <SubagentsTab subagents={s.subagents ?? []} total={s.subagentTotal} />
       )}
-      {tab === "context" && (
+      {activeTab === "context" && (
         <ContextTab
           agent={agent}
           sessionId={sessionId}
           onJump={win.jumpToSeq}
         />
       )}
-      {tab === "events" && (
+      {activeTab === "events" && (
         <SessionEvents
           agent={agent}
           sessionId={sessionId}

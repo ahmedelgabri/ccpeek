@@ -4,6 +4,7 @@ import {
   createRouter,
   Link,
   Outlet,
+  useLocation,
   useNavigate,
   useSearch,
 } from "@tanstack/react-router";
@@ -421,15 +422,22 @@ function Layout() {
           <ArchiveContent>
             {/* Inside the layout, so a failing route keeps the nav rail
                 and the user can move on rather than facing a blank page. */}
-            <ErrorBoundary>
+            <RouteErrorBoundary>
               <Outlet />
-            </ErrorBoundary>
+            </RouteErrorBoundary>
           </ArchiveContent>
         </div>
       </div>
       <Palette />
     </div>
   );
+}
+
+// Reset the error boundary whenever the route pathname changes so clicking
+// navigation after a route crash recovers instead of staying stuck.
+function RouteErrorBoundary({ children }: { children: ReactNode }) {
+  const pathname = useLocation({ select: (l) => l.pathname });
+  return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
 }
 
 // pickStrings keeps the non-empty string parameters a route understands

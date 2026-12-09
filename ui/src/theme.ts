@@ -8,18 +8,32 @@ import { useEffect, useState } from "react";
 export type ThemePref = "system" | "light" | "dark";
 
 const KEY = "ccpeek-theme";
+let memoryPref: ThemePref = "system";
 
 export function getThemePref(): ThemePref {
-  const v = localStorage.getItem(KEY);
-  return v === "light" || v === "dark" ? v : "system";
+  try {
+    const v = localStorage.getItem(KEY);
+    return v === "light" || v === "dark" ? v : "system";
+  } catch {
+    return memoryPref;
+  }
 }
 
 export function setThemePref(pref: ThemePref) {
+  memoryPref = pref;
   if (pref === "system") {
-    localStorage.removeItem(KEY);
+    try {
+      localStorage.removeItem(KEY);
+    } catch {
+      // Storage disabled — in-memory preference still applies for this tab.
+    }
     delete document.documentElement.dataset.theme;
   } else {
-    localStorage.setItem(KEY, pref);
+    try {
+      localStorage.setItem(KEY, pref);
+    } catch {
+      // Storage disabled — in-memory preference still applies for this tab.
+    }
     document.documentElement.dataset.theme = pref;
   }
   window.dispatchEvent(new Event("ccpeek-themechange"));

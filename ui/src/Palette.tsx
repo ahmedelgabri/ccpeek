@@ -3,7 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, type SearchHit } from "./api";
 import { markSnippet, stripMarkers } from "./snippet";
-import { agentLabel, FILTER_AGENTS, kindLabel, useDebounced } from "./ui";
+import {
+  agentLabel,
+  FILTER_AGENTS,
+  kindLabel,
+  LoadError,
+  useDebounced,
+} from "./ui";
 import { NAV } from "./nav";
 
 interface Item {
@@ -199,14 +205,11 @@ export function Palette() {
   const clamped = Math.min(cursor, Math.max(items.length - 1, 0));
 
   const move = (delta: number) => {
-    setCursor((c) => {
-      const next = Math.max(0, Math.min(c + delta, items.length - 1));
-      // Keep the cursor in view — a 30-hit list scrolls.
-      listRef.current
-        ?.querySelector(`[data-idx="${next}"]`)
-        ?.scrollIntoView({ block: "nearest" });
-      return next;
-    });
+    const next = Math.max(0, Math.min(clamped + delta, items.length - 1));
+    setCursor(next);
+    listRef.current
+      ?.querySelector(`[data-idx="${next}"]`)
+      ?.scrollIntoView({ block: "nearest" });
   };
 
   return (
@@ -268,7 +271,10 @@ export function Palette() {
           {mode === "search" && (
             <select
               value={agent}
-              onChange={(e) => setAgent(e.target.value)}
+              onChange={(e) => {
+                setAgent(e.target.value);
+                setCursor(0);
+              }}
               aria-label="Filter by agent"
               className="shrink-0 rounded border border-edge bg-surface-1 px-1.5 py-1 font-mono text-xs text-ink-dim"
             >
@@ -324,7 +330,12 @@ export function Palette() {
               immediate box while the query waited on its debounce flashed
               "No matches for X" for 200ms before the search had been made —
               a wrong answer, and the one the eye lands on. */}
-          {mode === "search" && items.length === 0 && (
+          {mode === "search" && hits.error != null && (
+            <li className="px-4 py-3">
+              <LoadError error={hits.error} compact />
+            </li>
+          )}
+          {mode === "search" && hits.error == null && items.length === 0 && (
             <li className="px-4 py-3 text-sm text-ink-dim">
               {q.trim().length < 2
                 ? "Keep typing — search needs two characters."

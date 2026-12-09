@@ -36,10 +36,26 @@ export function ArtifactDetailPage() {
     const href = anchor.getAttribute("href") ?? "";
     if (href === "" || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) return;
     e.preventDefault();
-    const dir = name.includes("/")
-      ? name.slice(0, name.lastIndexOf("/") + 1)
-      : "";
-    const sibling = dir + decodeURIComponent(href).replace(/^\.\//, "");
+    const rawTarget = href.split(/[?#]/, 1)[0];
+    if (!rawTarget) return;
+    let decoded = rawTarget;
+    try {
+      decoded = decodeURIComponent(rawTarget);
+    } catch {
+      // Malformed percent-escape: keep literal text.
+    }
+    if (/^([a-z][a-z0-9+.-]*:|\/)/i.test(decoded)) return;
+    const parts = name.includes("/") ? name.split("/").slice(0, -1) : [];
+    for (const seg of decoded.split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === "..") {
+        parts.pop();
+      } else {
+        parts.push(seg);
+      }
+    }
+    const sibling = parts.join("/");
+    if (!sibling) return;
     void navigate({
       to: "/artifacts/$agent/$kind/$name",
       params: { agent, kind, name: sibling },
@@ -55,7 +71,7 @@ export function ArtifactDetailPage() {
   if (error) return <LoadError error={error} />;
   const a = data!;
 
-  const rawURL = `/api/v1/artifacts/${agent}/${kind}/${encodeURIComponent(name)}/raw`;
+  const rawURL = `/api/v1/artifacts/${encodeURIComponent(agent)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/raw`;
 
   return (
     <div>

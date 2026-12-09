@@ -187,6 +187,15 @@ function buildOption({
   };
 }
 
+function csvCell(value: string): string {
+  // Neutralize spreadsheet formula prefixes and quote per RFC 4180.
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
 function downloadCSV(
   series: TimelineSeries[],
   filename: string,
@@ -199,7 +208,9 @@ function downloadCSV(
     ...series.flatMap((s) =>
       incompleteColumns ? [s.name, `${s.name}_has_incomplete_cost`] : [s.name],
     ),
-  ].join(",");
+  ]
+    .map(csvCell)
+    .join(",");
   const lines = days.map((d) =>
     [
       d,
@@ -210,16 +221,19 @@ function downloadCSV(
           ? [value, point?.incomplete ? "1" : "0"]
           : [value];
       }),
-    ].join(","),
+    ]
+      .map(csvCell)
+      .join(","),
   );
   const blob = new Blob([[header, ...lines].join("\n") + "\n"], {
     type: "text/csv",
   });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(a.href);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // useEChart binds an ECharts instance to a container that may unmount
@@ -250,9 +264,23 @@ function useEChart(
     // explicit resize the canvas keeps its old dimensions and paints
     // outside the panel.
     chart.current.resize();
-    const onResize = () => chart.current?.resize();
+    let raf = 0;
+    const onResize = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        chart.current?.resize();
+      });
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    ro?.observe(el.current);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+      if (raf) window.cancelAnimationFrame(raf);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
@@ -272,6 +300,7 @@ interface StackedTimelineProps {
   label: string;
   series: TimelineSeries[];
   loading: boolean;
+  error?: unknown;
   emptyText: string;
   /** The plot's accessible name; it should say the data's table view is
    *  elsewhere on the page. */
@@ -299,6 +328,7 @@ export function StackedTimeline({
   label,
   series,
   loading,
+  error,
   emptyText,
   ariaLabel,
   colorOf,
@@ -490,9 +520,12 @@ export function StackedTimeline({
           </button>
         )}
       </div>
-      {series.length === 0 && (
-        <EmptyNote>{loading ? "Loading…" : emptyText}</EmptyNote>
-      )}
+      {series.length === 0 &&
+        (error != null ? (
+          <EmptyNote error={error} />
+        ) : (
+          <EmptyNote>{loading ? "Loading…" : emptyText}</EmptyNote>
+        ))}
     </Panel>
   );
 }

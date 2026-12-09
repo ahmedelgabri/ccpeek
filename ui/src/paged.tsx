@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 // usePagedList is the offset-paged list every browse page runs on:
@@ -28,13 +28,18 @@ export function usePagedList<T>(
     () => (query.data?.pages ?? []).flatMap((p) => p ?? []),
     [query.data],
   );
+  const { fetchNextPage: rawFetchNextPage } = query;
+  const fetchNextPage = useCallback(
+    () => void rawFetchNextPage(),
+    [rawFetchNextPage],
+  );
   return {
     rows,
     isLoading: query.isLoading,
     error: query.error,
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
-    fetchNextPage: () => void query.fetchNextPage(),
+    fetchNextPage,
   };
 }
 
@@ -52,6 +57,7 @@ export function LoadMore({
   if (!hasNextPage) return null;
   return (
     <button
+      type="button"
       onClick={onLoadMore}
       disabled={isFetchingNextPage}
       className="mt-4 w-full rounded-md border border-edge bg-surface-1 py-2 font-mono text-xs text-ink-dim hover:text-ink disabled:opacity-50"

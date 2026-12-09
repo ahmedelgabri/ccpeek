@@ -216,13 +216,29 @@ export function GhostButton({
 
 export function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+    },
+    [],
+  );
   return (
     <button
       type="button"
       onClick={() => {
-        void navigator.clipboard.writeText(text);
-        setDone(true);
-        setTimeout(() => setDone(false), 1200);
+        if (!navigator.clipboard?.writeText) return;
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            setDone(true);
+            if (timer.current !== undefined) window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => {
+              timer.current = undefined;
+              setDone(false);
+            }, 1200);
+          })
+          .catch(() => {});
       }}
       className="shrink-0 rounded border border-edge px-1.5 py-0.5 font-mono text-micro text-ink-faint transition-colors hover:border-edge-strong hover:text-ink"
       title="Copy to clipboard"
@@ -944,10 +960,10 @@ export function DateRange({
   until: string;
   onRange: (since: string, until: string) => void;
 }) {
-  const [custom, setCustom] = useState(
-    () => Boolean(since || until) && activePreset(since, until) === null,
-  );
   const active = activePreset(since, until);
+  const isCustomRange = Boolean(since || until) && active === null;
+  const [customOpen, setCustomOpen] = useState(isCustomRange);
+  const showCustom = customOpen || isCustomRange;
   const dateCls =
     "rounded-md border border-edge bg-surface-1 px-2 py-1.5 font-mono text-xs text-ink-dim focus:text-ink";
   return (
@@ -958,7 +974,7 @@ export function DateRange({
         className="inline-flex rounded-md border border-edge font-mono text-xs"
       >
         {PRESETS.map((p) => {
-          const on = !custom && active === p.label;
+          const on = !showCustom && active === p.label;
           return (
             <button
               key={p.label}
@@ -966,7 +982,7 @@ export function DateRange({
               role="radio"
               aria-checked={on}
               onClick={() => {
-                setCustom(false);
+                setCustomOpen(false);
                 const [s, u] = presetRange(p.days);
                 onRange(s, u);
               }}
@@ -983,11 +999,18 @@ export function DateRange({
         <button
           type="button"
           role="radio"
-          aria-checked={custom}
-          onClick={() => setCustom((v) => !v)}
+          aria-checked={showCustom}
+          onClick={() => {
+            if (isCustomRange) {
+              setCustomOpen(false);
+              onRange("", "");
+            } else {
+              setCustomOpen((v) => !v);
+            }
+          }}
           title="Custom date range"
           className={`rounded-r-md border-l border-edge px-2 py-1.5 transition-colors ${
-            custom
+            showCustom
               ? "bg-surface-2 text-ink"
               : "text-ink-dim hover:bg-surface-2/40 hover:text-ink"
           }`}
@@ -995,7 +1018,7 @@ export function DateRange({
           ⋯
         </button>
       </div>
-      {custom && (
+      {showCustom && (
         <>
           <input
             type="date"

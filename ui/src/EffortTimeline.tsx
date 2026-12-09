@@ -40,7 +40,7 @@ const fmtRequests = (v: number) => `${fmtCount(v)} requests`;
 // at, with the same zoom, range-select, and CSV export. The By level
 // table beside it is the accessible view.
 export function EffortTimeline(f: InsightFilters) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["effort", "day", f],
     queryFn: () => api.effort({ ...f, group: "day" }),
     placeholderData: (prev) => prev,
@@ -65,6 +65,7 @@ export function EffortTimeline(f: InsightFilters) {
       label="Requests per day by level"
       series={series}
       loading={isLoading}
+      error={error}
       emptyText="No model requests in this range."
       ariaLabel="Model requests per day stacked by effort level; drag across the plot to zoom into a time range; the By level table below holds the totals"
       colorOf={levelColor}
