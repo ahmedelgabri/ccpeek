@@ -68,9 +68,9 @@ func TestFormatCommands(t *testing.T) {
 		var buf bytes.Buffer
 		_ = formatCommands(&buf, multiCmds, "zsh")
 		out := buf.String()
-		// Non-empty continuation lines end with \\
-		if !strings.Contains(out, "\\\\\n") {
-			t.Error("zsh format should escape non-empty continuation lines with double backslash")
+		want := ": 1736937000:0;git log --shortstat |\\\nawk '/^ [0-9]/ { f += $1 }'\\\nEND\n"
+		if out != want {
+			t.Errorf("got %q, want %q", out, want)
 		}
 	})
 
@@ -81,12 +81,23 @@ func TestFormatCommands(t *testing.T) {
 		var buf bytes.Buffer
 		_ = formatCommands(&buf, multiCmds, "zsh")
 		out := buf.String()
-		// "echo hello" (non-empty) → ends with \\
-		// "" (empty) → ends with \
-		// "echo world" → last line, no continuation
-		want := ": 1736937000:0;echo hello\\\\\n\\\necho world\n"
+		// Every embedded newline is escaped with a single backslash (zsh savehistfile format).
+		want := ": 1736937000:0;echo hello\\\n\\\necho world\n"
 		if out != want {
 			t.Errorf("got %q, want %q", out, want)
+		}
+	})
+
+	t.Run("zsh_trailing_backslash", func(t *testing.T) {
+		cmds := []CommandEntry{
+			{Command: `echo foo\`, Timestamp: "2025-01-15T10:30:00Z"},
+			{Command: `echo bar\\`, Timestamp: "2025-01-15T10:30:01Z"},
+		}
+		var buf bytes.Buffer
+		_ = formatCommands(&buf, cmds, "zsh")
+		want := ": 1736937000:0;echo foo\\ \n: 1736937001:0;echo bar\\\\ \n"
+		if buf.String() != want {
+			t.Errorf("got %q, want %q", buf.String(), want)
 		}
 	})
 

@@ -68,23 +68,21 @@ func escapeFishCommand(s string) string {
 	return strings.ReplaceAll(s, "\n", `\n`)
 }
 
+// escapeZshMultiline formats a command for zsh's EXTENDED_HISTORY file.
+// Zsh's savehistfile/readhistline escapes embedded newlines with a single
+// trailing backslash (`\<LF>`). A command ending with a literal backslash
+// gets a trailing space so zsh does not treat the entry's terminating
+// newline as a continuation into the next history record.
 func escapeZshMultiline(s string) string {
-	if !strings.Contains(s, "\n") {
-		return s
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "")
+	if strings.Contains(s, "\n") {
+		s = strings.ReplaceAll(s, "\n", "\\\n")
 	}
-	lines := strings.Split(s, "\n")
-	var b strings.Builder
-	for i, line := range lines {
-		b.WriteString(line)
-		if i < len(lines)-1 {
-			if line == "" {
-				b.WriteString("\\\n")
-			} else {
-				b.WriteString("\\\\\n")
-			}
-		}
+	if strings.HasSuffix(s, `\`) {
+		s += " "
 	}
-	return b.String()
+	return s
 }
 
 func parseTimestampUnix(ts string) int64 {
