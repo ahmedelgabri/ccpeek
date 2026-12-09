@@ -8,6 +8,7 @@
 package pi
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -358,7 +359,7 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(strings.TrimSpace(string(line))) == 0 {
+		if len(bytes.TrimSpace(line)) == 0 {
 			return nil
 		}
 		var e entry

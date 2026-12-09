@@ -1275,3 +1275,57 @@ func TestSyncHotWatchesAddsAndRemoves(t *testing.T) {
 		t.Errorf("watcher holds %d watches, want 1: %v", len(list), list)
 	}
 }
+
+func TestLateSubagentMetaTriggersFullReparse(t *testing.T) {
+	runner, store := newRunner(t)
+	root := filepath.Join(t.TempDir(), "claude-code")
+	parentID := "11111111-aaaa-bbbb-cccc-111111111111"
+	subDir := filepath.Join(root, "projects", "proj", parentID, "subagents")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parentPath := filepath.Join(root, "projects", "proj", parentID+".jsonl")
+	subPath := filepath.Join(subDir, "agent-abc123.jsonl")
+	metaPath := filepath.Join(subDir, "agent-abc123.meta.json")
+	line := `{"type":"user","sessionId":"` + parentID + `","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"initial prompt"}}` + "\n"
+	if err := os.WriteFile(parentPath, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(subPath, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := fixtureOptions(t)
+	opts.ConfigRoots = map[canon.AgentSlug][]string{claude.Slug: {root}}
+
+	if _, err := runner.Run(context.Background(), opts); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+
+	// Late .meta.json arrives after the transcript was already indexed with a cursor.
+	meta := `{"agentType":"Explore","description":"Find query plans","toolUseId":"toolu_1"}`
+	if err := os.WriteFile(metaPath, []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := runner.Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	if report.FilesChanged != 1 {
+		t.Fatalf("FilesChanged = %d, want 1", report.FilesChanged)
+	}
+
+	var title, evidence string
+	if err := store.ReadDB().QueryRowContext(context.Background(), `
+		SELECT s.title, sr.evidence_json
+		FROM sessions s
+		JOIN session_relations sr ON sr.from_session_id = s.id
+		WHERE s.external_id = 'agent-abc123' AND sr.kind = 'subagent_of'`).Scan(&title, &evidence); err != nil {
+		t.Fatalf("querying subagent: %v", err)
+	}
+	if title != "Find query plans" {
+		t.Errorf("title = %q, want %q", title, "Find query plans")
+	}
+	if !strings.Contains(evidence, `"agentType":"Explore"`) {
+		t.Errorf("evidence = %q, want agentType Explore", evidence)
+	}
+}

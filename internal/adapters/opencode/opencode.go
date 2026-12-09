@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ahmedelgabri/ccpeek/internal/agent"
@@ -21,9 +23,17 @@ import (
 
 const Slug = canon.AgentSlug("opencode")
 
-type Adapter struct{}
+type cachedDB struct {
+	sig string
+	ids []string
+}
 
-func New() *Adapter                    { return &Adapter{} }
+type Adapter struct {
+	mu      sync.Mutex
+	dbCache map[string]cachedDB
+}
+
+func New() *Adapter                    { return &Adapter{dbCache: map[string]cachedDB{}} }
 func (*Adapter) Slug() canon.AgentSlug { return Slug }
 func (*Adapter) ParseVersion() int     { return 4 } // v4: reasoning parts as thinking text
 func (*Adapter) RootSpec() agent.RootSpec {
@@ -33,7 +43,7 @@ func (*Adapter) RootSpec() agent.RootSpec {
 // Databases with the required schema take precedence over leftover JSON from
 // migration. Legacy sessions absent from those databases are still discovered
 // and retained.
-func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRef, error) {
+func (a *Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRef, error) {
 	var refs []agent.SourceRef
 	var issues []canon.Issue
 	warn := func(path string, err error) {
@@ -49,15 +59,20 @@ func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRe
 		return refs, nil
 	}
 	migrated := map[string]bool{}
-	databases, err := filepath.Glob(filepath.Join(root.Path, "opencode*.db"))
-	if err != nil {
-		return nil, err
+	var databases []string
+	if rootEntries, err := os.ReadDir(root.Path); err == nil {
+		for _, e := range rootEntries {
+			if !e.IsDir() && strings.HasPrefix(e.Name(), "opencode") && strings.HasSuffix(e.Name(), ".db") {
+				databases = append(databases, filepath.Join(root.Path, e.Name()))
+			}
+		}
+		sort.Strings(databases)
 	}
 	for _, path := range databases {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		ids, err := databaseSessionIDs(ctx, path)
+		ids, err := a.cachedDatabaseSessionIDs(ctx, path)
 		if err != nil {
 			warn(path, err)
 			continue
@@ -94,7 +109,7 @@ func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRe
 				continue
 			}
 			id := strings.TrimSuffix(f.Name(), ".json")
-			if migrated[id] {
+			if !isSafeID(id) || migrated[id] {
 				continue
 			}
 			msgDir := filepath.Join(root.Path, "storage", "message", id)
@@ -106,13 +121,54 @@ func (*Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.SourceRe
 			}
 			for _, msg := range msgs {
 				if !msg.IsDir() && strings.HasSuffix(msg.Name(), ".json") {
-					companions = append(companions, filepath.Join(root.Path, "storage", "part", strings.TrimSuffix(msg.Name(), ".json")))
+					msgID := strings.TrimSuffix(msg.Name(), ".json")
+					if isSafeID(msgID) {
+						companions = append(companions, filepath.Join(root.Path, "storage", "part", msgID))
+					}
 				}
 			}
 			refs = append(refs, agent.SourceRef{Root: root, Path: filepath.Join(sessionDir, dir.Name(), f.Name()), Kind: agent.SourceFile, CompanionPaths: companions})
 		}
 	}
 	return finish()
+}
+
+func isSafeID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
+}
+
+func statDBSig(path string) string {
+	var b strings.Builder
+	for _, p := range []string{path, path + "-wal"} {
+		if fi, err := os.Stat(p); err == nil {
+			fmt.Fprintf(&b, "%d:%d;", fi.Size(), fi.ModTime().UnixNano())
+		} else {
+			b.WriteString("absent;")
+		}
+	}
+	return b.String()
+}
+
+func (a *Adapter) cachedDatabaseSessionIDs(ctx context.Context, path string) ([]string, error) {
+	sig := statDBSig(path)
+	a.mu.Lock()
+	if c, ok := a.dbCache[path]; ok && c.sig == sig {
+		a.mu.Unlock()
+		return c.ids, nil
+	}
+	a.mu.Unlock()
+	ids, err := databaseSessionIDs(ctx, path)
+	a.mu.Lock()
+	if a.dbCache == nil {
+		a.dbCache = map[string]cachedDB{}
+	}
+	if err != nil {
+		delete(a.dbCache, path)
+	} else {
+		a.dbCache[path] = cachedDB{sig: sig, ids: ids}
+	}
+	a.mu.Unlock()
+	return ids, err
 }
 
 // Validate the parser's required schema and collect all IDs in one snapshot
@@ -216,7 +272,7 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("invalid session JSON %s: %w", src.Path, err)
 	}
-	if doc.ID == "" || doc.ID != strings.TrimSuffix(filepath.Base(src.Path), ".json") {
+	if !isSafeID(doc.ID) || doc.ID != strings.TrimSuffix(filepath.Base(src.Path), ".json") {
 		return fmt.Errorf("session id %q disagrees with filename %s", doc.ID, src.Path)
 	}
 	msgDir := filepath.Join(src.Root.Path, "storage", "message", doc.ID)
@@ -250,23 +306,27 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 			md.ID = strings.TrimSuffix(name.Name(), ".json")
 		}
 		// The filename, not an unchecked JSON id, selects a directory to read.
-		partDir := filepath.Join(src.Root.Path, "storage", "part", strings.TrimSuffix(name.Name(), ".json"))
-		parts, err := os.ReadDir(partDir)
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if len(parts) > 0 {
-			md.Parts = nil
-		}
-		for _, p := range parts {
-			if p.IsDir() || !strings.HasSuffix(p.Name(), ".json") {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(partDir, p.Name()))
-			if err != nil {
+		msgFileID := strings.TrimSuffix(name.Name(), ".json")
+		if isSafeID(msgFileID) {
+			partDir := filepath.Join(src.Root.Path, "storage", "part", msgFileID)
+			parts, err := os.ReadDir(partDir)
+			if err != nil && !os.IsNotExist(err) {
 				return err
 			}
-			md.Parts = append(md.Parts, json.RawMessage(data))
+			var loadedParts []json.RawMessage
+			for _, p := range parts {
+				if p.IsDir() || !strings.HasSuffix(p.Name(), ".json") {
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(partDir, p.Name()))
+				if err != nil {
+					return err
+				}
+				loadedParts = append(loadedParts, json.RawMessage(data))
+			}
+			if len(loadedParts) > 0 {
+				md.Parts = loadedParts
+			}
 		}
 		// Preserve unknown message fields; merge the native parts without losing
 		// raw provenance that a newer parser or the secret scanner may need.

@@ -29,8 +29,11 @@ func parseFixture(t *testing.T) *agenttest.Sink {
 	if len(refs) != 1 {
 		t.Fatalf("discovered %d sources, want 1", len(refs))
 	}
-	if len(refs[0].CompanionPaths) != 1 || filepath.Base(refs[0].CompanionPaths[0]) != "session_index.jsonl" {
-		t.Fatalf("rollout companions = %v, want session_index.jsonl", refs[0].CompanionPaths)
+	if refs[0].MetadataDigest != "title:profile-login-performance" {
+		t.Fatalf("rollout metadata digest = %q, want title:profile-login-performance", refs[0].MetadataDigest)
+	}
+	if len(refs[0].CompanionPaths) != 0 {
+		t.Fatalf("rollout companions = %v, want empty (shared index must not invalidate every rollout)", refs[0].CompanionPaths)
 	}
 	sink := &agenttest.Sink{}
 	if err := adapter.Parse(context.Background(), refs[0], sink); err != nil {
@@ -151,6 +154,7 @@ func TestArgvRendersAsACommandLine(t *testing.T) {
 	}{
 		{"shell wrapper unwrapped", `{"command":["bash","-lc","ls -la | wc -l"]}`, "ls -la | wc -l"},
 		{"sh -c too", `{"command":["sh","-c","echo hi"]}`, "echo hi"},
+		{"non-shell -c preserved", `{"command":["grep","-c","pattern"]}`, "grep -c pattern"},
 		{"plain argv joined", `{"command":["ls","-la"]}`, "ls -la"},
 		{"single element", `{"command":["pwd"]}`, "pwd"},
 		{"absent", `{}`, ""},

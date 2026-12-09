@@ -118,16 +118,37 @@ func subagentOf(root agent.Root, path string) (subagent, bool) {
 }
 
 // discoverSubagents lists the subagent transcripts under one session
-// directory.
+// directory using os.ReadDir rather than filepath.Glob so project directory
+// names containing glob metacharacters (e.g. Next.js `[id]` segments) never
+// silently drop subagents. Each transcript lists its sibling .meta.json in
+// CompanionPaths so late metadata writes trigger re-ingest.
 func discoverSubagents(root agent.Root, sessionDir string) []agent.SourceRef {
 	var refs []agent.SourceRef
-	for _, glob := range []string{
-		filepath.Join(sessionDir, "subagents", subagentPrefix+"*.jsonl"),
-		filepath.Join(sessionDir, "subagents", "workflows", "*", subagentPrefix+"*.jsonl"),
-	} {
-		matches, _ := filepath.Glob(glob)
-		for _, m := range matches {
-			refs = append(refs, agent.SourceRef{Root: root, Path: m, Kind: agent.SourceFile})
+	addDir := func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasPrefix(e.Name(), subagentPrefix) || !strings.HasSuffix(e.Name(), ".jsonl") {
+				continue
+			}
+			m := filepath.Join(dir, e.Name())
+			meta := strings.TrimSuffix(m, ".jsonl") + ".meta.json"
+			refs = append(refs, agent.SourceRef{
+				Root: root, Path: m, Kind: agent.SourceFile,
+				CompanionPaths: []string{meta},
+			})
+		}
+	}
+	subDir := filepath.Join(sessionDir, "subagents")
+	addDir(subDir)
+	wfDir := filepath.Join(subDir, "workflows")
+	if entries, err := os.ReadDir(wfDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				addDir(filepath.Join(wfDir, e.Name()))
+			}
 		}
 	}
 	return refs

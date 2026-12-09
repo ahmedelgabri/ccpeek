@@ -320,6 +320,7 @@ func (a *Adapter) parseSession(ctx context.Context, src agent.SourceRef, state a
 		firstForeignID         string
 		firstForeignLine       int
 		sawOwnID               bool
+		sawBranchUUID          bool
 	)
 	// Metadata lines (pull-request links) can precede the first message,
 	// when the session row does not exist yet; their events wait here.
@@ -341,19 +342,7 @@ func (a *Adapter) parseSession(ctx context.Context, src agent.SourceRef, state a
 		if err := sink.Session(sess); err != nil {
 			return err
 		}
-		if err := flushEvents(); err != nil {
-			return err
-		}
-		if !isSubagent || sub.parent() == "" {
-			return nil
-		}
-		return sink.SessionRelation(canon.SessionRelation{
-			Agent:          Slug,
-			FromExternalID: sess.ExternalID,
-			ToExternalID:   sub.parent(),
-			Kind:           canon.RelSubagentOf,
-			Evidence:       sub.evidence(),
-		})
+		return flushEvents()
 	}
 	messageCount, toolCount := 0, 0
 	// queueEvent anchors a metadata event after the last message so far.
@@ -445,12 +434,12 @@ func (a *Adapter) parseSession(ctx context.Context, src agent.SourceRef, state a
 		offset += int64(len(raw))
 		lineNo++
 
-		line := strings.TrimSpace(string(raw))
-		if line == "" {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
 			continue
 		}
 		var entry rawLine
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+		if err := json.Unmarshal(trimmed, &entry); err != nil {
 			if serr := sink.Issue(canon.Issue{
 				Agent: Slug, Severity: canon.SeverityWarn, Category: "parse",
 				SourcePath: src.Path, Line: lineNo,
@@ -504,8 +493,10 @@ func (a *Adapter) parseSession(ctx context.Context, src agent.SourceRef, state a
 			metadataChanged = setTitle(entry.AITitle, 2, false) || metadataChanged
 			continue
 		case "fork-context-ref":
-			if isSubagent {
+			if isSubagent && entry.ParentLastUUID != "" {
 				sub.branchUUID = entry.ParentLastUUID
+				sawBranchUUID = true
+				metadataChanged = true
 			}
 			continue
 		case "user", "assistant", "system":
@@ -638,6 +629,21 @@ func (a *Adapter) parseSession(ctx context.Context, src agent.SourceRef, state a
 	}
 	if err := flushEvents(); err != nil {
 		return state, err
+	}
+	// Emit RelSubagentOf after reading all lines so late fork-context-ref and
+	// legacy parent sessionId lines are captured. On tail parses, skip
+	// re-emitting unless fork-context-ref appeared in the tail, so a tail
+	// parse never overwrites a stored branchUuid with "".
+	if isSubagent && sub.parent() != "" && (!resuming || sawBranchUUID) {
+		if err := sink.SessionRelation(canon.SessionRelation{
+			Agent:          Slug,
+			FromExternalID: sess.ExternalID,
+			ToExternalID:   sub.parent(),
+			Kind:           canon.RelSubagentOf,
+			Evidence:       sub.evidence(),
+		}); err != nil {
+			return state, err
+		}
 	}
 	return newState, nil
 }

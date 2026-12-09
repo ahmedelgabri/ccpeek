@@ -93,36 +93,57 @@ func isSubagentPath(parts []string) bool {
 	return ok
 }
 
-// discoverSidecars extends Discover with the non-session sources.
+// discoverSidecars extends Discover with the non-session sources using
+// os.ReadDir instead of filepath.Glob so roots or workspace names containing
+// glob metacharacters (`[`, `]`, `*`, `?`) still discover all sidecars.
 func discoverSidecars(root agent.Root) []agent.SourceRef {
 	var refs []agent.SourceRef
-	addFiles := func(glob string, kind agent.SourceKind) {
-		matches, _ := filepath.Glob(filepath.Join(root.Path, glob))
-		for _, m := range matches {
-			if fi, err := os.Stat(m); err == nil && !fi.IsDir() {
-				refs = append(refs, agent.SourceRef{Root: root, Path: m, Kind: kind, HistorySnapshot: classify(root, m) == srcHistory})
-			}
+	addOneFile := func(p string) {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			refs = append(refs, agent.SourceRef{Root: root, Path: p, Kind: agent.SourceFile, HistorySnapshot: classify(root, p) == srcHistory})
 		}
 	}
-	addDirs := func(glob string) {
-		matches, _ := filepath.Glob(filepath.Join(root.Path, glob))
-		for _, m := range matches {
-			if fi, err := os.Stat(m); err == nil && fi.IsDir() {
-				refs = append(refs, agent.SourceRef{Root: root, Path: m, Kind: agent.SourceDir})
+	addFilesIn := func(dir, suffix string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if e.IsDir() || (suffix != "" && !strings.HasSuffix(e.Name(), suffix)) {
+				continue
+			}
+			addOneFile(filepath.Join(dir, e.Name()))
+		}
+	}
+	addDirsIn := func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				refs = append(refs, agent.SourceRef{Root: root, Path: p, Kind: agent.SourceDir})
 			}
 		}
 	}
 
-	addFiles("plans/*.md", agent.SourceFile)
-	addFiles("shell-snapshots/*.sh", agent.SourceFile)
-	addFiles("paste-cache/*.txt", agent.SourceFile)
-	addFiles("todos/*.json", agent.SourceFile)
-	addFiles("projects/*/memory/*.md", agent.SourceFile)
-	addFiles("usage-data/facets/*.json", agent.SourceFile)
-	addFiles("usage-data/report.html", agent.SourceFile)
-	addFiles("history.jsonl", agent.SourceFile)
-	addDirs("tasks/*")
-	addDirs("file-history/*")
+	addFilesIn(filepath.Join(root.Path, "plans"), ".md")
+	addFilesIn(filepath.Join(root.Path, "shell-snapshots"), ".sh")
+	addFilesIn(filepath.Join(root.Path, "paste-cache"), ".txt")
+	addFilesIn(filepath.Join(root.Path, "todos"), ".json")
+	if projDirs, err := os.ReadDir(filepath.Join(root.Path, "projects")); err == nil {
+		for _, pd := range projDirs {
+			if pd.IsDir() {
+				addFilesIn(filepath.Join(root.Path, "projects", pd.Name(), "memory"), ".md")
+			}
+		}
+	}
+	addFilesIn(filepath.Join(root.Path, "usage-data", "facets"), ".json")
+	addOneFile(filepath.Join(root.Path, "usage-data", "report.html"))
+	addOneFile(filepath.Join(root.Path, "history.jsonl"))
+	addDirsIn(filepath.Join(root.Path, "tasks"))
+	addDirsIn(filepath.Join(root.Path, "file-history"))
 	return refs
 }
 

@@ -10,6 +10,7 @@
 package codex
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -86,11 +87,17 @@ func (a *Adapter) Discover(ctx context.Context, root agent.Root) ([]agent.Source
 			return cerr
 		}
 		if !d.IsDir() && strings.HasSuffix(d.Name(), ".jsonl") {
-			// The index is one shared sidecar, so any rename invalidates every
-			// rollout. That favors correct titles over selective reparse complexity.
+			// Fold only THIS rollout's thread title into MetadataDigest instead
+			// of attaching the shared session_index.jsonl as a CompanionPath, so
+			// starting or renaming one Codex thread does not re-hash, re-parse,
+			// and re-scan every historical rollout.
+			var digest string
+			if title := lookupRolloutTitle(d.Name(), names); title != "" {
+				digest = "title:" + title
+			}
 			refs = append(refs, agent.SourceRef{
 				Root: root, Path: path, Kind: agent.SourceFile,
-				CompanionPaths: []string{indexPath},
+				MetadataDigest: digest,
 			})
 		}
 		return nil
@@ -137,6 +144,29 @@ func (a *Adapter) threadName(root, sessionID string) string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.threadNames[root][sessionID]
+}
+
+// lookupRolloutTitle finds the session_index.jsonl title matching a rollout
+// filename ("rollout-<timestamp>-<uuid>.jsonl" or "rollout-<id>.jsonl").
+func lookupRolloutTitle(filename string, names map[string]string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	stem := strings.TrimSuffix(filename, ".jsonl")
+	if t, ok := names[stem]; ok {
+		return t
+	}
+	// Check suffixes after each '-' separator left-to-right so longer IDs
+	// (such as "rollout-<id>" or hyphenated UUIDs) match deterministically in
+	// O(len(stem)) without scanning the entire names map.
+	for i := 0; i < len(stem); i++ {
+		if stem[i] == '-' {
+			if t, ok := names[stem[i+1:]]; ok {
+				return t
+			}
+		}
+	}
+	return ""
 }
 
 type rolloutLine struct {
@@ -319,7 +349,7 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(strings.TrimSpace(string(raw))) == 0 {
+		if len(bytes.TrimSpace(raw)) == 0 {
 			return nil
 		}
 		var line rolloutLine
@@ -633,10 +663,14 @@ func perTurnUsage(info tokenCountInfo, st *tokenState) *tokenUsage {
 	cur := info.Total
 	p := st.total
 	st.total = cur
-	if p == nil || cur.TotalTokens < p.TotalTokens {
+	if p == nil || cur.TotalTokens < p.TotalTokens ||
+		cur.InputTokens < p.InputTokens || cur.OutputTokens < p.OutputTokens ||
+		cur.CachedInputTokens < p.CachedInputTokens ||
+		cur.CacheWriteInputTokens < p.CacheWriteInputTokens ||
+		cur.ReasoningOutputTokens < p.ReasoningOutputTokens {
 		return cur
 	}
-	return &tokenUsage{
+	delta := &tokenUsage{
 		InputTokens:           cur.InputTokens - p.InputTokens,
 		CachedInputTokens:     cur.CachedInputTokens - p.CachedInputTokens,
 		CacheWriteInputTokens: cur.CacheWriteInputTokens - p.CacheWriteInputTokens,
@@ -644,6 +678,10 @@ func perTurnUsage(info tokenCountInfo, st *tokenState) *tokenUsage {
 		ReasoningOutputTokens: cur.ReasoningOutputTokens - p.ReasoningOutputTokens,
 		TotalTokens:           cur.TotalTokens - p.TotalTokens,
 	}
+	if *delta == (tokenUsage{}) {
+		return nil
+	}
+	return delta
 }
 
 // sameUsage compares two optional payloads, treating "both absent" as
@@ -754,10 +792,18 @@ func (a codexToolArgs) command() string {
 	if json.Unmarshal(a.Command, &argv) != nil {
 		return ""
 	}
-	if len(argv) == 3 && strings.HasPrefix(argv[1], "-") && strings.Contains(argv[1], "c") {
+	if len(argv) == 3 && isShellBinary(argv[0]) && strings.HasPrefix(argv[1], "-") && strings.Contains(argv[1], "c") {
 		return argv[2]
 	}
 	return strings.Join(argv, " ")
+}
+
+func isShellBinary(exe string) bool {
+	switch filepath.Base(exe) {
+	case "sh", "bash", "zsh", "fish", "dash", "ksh", "ash", "mksh":
+		return true
+	}
+	return false
 }
 
 // argumentsJSON keeps the function-call arguments as raw JSON; Codex

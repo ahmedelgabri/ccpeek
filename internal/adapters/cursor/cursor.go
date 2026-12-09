@@ -223,6 +223,9 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 	sort.Slice(msgs, func(i, j int) bool { return lessBlobID(msgs[i].id, msgs[j].id) })
 
 	for _, b := range msgs {
+		if b.msg.Timestamp <= 0 {
+			continue
+		}
 		ts := time.UnixMilli(b.msg.Timestamp).UTC()
 		if sess.CreatedAt.IsZero() {
 			sess.CreatedAt = ts
@@ -246,13 +249,17 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 		return err
 	}
 	for seq, b := range msgs {
+		var createdAt time.Time
+		if b.msg.Timestamp > 0 {
+			createdAt = time.UnixMilli(b.msg.Timestamp).UTC()
+		}
 		msg := canon.Message{
 			SessionExternalID: sessionID,
 			Seq:               seq,
 			ExternalID:        b.id,
 			Role:              canon.Role(b.msg.Role),
 			Kind:              canon.KindMessage,
-			CreatedAt:         time.UnixMilli(b.msg.Timestamp).UTC(),
+			CreatedAt:         createdAt,
 			Model:             b.msg.Model,
 			CWD:               sess.CWD,
 			Content:           json.RawMessage(b.raw),
@@ -283,6 +290,9 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 func lessBlobID(a, b string) bool {
 	na, erra := strconv.ParseInt(a, 10, 64)
 	nb, errb := strconv.ParseInt(b, 10, 64)
+	if (erra == nil) != (errb == nil) {
+		return erra == nil
+	}
 	if erra == nil && errb == nil {
 		if na != nb {
 			return na < nb
