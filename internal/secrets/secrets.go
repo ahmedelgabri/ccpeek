@@ -111,7 +111,7 @@ var rulesFingerprint = sync.OnceValue(func() string {
 // each switch between those binaries re-scanned the whole archive.
 func fingerprintFor(deps []*debug.Module) string {
 	h := sha256.New()
-	fmt.Fprint(h, "scan-v4-one-unescaped-text-per-message-without-media-and-signatures\n", config.DefaultConfig)
+	fmt.Fprint(h, "scan-v5-unescaped-tools-and-artifacts-scoped-opaque\n", config.DefaultConfig)
 	for _, dep := range deps {
 		if dep.Path == "github.com/zricethezav/gitleaks/v8" {
 			fmt.Fprint(h, dep.Version)
@@ -595,67 +595,98 @@ func (sc *Scanner) scanArtifacts(ctx context.Context, state map[string]*scanEnti
 // writer connection.
 func (sc *Scanner) scanArtifactPage(ctx context.Context, page []artifactRef, scanned *atomic.Int64) error {
 	byID := make(map[int64]artifactRef, len(page))
-	ids := make([]any, 0, len(page))
 	for _, r := range page {
 		byID[r.id] = r
-		ids = append(ids, r.id)
 	}
-	rows, err := sc.store.ReadDB().QueryContext(ctx,
-		`SELECT id, content, metadata_json, content_hash FROM artifacts WHERE id IN (?`+
-			strings.Repeat(",?", len(ids)-1)+`)`, ids...)
-	if err != nil {
-		return fmt.Errorf("reading artifacts: %w", err)
-	}
-	defer rows.Close()
 
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(sc.workers)
-	for rows.Next() {
-		if err := gctx.Err(); err != nil {
-			break
+	type loadedArtifact struct {
+		ref      artifactRef
+		content  string
+		metadata string
+	}
+
+	// Fetch in byte-budgeted batches and close each cursor BEFORE calling
+	// saveFindings (which writes on DB()). On :memory: stores ReadDB == DB
+	// with MaxOpenConns(1), so holding rows open across worker writes deadlocks.
+	for len(byID) > 0 {
+		ids := make([]any, 0, len(byID))
+		for id := range byID {
+			ids = append(ids, id)
 		}
-		var id int64
-		var content, metadata, hash string
-		if err := rows.Scan(&id, &content, &metadata, &hash); err != nil {
-			_ = g.Wait()
-			return err
+		rows, err := sc.store.ReadDB().QueryContext(ctx,
+			`SELECT id, content, metadata_json, content_hash FROM artifacts WHERE id IN (?`+
+				strings.Repeat(",?", len(ids)-1)+`) ORDER BY id`, ids...)
+		if err != nil {
+			return fmt.Errorf("reading artifacts: %w", err)
 		}
-		ref, ok := byID[id]
-		if !ok { // deleted between listing and fetch
-			continue
-		}
-		// The hash saved is the one read with the content, not the
-		// listing's: ingest may have rewritten the artifact in between.
-		ref.hash = sc.fingerprint + ":" + hash
-		text := content
-		if len(metadata) > 2 { // structured children (todos, versions) live here
-			text += "\n" + metadata
-		}
-		// g.Go blocks once every worker slot is busy, which back-pressures
-		// this cursor: at most one artifact's text per worker is live at a
-		// time, the same memory bound the per-row fetch gave.
-		g.Go(func() error {
-			findings := sc.detectArtifact(text, "artifact/"+ref.key)
-			if _, err := sc.saveFindings(gctx,
-				"artifact", "artifact/"+ref.key, "artifact", ref.key, ref.hash, 0,
-				findings, nil); err != nil {
+
+		var batch []loadedArtifact
+		batchBytes := 0
+		truncated := false
+		for rows.Next() {
+			var id int64
+			var content, metadata, hash string
+			if err := rows.Scan(&id, &content, &metadata, &hash); err != nil {
+				rows.Close()
 				return err
 			}
-			scanned.Add(1)
-			return nil
-		})
+			ref, ok := byID[id]
+			if !ok { // deleted between listing and fetch
+				continue
+			}
+			delete(byID, id)
+			// The hash saved is the one read with the content, not the
+			// listing's: ingest may have rewritten the artifact in between.
+			ref.hash = sc.fingerprint + ":" + hash
+			batch = append(batch, loadedArtifact{ref: ref, content: content, metadata: metadata})
+			batchBytes += len(content) + len(metadata)
+			if batchBytes >= scanBatchBytes {
+				truncated = true
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		if len(batch) == 0 {
+			break
+		}
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(sc.workers)
+		for _, item := range batch {
+			g.Go(func() error {
+				findings := sc.detectArtifact(item.content, item.metadata, "artifact/"+item.ref.key)
+				if _, err := sc.saveFindings(gctx,
+					"artifact", "artifact/"+item.ref.key, "artifact", item.ref.key, item.ref.hash, 0,
+					findings, nil); err != nil {
+					return err
+				}
+				scanned.Add(1)
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
+			return err
+		}
+		if !truncated {
+			break
+		}
 	}
-	if err := rows.Err(); err != nil {
-		_ = g.Wait()
-		return err
-	}
-	return g.Wait()
+	return nil
 }
 
-// detectArtifact runs the detector over one artifact's text.
-func (sc *Scanner) detectArtifact(text, naturalKey string) []Finding {
+// detectArtifact runs the detector over one artifact's content and unescaped
+// metadata_json. Structured artifacts (todos, tasks, usage facets) derive
+// content from metadata_json, so secrets already found in content are not
+// reported a second time from metadata.
+func (sc *Scanner) detectArtifact(content, metadata, naturalKey string) []Finding {
 	var findings []Finding
-	for _, m := range sc.detector.DetectString(stripMedia(text)) {
+	seen := map[string]bool{}
+	for _, m := range sc.detector.DetectString(stripMedia(content)) {
+		seen[m.RuleID+"\x00"+m.Secret] = true
 		findings = append(findings, Finding{
 			RuleID:        m.RuleID,
 			Description:   m.Description,
@@ -664,6 +695,30 @@ func (sc *Scanner) detectArtifact(text, naturalKey string) []Finding {
 			MatchRedacted: redact(m.Secret),
 			Line:          m.StartLine,
 		})
+	}
+	if len(metadata) > 2 {
+		metaText := metadata
+		if unescaped, ok := unescapeJSONText(metadata); ok {
+			metaText = unescaped
+		} else {
+			metaText = stripMedia(metadata)
+		}
+		lineOffset := strings.Count(content, "\n") + 1
+		for _, m := range sc.detector.DetectString(metaText) {
+			k := m.RuleID + "\x00" + m.Secret
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			findings = append(findings, Finding{
+				RuleID:        m.RuleID,
+				Description:   m.Description,
+				EntityType:    "artifact",
+				NaturalKey:    naturalKey,
+				MatchRedacted: redact(m.Secret),
+				Line:          lineOffset + m.StartLine,
+			})
+		}
 	}
 	return findings
 }
@@ -732,40 +787,51 @@ func (sc *Scanner) saveFindings(ctx context.Context, findingType, naturalKey, st
 // longer holds (pruned sessions, deleted artifacts), mirroring what the
 // old full re-scan achieved by rebuilding findings from scratch.
 func (sc *Scanner) dropVanished(ctx context.Context, state map[string]*scanEntity) (int, error) {
-	dropped := 0
+	type target struct {
+		typ, entityKey, findingType, naturalKey string
+	}
+	var targets []target
 	for key, st := range state {
 		if st.seen {
 			continue
 		}
 		typ, entityKey, _ := strings.Cut(key, "\x00")
-		// Finding keys are the agent-qualified entity key under the
-		// entity-type prefix.
 		findingType, naturalKey := "artifact", "artifact/"+entityKey
 		if typ == "session" {
 			findingType, naturalKey = "message", "message/"+entityKey
 		}
-		tx, err := sc.store.DB().BeginTx(ctx, nil)
-		if err != nil {
-			return dropped, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ?`,
-			findingType, naturalKey); err != nil {
-			tx.Rollback()
-			return dropped, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM scan_state WHERE entity_type = ? AND entity_key = ?`,
-			typ, entityKey); err != nil {
-			tx.Rollback()
-			return dropped, err
-		}
-		if err := tx.Commit(); err != nil {
-			return dropped, err
-		}
-		dropped++
+		targets = append(targets, target{typ, entityKey, findingType, naturalKey})
 	}
-	return dropped, nil
+	if len(targets) == 0 {
+		return 0, nil
+	}
+	tx, err := sc.store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	delFindings, err := tx.PrepareContext(ctx, `DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ?`)
+	if err != nil {
+		return 0, err
+	}
+	defer delFindings.Close()
+	delState, err := tx.PrepareContext(ctx, `DELETE FROM scan_state WHERE entity_type = ? AND entity_key = ?`)
+	if err != nil {
+		return 0, err
+	}
+	defer delState.Close()
+	for _, t := range targets {
+		if _, err := delFindings.ExecContext(ctx, t.findingType, t.naturalKey); err != nil {
+			return 0, err
+		}
+		if _, err := delState.ExecContext(ctx, t.typ, t.entityKey); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(targets), nil
 }
 
 // allFindings returns the stored findings with ignore flags resolved
@@ -834,8 +900,12 @@ func wildcardKey(f Finding) string {
 // as U+FFFD.
 func redact(secret string) string {
 	runes := []rune(secret)
-	if len(runes) <= 8 {
+	switch {
+	case len(runes) <= 12:
 		return "****"
+	case len(runes) <= 16:
+		return string(runes[:2]) + "…" + string(runes[len(runes)-2:])
+	default:
+		return string(runes[:4]) + "…" + string(runes[len(runes)-2:])
 	}
-	return string(runes[:4]) + "…" + string(runes[len(runes)-2:])
 }

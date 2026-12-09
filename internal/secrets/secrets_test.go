@@ -436,11 +436,12 @@ func TestRedactIsRuneSafe(t *testing.T) {
 		{"", "****"},
 		{"short", "****"},
 		{"12345678", "****"},
-		{"123456789", "1234…89"},
+		{"123456789012", "****"},
+		{"1234567890123", "12…23"},
 		{"AKIAIOSFODNN7EXAMPLE", "AKIA…LE"},
 		// Multi-byte at both cut points.
-		{"日本語のとても長い秘密です", "日本語の…です"},
-		{"🎉🎊🎈🎁🎂🍰🧁🍭🍬", "🎉🎊🎈🎁…🍭🍬"},
+		{"日本語のとても長い秘密です", "日本…です"},
+		{"🎉🎊🎈🎁🎂🍰🧁🍭🍬🍫🍩🍪🍦🍧🍨🍮🍭", "🎉🎊🎈🎁…🍮🍭"},
 	}
 	for _, tc := range cases {
 		got := redact(tc.in)
@@ -773,5 +774,68 @@ func TestToolResultSecretIsReportedOnce(t *testing.T) {
 	}
 	if len(findings) != 1 || findings[0].Line != 2 {
 		t.Fatalf("findings = %+v, want one, at message 2", findings)
+	}
+}
+
+func TestScanUnescapesToolInputAndArtifactMetadataAndDedupes(t *testing.T) {
+	ctx := context.Background()
+	store, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+
+	token := "xoxb-7777888899" + "00-1111222233" + "44-AbCdEfGhIjKlMnOpQrStUvWx"
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := w.UpsertSession(canon.Session{Agent: "codex", ExternalID: "s1"}, "h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// JSON-escaped multiline content inside input_json.
+	if err := w.InsertToolCall(id, canon.ToolCall{
+		Seq: 0, MessageSeq: 1, Name: "write", ExternalID: "c1",
+		Input: []byte(`{"content":"line1\nSLACK_TOKEN=` + token + `\nline3"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Structured artifact where content mirrors metadata_json: secret must be reported once.
+	if _, err := w.UpsertArtifact(canon.Artifact{
+		Agent:    "claude-code",
+		Kind:     canon.ArtifactTodoList,
+		Name:     "todos.json",
+		Content:  "Rotate " + token + "\n",
+		Metadata: []byte(`{"items":[{"content":"Rotate ` + token + `"}]}`),
+	}, "ah1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	sc, err := New(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, report, err := sc.Run(ctx)
+	if err != nil {
+		t.Fatalf("Run on :memory: store: %v", err)
+	}
+	if report.ArtifactsScanned != 1 {
+		t.Fatalf("ArtifactsScanned = %d, want 1", report.ArtifactsScanned)
+	}
+	var toolHits, artHits int
+	for _, f := range findings {
+		if f.EntityType == "message" {
+			toolHits++
+		}
+		if f.EntityType == "artifact" {
+			artHits++
+		}
+	}
+	if toolHits != 1 || artHits != 1 {
+		t.Fatalf("toolHits=%d artHits=%d findings=%+v", toolHits, artHits, findings)
 	}
 }

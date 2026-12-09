@@ -54,6 +54,14 @@ func TestMessageTextReadsEveryStringOnce(t *testing.T) {
 	if messageText("not json "+token, "") != "not json "+token {
 		t.Error("content that is not JSON must be scanned as stored")
 	}
+	if got := messageText("12345 "+token, ""); !strings.Contains(got, token) {
+		t.Errorf("leading JSON token dropped trailing plaintext secret: %q", got)
+	}
+	multi := `{"content":[{"type":"text","text":"first line\nsecond line"},{"type":"text","text":"third line"}]}`
+	multiOut := messageText(multi, "first line\nsecond line\nthird line")
+	if strings.Count(multiOut, "third line") != 1 {
+		t.Errorf("multi-block extracted text was scanned twice: %q", multiOut)
+	}
 }
 
 func jsonString(s string) string {

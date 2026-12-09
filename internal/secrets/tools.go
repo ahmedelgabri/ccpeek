@@ -41,6 +41,9 @@ func (sc *Scanner) detectSessionTools(ctx context.Context, id int64, key string,
 				rows.Close()
 				return nil, err
 			}
+			if unescaped, ok := unescapeJSONText(input); ok {
+				input = unescaped
+			}
 			t.text = input + "\n" + result + "\n" + excerpt + "\n" + command
 			batch = append(batch, t)
 			batchBytes += len(t.text)

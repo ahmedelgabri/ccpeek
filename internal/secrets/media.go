@@ -15,8 +15,9 @@ var (
 	// Claude's image source and Pi's image block keep the payload under
 	// "data".
 	mediaData = regexp.MustCompile(`("data"\s*:\s*")[A-Za-z0-9+/=]{256,}"`)
-	// Codex, OpenCode and tool results use data: URIs.
-	mediaURI = regexp.MustCompile(`(data:[\w.+-]+/[\w.+-]+;base64,)[A-Za-z0-9+/=]{64,}`)
+	// Codex, OpenCode and tool results use data: URIs for binary media.
+	// Restrict to binary media prefixes so text/plain data URIs are still scanned.
+	mediaURI = regexp.MustCompile(`(data:(?:image|audio|video|font)/[\w.+-]+;base64,|data:application/(?:pdf|octet-stream);base64,)[A-Za-z0-9+/=]{64,}`)
 )
 
 // stripMedia returns s without base64 media payloads.
