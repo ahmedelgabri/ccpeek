@@ -5,6 +5,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,7 +65,7 @@ func registerLegacyRedirects(mux *http.ServeMux, spa http.Handler) {
 	// Every v1 project was Claude Code by definition.
 	sessionRedirect := func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r,
-			"/sessions/claude-code/"+r.PathValue("sessionId"),
+			"/sessions/claude-code/"+url.PathEscape(r.PathValue("sessionId")),
 			http.StatusMovedPermanently)
 	}
 	mux.HandleFunc("GET /projects/{dirName}/{sessionId}/{$}", sessionRedirect)
@@ -100,7 +102,10 @@ func registerLegacyRedirects(mux *http.ServeMux, spa http.Handler) {
 	// The /v2/ preview mount: send bookmarks to the same path at /.
 	mux.HandleFunc("GET /v2/", func(w http.ResponseWriter, r *http.Request) {
 		target := r.URL.Path[len("/v2"):]
-		if target == "" {
+		// Reject protocol-relative redirects ("//evil" or "/\evil", which
+		// browsers normalize to "//evil").
+		if target == "" || !strings.HasPrefix(target, "/") ||
+			(len(target) > 1 && (target[1] == '/' || target[1] == '\\')) {
 			target = "/"
 		}
 		if q := r.URL.RawQuery; q != "" {
@@ -128,6 +133,8 @@ func (r *statusRecorder) Flush() {
 	}
 }
 
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 // requestLog is the access log: colored status class + method + path +
 // duration (colors follow NO_COLOR / non-TTY via the shared color vars).
 func requestLog(next http.Handler) http.Handler {
@@ -148,7 +155,7 @@ func requestLog(next http.Handler) http.Handler {
 		log.Printf("%s%d%s %s%-4s%s %s %s%s%s",
 			statusColor, rec.status, colorReset,
 			colorBold, r.Method, colorReset,
-			r.URL.Path,
+			r.URL.EscapedPath(),
 			colorDim, time.Since(start).Round(time.Microsecond), colorReset)
 	})
 }

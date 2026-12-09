@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -262,7 +263,11 @@ func rejectUnknownParams(accepted []string, next http.HandlerFunc) http.HandlerF
 		// The collect-quote-sort-pluralize half is ops.UnknownNames /
 		// UnknownMessage, shared with the MCP server's identical rule; only
 		// the wording of what IS accepted and the 400 envelope are HTTP's.
-		values := r.URL.Query()
+		values, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			writeBadRequest(w, fmt.Errorf("%w: malformed query string: %v", query.ErrBadRequest, err))
+			return
+		}
 		if unknown := ops.UnknownNames(values, accepted); len(unknown) > 0 {
 			writeBadRequest(w, fmt.Errorf("%w: %s (%s)", query.ErrBadRequest,
 				ops.UnknownMessage("parameter", unknown), expected))
@@ -652,6 +657,10 @@ func (h *handlers) search(w http.ResponseWriter, r *http.Request) {
 func writeEnvelope(w http.ResponseWriter, status int, e ops.Envelope) {
 	e.Schema = ops.PayloadSchema
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(e)
 }

@@ -67,13 +67,14 @@ func handlerFrom(sub fs.FS, prefix string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if path != "" {
-			if _, err := fs.Stat(sub, path); err == nil {
+			if info, err := fs.Stat(sub, path); err == nil && !info.IsDir() {
 				fileServer.ServeHTTP(w, r)
 				return
 			}
 		}
-		r.URL.Path = "/"
-		fileServer.ServeHTTP(w, r)
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/"
+		fileServer.ServeHTTP(w, r2)
 	})
 
 	return http.StripPrefix(strings.TrimSuffix(prefix, "/"), fallback)

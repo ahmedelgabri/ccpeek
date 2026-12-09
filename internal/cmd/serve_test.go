@@ -72,6 +72,20 @@ func TestServeHandlerAllowsLoopback(t *testing.T) {
 	}
 }
 
+func TestLegacyRedirectsBlockOpenRedirect(t *testing.T) {
+	h := buildServeHandler(stubAPI())
+	for _, p := range []string{"/v2/%5cevil.com", `/v2/\evil.com`, "/v2//evil.com"} {
+		req := httptest.NewRequest("GET", "http://127.0.0.1:3000"+p, nil)
+		req.Host = "127.0.0.1:3000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		loc := rec.Header().Get("Location")
+		if strings.HasPrefix(loc, "//") || strings.HasPrefix(loc, `/\`) || strings.Contains(loc, "://") {
+			t.Errorf("%s redirected to %q", p, loc)
+		}
+	}
+}
+
 // The listener is bound before anything observable depends on the server
 // being up. --open used to launch the browser on the line before
 // ListenAndServe, so a fast browser could hit connection refused on the

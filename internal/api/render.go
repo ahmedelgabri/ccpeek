@@ -40,17 +40,41 @@ func (privateImages) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
 	})
 }
 
+// staticReportLimit bounds HTML DOM parsing per request. Stored artifacts
+// are capped at 1 MiB on ingest; anything larger falls back to escaped text.
+const staticReportLimit = 2 * 1024 * 1024
+
 // CSP does not prevent a document from navigating itself with meta refresh.
 // Strip active document elements as well as applying the response sandbox.
 // Drop noscript too: the parser treats its body as raw text, but a browser
 // with scripting disabled can interpret that text as active markup.
 func staticReport(content string) string {
+	if len(content) > staticReportLimit {
+		return "<pre>" + html.EscapeString(content) + "</pre>"
+	}
 	doc, err := nethtml.Parse(strings.NewReader(content))
 	if err != nil {
 		return html.EscapeString(content)
 	}
 	var clean func(*nethtml.Node)
 	clean = func(n *nethtml.Node) {
+		if n.Type == nethtml.ElementNode && len(n.Attr) > 0 {
+			kept := n.Attr[:0]
+			for _, a := range n.Attr {
+				key := strings.ToLower(a.Key)
+				if strings.HasPrefix(key, "on") {
+					continue
+				}
+				if key == "href" || key == "src" || key == "action" || key == "formaction" {
+					val := strings.ToLower(strings.TrimSpace(a.Val))
+					if strings.HasPrefix(val, "javascript:") || strings.HasPrefix(val, "vbscript:") {
+						continue
+					}
+				}
+				kept = append(kept, a)
+			}
+			n.Attr = kept
+		}
 		for child := n.FirstChild; child != nil; {
 			next := child.NextSibling
 			blocked := child.Type == nethtml.ElementNode && (child.Data == "meta" || child.Data == "noscript" || child.Data == "base" || child.Data == "script" || child.Data == "iframe" || child.Data == "object" || child.Data == "embed" || child.Data == "link")

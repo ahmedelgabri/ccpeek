@@ -297,8 +297,11 @@ func TestArtifactRawIsSandboxed(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("raw usage report = %d", rec.Code)
 	}
-	if csp := rec.Header().Get("Content-Security-Policy"); csp != "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" {
+	if csp := rec.Header().Get("Content-Security-Policy"); csp != "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'" {
 		t.Errorf("usage report CSP = %q, want network-restricted static sandbox", csp)
+	}
+	if corp := rec.Header().Get("Cross-Origin-Resource-Policy"); corp != "same-origin" {
+		t.Errorf("usage report CORP = %q, want same-origin", corp)
 	}
 }
 

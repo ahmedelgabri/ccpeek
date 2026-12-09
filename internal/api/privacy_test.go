@@ -20,8 +20,8 @@ func TestMarkdownImagesRequireExplicitNavigation(t *testing.T) {
 }
 
 func TestStaticReportRemovesNavigationAndActiveElements(t *testing.T) {
-	got := staticReport(`<meta http-equiv="refresh" content="0;url=https://example.invalid/leak"><script>fetch('https://example.invalid')</script><iframe src="https://example.invalid"></iframe><p>keep report</p>`)
-	if strings.Contains(got, "example.invalid") || !strings.Contains(got, "keep report") {
+	got := staticReport(`<meta http-equiv="refresh" content="0;url=https://example.invalid/leak"><script>fetch('https://example.invalid')</script><iframe src="https://example.invalid"></iframe><a href="javascript:alert(1)" onclick="alert(2)">keep report</a>`)
+	if strings.Contains(got, "example.invalid") || strings.Contains(got, "javascript:") || strings.Contains(got, "onclick") || !strings.Contains(got, "keep report") {
 		t.Fatal(got)
 	}
 }

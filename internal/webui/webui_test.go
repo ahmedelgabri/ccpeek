@@ -53,6 +53,13 @@ func TestBuiltUIServesIndexWithFallback(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/sessions/claude-code/abc", nil)
+	h.ServeHTTP(rec, req)
+	if req.URL.Path != "/sessions/claude-code/abc" {
+		t.Errorf("handler mutated caller request path to %q", req.URL.Path)
+	}
+
+	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/x.js", nil))
 	if rec.Code != 200 || rec.Body.String() != "js" {
 		t.Errorf("asset = %d %q", rec.Code, rec.Body.String())
