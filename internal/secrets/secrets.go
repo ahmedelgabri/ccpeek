@@ -342,41 +342,50 @@ func (sc *Scanner) scanSessions(ctx context.Context, state map[string]*scanEntit
 	// detector is safe to share across goroutines (gitleaks itself fans
 	// file scans out over one detector); writes serialize on the store's
 	// single writer connection.
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(sc.workers)
-	var scanned, fromTail, retried atomic.Int64
-	for _, s := range changed {
-		g.Go(func() error {
-			findings, err := sc.detectSessionMessages(gctx, s.id, "message/"+s.key, s.from)
-			if err != nil {
-				return err
-			}
-			if sc.beforeSave != nil {
-				sc.beforeSave(s.key)
-			}
-			saved, err := sc.saveFindings(gctx,
-				"message", "message/"+s.key, "session", s.key, s.hash, s.from,
-				findings, &listedSession{s.id, s.writes})
-			if err != nil {
-				return err
-			}
-			if !saved {
-				retried.Add(1)
+	const sessionSaveBatch = 32
+	var scanned, fromTail, retried int
+	for start := 0; start < len(changed); start += sessionSaveBatch {
+		chunk := changed[start:min(start+sessionSaveBatch, len(changed))]
+		writes := make([]findingWrite, len(chunk))
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(sc.workers)
+		for i, s := range chunk {
+			g.Go(func() error {
+				findings, err := sc.detectSessionMessages(gctx, s.id, "message/"+s.key, s.from)
+				if err != nil {
+					return err
+				}
+				if sc.beforeSave != nil {
+					sc.beforeSave(s.key)
+				}
+				writes[i] = findingWrite{
+					findingType:    "message",
+					naturalKey:     "message/" + s.key,
+					stateType:      "session",
+					stateEntityKey: s.key,
+					hash:           s.hash,
+					fromLine:       s.from,
+					findings:       findings,
+					session:        &listedSession{s.id, s.writes},
+					fromTail:       s.from > 0,
+				}
 				return nil
-			}
-			scanned.Add(1)
-			if s.from > 0 {
-				fromTail.Add(1)
-			}
-			return nil
-		})
+			})
+		}
+		if err := g.Wait(); err != nil {
+			return listed, err
+		}
+		nSaved, nTail, nRetried, err := sc.saveFindingsBatch(ctx, writes)
+		if err != nil {
+			return listed, err
+		}
+		scanned += nSaved
+		fromTail += nTail
+		retried += nRetried
 	}
-	if err := g.Wait(); err != nil {
-		return listed, err
-	}
-	report.SessionsScanned = int(scanned.Load())
-	report.SessionsFromTail = int(fromTail.Load())
-	report.SessionsRetried = int(retried.Load())
+	report.SessionsScanned = scanned
+	report.SessionsFromTail = fromTail
+	report.SessionsRetried = retried
 	return listed, nil
 }
 
@@ -506,6 +515,9 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 		for _, r := range batch {
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if len(r.content) < 8 && len(r.text) < 8 {
+				continue
 			}
 			for _, g := range sc.detector.DetectString(messageText(r.content, r.text)) {
 				seen[g.RuleID+"\x00"+g.Secret] = true
@@ -654,23 +666,31 @@ func (sc *Scanner) scanArtifactPage(ctx context.Context, page []artifactRef, sca
 		if len(batch) == 0 {
 			break
 		}
-		g, gctx := errgroup.WithContext(ctx)
+		writes := make([]findingWrite, len(batch))
+		g, _ := errgroup.WithContext(ctx)
 		g.SetLimit(sc.workers)
-		for _, item := range batch {
+		for i, item := range batch {
 			g.Go(func() error {
 				findings := sc.detectArtifact(item.content, item.metadata, "artifact/"+item.ref.key)
-				if _, err := sc.saveFindings(gctx,
-					"artifact", "artifact/"+item.ref.key, "artifact", item.ref.key, item.ref.hash, 0,
-					findings, nil); err != nil {
-					return err
+				writes[i] = findingWrite{
+					findingType:    "artifact",
+					naturalKey:     "artifact/" + item.ref.key,
+					stateType:      "artifact",
+					stateEntityKey: item.ref.key,
+					hash:           item.ref.hash,
+					findings:       findings,
 				}
-				scanned.Add(1)
 				return nil
 			})
 		}
 		if err := g.Wait(); err != nil {
 			return err
 		}
+		nSaved, _, _, err := sc.saveFindingsBatch(ctx, writes)
+		if err != nil {
+			return err
+		}
+		scanned.Add(int64(nSaved))
 		if !truncated {
 			break
 		}
@@ -685,16 +705,18 @@ func (sc *Scanner) scanArtifactPage(ctx context.Context, page []artifactRef, sca
 func (sc *Scanner) detectArtifact(content, metadata, naturalKey string) []Finding {
 	var findings []Finding
 	seen := map[string]bool{}
-	for _, m := range sc.detector.DetectString(stripMedia(content)) {
-		seen[m.RuleID+"\x00"+m.Secret] = true
-		findings = append(findings, Finding{
-			RuleID:        m.RuleID,
-			Description:   m.Description,
-			EntityType:    "artifact",
-			NaturalKey:    naturalKey,
-			MatchRedacted: redact(m.Secret),
-			Line:          m.StartLine,
-		})
+	if len(content) >= 8 {
+		for _, m := range sc.detector.DetectString(stripMedia(content)) {
+			seen[m.RuleID+"\x00"+m.Secret] = true
+			findings = append(findings, Finding{
+				RuleID:        m.RuleID,
+				Description:   m.Description,
+				EntityType:    "artifact",
+				NaturalKey:    naturalKey,
+				MatchRedacted: redact(m.Secret),
+				Line:          m.StartLine,
+			})
+		}
 	}
 	if len(metadata) > 2 {
 		metaText := metadata
@@ -729,58 +751,98 @@ type listedSession struct {
 	writes int64 // session_writes when listed
 }
 
-// saveFindings swaps one entity's findings from line fromLine on (0: all
-// of them) and records its scan state in a single short transaction, so a
-// killed scan never leaves an entity marked scanned without its findings
-// (or vice versa). Message findings carry the message seq as their line,
-// so a tail rescan keeps the findings before its first seq.
-//
-// For a session it saves nothing and returns false if the session was
-// written to since it was listed: its rows were read over several
-// snapshots, so the findings may not match any one version of it.
-// session_writes moves with every write to those rows, from any code path,
-// and never returns to an old value. The check and the save share one
-// write transaction, so no write can land between them.
-func (sc *Scanner) saveFindings(ctx context.Context, findingType, naturalKey, stateType, stateEntityKey, hash string, fromLine int, findings []Finding, session *listedSession) (bool, error) {
+// findingWrite describes one entity's findings and scan_state update to commit.
+type findingWrite struct {
+	findingType    string
+	naturalKey     string
+	stateType      string
+	stateEntityKey string
+	hash           string
+	fromLine       int
+	findings       []Finding
+	session        *listedSession
+	fromTail       bool
+}
+
+// saveFindingsBatch commits a batch of scanned entities in one transaction
+// using prepared statements, avoiding per-entity lock contention on the single
+// writer connection while preserving the per-session session_writes guard.
+func (sc *Scanner) saveFindingsBatch(ctx context.Context, items []findingWrite) (saved, fromTail, retried int, err error) {
+	if len(items) == 0 {
+		return 0, 0, 0, nil
+	}
 	tx, err := sc.store.DB().BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return 0, 0, 0, err
 	}
 	defer tx.Rollback()
-	if session != nil {
-		var writes int64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COALESCE((SELECT n FROM session_writes WHERE session_id = ?), 0)`, session.id).Scan(&writes); err != nil {
-			return false, fmt.Errorf("reading session writes: %w", err)
-		}
-		if writes != session.writes {
-			return false, nil
-		}
+
+	checkWrites, err := tx.PrepareContext(ctx,
+		`SELECT COALESCE((SELECT n FROM session_writes WHERE session_id = ?), 0)`)
+	if err != nil {
+		return 0, 0, 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ? AND line_number >= ?`,
-		findingType, naturalKey, fromLine); err != nil {
-		return false, fmt.Errorf("clearing findings: %w", err)
+	defer checkWrites.Close()
+
+	delFindings, err := tx.PrepareContext(ctx,
+		`DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ? AND line_number >= ?`)
+	if err != nil {
+		return 0, 0, 0, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	for _, f := range findings {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO scan_findings
-				(rule_id, description, entity_type, natural_key, match_redacted, line_number, scanned_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			f.RuleID, f.Description, f.EntityType, f.NaturalKey,
-			f.MatchRedacted, f.Line, now); err != nil {
-			return false, fmt.Errorf("inserting finding: %w", err)
-		}
+	defer delFindings.Close()
+
+	insFinding, err := tx.PrepareContext(ctx, `
+		INSERT INTO scan_findings
+			(rule_id, description, entity_type, natural_key, match_redacted, line_number, scanned_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, 0, 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	defer insFinding.Close()
+
+	upsertState, err := tx.PrepareContext(ctx, `
 		INSERT INTO scan_state (entity_type, entity_key, content_hash)
 		VALUES (?, ?, ?)
-		ON CONFLICT(entity_type, entity_key) DO UPDATE SET content_hash = excluded.content_hash`,
-		stateType, stateEntityKey, hash); err != nil {
-		return false, fmt.Errorf("recording scan state: %w", err)
+		ON CONFLICT(entity_type, entity_key) DO UPDATE SET content_hash = excluded.content_hash`)
+	if err != nil {
+		return 0, 0, 0, err
 	}
-	return true, tx.Commit()
+	defer upsertState.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, it := range items {
+		if it.session != nil {
+			var writes int64
+			if err := checkWrites.QueryRowContext(ctx, it.session.id).Scan(&writes); err != nil {
+				return 0, 0, 0, fmt.Errorf("reading session writes: %w", err)
+			}
+			if writes != it.session.writes {
+				retried++
+				continue
+			}
+		}
+		if _, err := delFindings.ExecContext(ctx, it.findingType, it.naturalKey, it.fromLine); err != nil {
+			return 0, 0, 0, fmt.Errorf("clearing findings: %w", err)
+		}
+		for _, f := range it.findings {
+			if _, err := insFinding.ExecContext(ctx,
+				f.RuleID, f.Description, f.EntityType, f.NaturalKey,
+				f.MatchRedacted, f.Line, now); err != nil {
+				return 0, 0, 0, fmt.Errorf("inserting finding: %w", err)
+			}
+		}
+		if _, err := upsertState.ExecContext(ctx, it.stateType, it.stateEntityKey, it.hash); err != nil {
+			return 0, 0, 0, fmt.Errorf("recording scan state: %w", err)
+		}
+		saved++
+		if it.fromTail {
+			fromTail++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, 0, err
+	}
+	return saved, fromTail, retried, nil
 }
 
 // dropVanished forgets state and findings for entities the index no
