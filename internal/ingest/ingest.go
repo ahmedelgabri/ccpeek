@@ -484,15 +484,11 @@ func (r *Runner) ingestSources(ctx context.Context, a agent.Adapter, sources []a
 	return runErr
 }
 
-// ingestIfChanged applies the two-tier change check for one source: a
+// applyPrepared applies the two-tier change check for one prepared source: a
 // cheap size+mtime fingerprint first (no bytes read on match — this is
 // what keeps warm startups over multi-GB histories fast), then the
 // content hash as the source of truth. Hash-check failures are recorded
 // as warnings here, parse failures as errors by the caller.
-func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent.SourceRef, prior db.SourceSig, report *Report) error {
-	return r.applyPrepared(ctx, a, prepareSource(a, src, prior), report)
-}
-
 func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedSource, report *Report) error {
 	if p.unchangedStat {
 		return nil // unchanged by stat and parser — skip without reading content

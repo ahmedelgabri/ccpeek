@@ -19,8 +19,10 @@ import (
 // sessions, metadata). Content shows as text: the web UI renders
 // markdown, and HTML reports open safely only in the browser.
 
-type artifactsFilter struct{ agent, kind string }
-type artifactKey struct{ agent, kind, name string }
+type (
+	artifactsFilter struct{ agent, kind string }
+	artifactKey     struct{ agent, kind, name string }
+)
 
 type (
 	artifactsMsg struct {

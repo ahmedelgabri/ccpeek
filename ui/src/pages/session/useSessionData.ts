@@ -156,7 +156,10 @@ export function useTranscriptWindow(
     setLiveAdded(0);
     const applyTail = async (from: number) => {
       // A page fetch in flight would overwrite the swap with older rows.
-      while (!cancelled && queryClient.isFetching({ queryKey: transcriptKey }) > 0)
+      while (
+        !cancelled &&
+        queryClient.isFetching({ queryKey: transcriptKey }) > 0
+      )
         await new Promise((r) => window.setTimeout(r, 200));
       if (cancelled) return;
       const data = queryClient.getQueryData<TranscriptPages>(transcriptKey);
