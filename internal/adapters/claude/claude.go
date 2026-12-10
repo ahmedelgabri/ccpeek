@@ -374,13 +374,16 @@ func (a *Adapter) parseSession(ctx context.Context, src agent.SourceRef, state a
 		setTitle(sub.meta.Description, 2, false)
 	}
 
+	var lineBuf []byte
 	offset := state.Offset
 	lineNo := state.LineNo
 	for {
 		if err := ctx.Err(); err != nil {
 			return state, err
 		}
-		raw, rerr := readLine(r)
+		var raw []byte
+		var rerr error
+		raw, lineBuf, rerr = readLine(r, lineBuf)
 		if rerr == errLineTooLong {
 			// One pathological line must not abort the source. When the
 			// returned prefix already ends at the newline the whole line is
@@ -657,24 +660,31 @@ var errLineTooLong = errors.New("line exceeds size limit")
 // line is returned (without a trailing newline) alongside io.EOF. Past
 // maxLineBytes it stops buffering and returns what it has with
 // errLineTooLong — the unread remainder stays in r for drainLine.
-func readLine(r *bufio.Reader) ([]byte, error) {
-	var line []byte
+//
+// The returned slice aliases r's buffer or scratch until the next readLine
+// call; callers must not retain it across iterations.
+func readLine(r *bufio.Reader, scratch []byte) ([]byte, []byte, error) {
+	frag, err := r.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		if err == nil && len(frag) > maxLineBytes {
+			return frag, scratch, errLineTooLong
+		}
+		return frag, scratch, err
+	}
+	line := append(scratch[:0], frag...)
 	for {
-		frag, err := r.ReadSlice('\n')
+		frag, err = r.ReadSlice('\n')
 		line = append(line, frag...)
 		if err == bufio.ErrBufferFull {
 			if len(line) > maxLineBytes {
-				return line, errLineTooLong
+				return line, line, errLineTooLong
 			}
 			continue
 		}
-		// The ceiling applies even when the terminator arrived within
-		// this read — a line is oversized by its length, not by where
-		// the buffer boundaries happened to fall.
 		if err == nil && len(line) > maxLineBytes {
-			return line, errLineTooLong
+			return line, line, errLineTooLong
 		}
-		return line, err
+		return line, line, err
 	}
 }
 

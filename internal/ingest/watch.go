@@ -397,13 +397,22 @@ func (r *Runner) hotFiles(opts Options) []string {
 			files = append(files, hot{p, info.ModTime()})
 		}
 	}
-	roots, _ := r.resolveRoots(opts)
-	for _, rr := range roots {
-		sources, _ := rr.adapter.Discover(context.Background(), rr.root)
+	if sources := r.takeDiscovered(); len(sources) > 0 {
 		for _, src := range sources {
 			consider(src.Path)
 			for _, cp := range src.CompanionPaths {
 				consider(cp)
+			}
+		}
+	} else {
+		roots, _ := r.resolveRoots(opts)
+		for _, rr := range roots {
+			sources, _ := rr.adapter.Discover(context.Background(), rr.root)
+			for _, src := range sources {
+				consider(src.Path)
+				for _, cp := range src.CompanionPaths {
+					consider(cp)
+				}
 			}
 		}
 	}

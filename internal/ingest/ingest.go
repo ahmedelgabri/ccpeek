@@ -18,8 +18,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ahmedelgabri/ccpeek/internal/agent"
@@ -101,6 +103,23 @@ type Runner struct {
 	store    *db.Store
 	pricer   db.Pricer
 	adapters []agent.Adapter
+
+	discoveredMu sync.Mutex
+	discovered   []agent.SourceRef
+}
+
+func (r *Runner) setDiscovered(sources []agent.SourceRef) {
+	r.discoveredMu.Lock()
+	r.discovered = sources
+	r.discoveredMu.Unlock()
+}
+
+func (r *Runner) takeDiscovered() []agent.SourceRef {
+	r.discoveredMu.Lock()
+	out := r.discovered
+	r.discovered = nil
+	r.discoveredMu.Unlock()
+	return out
 }
 
 // New builds a Runner. pricer prices the usage rollups regenerated after
@@ -161,6 +180,7 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 
 	incompleteRoots := map[agent.Root]bool{}
+	var allDiscovered []agent.SourceRef
 	for _, rr := range roots {
 		if err := ctx.Err(); err != nil {
 			return nil, r.fail(ctx, report, started, err)
@@ -181,6 +201,7 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 			}
 		}
 		sort.Slice(sources, func(i, j int) bool { return sources[i].Path < sources[j].Path })
+		allDiscovered = append(allDiscovered, sources...)
 		if opts.Progress != nil {
 			opts.Progress(Progress{
 				Agent: rr.adapter.Slug(), Root: true, Path: rr.root.Path,
@@ -188,26 +209,11 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 			})
 		}
 
-		for _, src := range sources {
-			if err := ctx.Err(); err != nil {
-				return nil, r.fail(ctx, report, started, err)
-			}
-			report.FilesSeen++
-			if err := r.ingestIfChanged(ctx, rr.adapter, src, known[src.Path], report); err != nil {
-				report.Issues = append(report.Issues, canon.Issue{
-					Agent: rr.adapter.Slug(), Severity: canon.SeverityError,
-					Category: "parse", SourcePath: src.Path,
-					Detail: err.Error(),
-				})
-			}
-			if opts.Progress != nil {
-				opts.Progress(Progress{
-					Agent: rr.adapter.Slug(), Path: src.Path,
-					Seen: report.FilesSeen, Changed: report.FilesChanged,
-				})
-			}
+		if err := r.ingestSources(ctx, rr.adapter, sources, known, opts.Progress, report); err != nil {
+			return nil, r.fail(ctx, report, started, err)
 		}
 	}
+	r.setDiscovered(allDiscovered)
 
 	if opts.Prune {
 		pruned, err := r.store.PruneMissingSources(ctx, func(path string) bool {
@@ -289,85 +295,229 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 // lists ten by default, so this keeps well more than any surface shows.
 const RunHistoryLimit = 100
 
+// preparedSource holds the read-only filesystem checks (stat, safety, SHA-256)
+// for one source so hashing can run concurrently ahead of single-writer SQLite
+// ingestion while preserving deterministic source ordering.
+type preparedSource struct {
+	src            agent.SourceRef
+	prior          db.SourceSig
+	parseVersion   int
+	versionChanged bool
+	unchangedStat  bool
+	safetyErr      error
+	statSig        string
+	hash           string
+	sidecarHash    string
+	hashErr        error
+	cursor         agent.TailState
+	haveCursor     bool
+	prefixOK       bool
+	tp             agent.TailParser
+}
+
+func prepareSource(a agent.Adapter, src agent.SourceRef, prior db.SourceSig) preparedSource {
+	p := preparedSource{src: src, prior: prior, parseVersion: 1}
+	if v, ok := a.(agent.ParseVersioner); ok && v.ParseVersion() > 0 {
+		p.parseVersion = v.ParseVersion()
+	}
+	p.versionChanged = prior.ContentHash != "" && prior.ParseVersion != p.parseVersion
+
+	statSig, statErr := statFingerprint(src)
+	if !p.versionChanged && statErr == nil && statSig != "" && prior.StatSig == statSig {
+		p.unchangedStat = true
+		return p
+	}
+	if err := checkSourceSafety(src); err != nil {
+		p.safetyErr = err
+		return p
+	}
+	if statErr == nil {
+		p.statSig = statSig
+	}
+
+	tp, tailable := a.(agent.TailParser)
+	p.tp = tp
+	if !p.versionChanged && tailable && prior.ParseState != "" && src.Kind == agent.SourceFile {
+		if err := json.Unmarshal([]byte(prior.ParseState), &p.cursor); err == nil && p.cursor.Offset > 0 {
+			p.haveCursor = true
+		}
+	}
+
+	var err error
+	if p.haveCursor {
+		var resume []byte
+		p.hash, resume, err = hashFileWithPrefix(src.Path, p.cursor.Offset, p.cursor.PrefixHash)
+		if err == nil {
+			p.hash, err = foldCompanions(p.hash, src.CompanionPaths, hashPath)
+			if err == nil {
+				p.hash = foldMetadataDigest(p.hash, src.MetadataDigest)
+			}
+		}
+		if err == nil {
+			p.sidecarHash, err = sidecarHash(src)
+		}
+		if err == nil && resume != nil && p.sidecarHash == p.cursor.SidecarHash {
+			p.cursor.ResumeHash = resume
+			p.prefixOK = true
+		}
+	} else {
+		p.hash, err = hashSource(src)
+		if err == nil && tailable {
+			p.sidecarHash, err = sidecarHash(src)
+		}
+	}
+	p.hashErr = err
+	return p
+}
+
+// ingestSources overlaps filesystem statting, symlink safety checks, and
+// SHA-256 hashing across worker goroutines while applying SQLite writes in
+// deterministic source order on the caller goroutine.
+func (r *Runner) ingestSources(ctx context.Context, a agent.Adapter, sources []agent.SourceRef, known map[string]db.SourceSig, progress func(Progress), report *Report) error {
+	workers := min(runtime.GOMAXPROCS(0), 4)
+	if workers <= 1 || len(sources) < 8 {
+		for _, src := range sources {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			report.FilesSeen++
+			if err := r.applyPrepared(ctx, a, prepareSource(a, src, known[src.Path]), report); err != nil {
+				report.Issues = append(report.Issues, canon.Issue{
+					Agent: a.Slug(), Severity: canon.SeverityError,
+					Category: "parse", SourcePath: src.Path,
+					Detail: err.Error(),
+				})
+			}
+			if progress != nil {
+				progress(Progress{
+					Agent: a.Slug(), Path: src.Path,
+					Seen: report.FilesSeen, Changed: report.FilesChanged,
+				})
+			}
+		}
+		return nil
+	}
+
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type slot struct {
+		idx int
+		src agent.SourceRef
+		ch  chan preparedSource
+	}
+	window := workers * 2
+	jobs := make(chan slot, window)
+	pending := make(chan slot, window)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for s := range jobs {
+				if pctx.Err() != nil {
+					close(s.ch)
+					continue
+				}
+				s.ch <- prepareSource(a, s.src, known[s.src.Path])
+				close(s.ch)
+			}
+		}()
+	}
+
+	go func() {
+		defer close(jobs)
+		defer close(pending)
+		for i, src := range sources {
+			if pctx.Err() != nil {
+				return
+			}
+			s := slot{idx: i, src: src, ch: make(chan preparedSource, 1)}
+			select {
+			case jobs <- s:
+			case <-pctx.Done():
+				return
+			}
+			select {
+			case pending <- s:
+			case <-pctx.Done():
+				return
+			}
+		}
+	}()
+
+	var runErr error
+	for s := range pending {
+		if err := ctx.Err(); err != nil {
+			runErr = err
+			break
+		}
+		p, ok := <-s.ch
+		if !ok {
+			if err := ctx.Err(); err != nil {
+				runErr = err
+				break
+			}
+			continue
+		}
+		report.FilesSeen++
+		if err := r.applyPrepared(ctx, a, p, report); err != nil {
+			report.Issues = append(report.Issues, canon.Issue{
+				Agent: a.Slug(), Severity: canon.SeverityError,
+				Category: "parse", SourcePath: p.src.Path,
+				Detail: err.Error(),
+			})
+		}
+		if progress != nil {
+			progress(Progress{
+				Agent: a.Slug(), Path: p.src.Path,
+				Seen: report.FilesSeen, Changed: report.FilesChanged,
+			})
+		}
+	}
+	cancel()
+	// Drain remaining pending channels so feeder/workers never block.
+	for range pending {
+	}
+	wg.Wait()
+	return runErr
+}
+
 // ingestIfChanged applies the two-tier change check for one source: a
 // cheap size+mtime fingerprint first (no bytes read on match — this is
 // what keeps warm startups over multi-GB histories fast), then the
 // content hash as the source of truth. Hash-check failures are recorded
 // as warnings here, parse failures as errors by the caller.
 func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent.SourceRef, prior db.SourceSig, report *Report) error {
-	if err := checkSourceSafety(src); err != nil {
-		report.Issues = append(report.Issues, canon.Issue{
-			Agent: a.Slug(), Severity: canon.SeverityWarn,
-			Category: "io", SourcePath: src.Path,
-			Detail: err.Error(),
-		})
-		return nil
-	}
-	parseVersion := 1
-	if v, ok := a.(agent.ParseVersioner); ok && v.ParseVersion() > 0 {
-		parseVersion = v.ParseVersion()
-	}
-	versionChanged := prior.ContentHash != "" && prior.ParseVersion != parseVersion
-	statSig, statErr := statFingerprint(src)
-	if !versionChanged && statErr == nil && statSig != "" && prior.StatSig == statSig {
+	return r.applyPrepared(ctx, a, prepareSource(a, src, prior), report)
+}
+
+func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedSource, report *Report) error {
+	if p.unchangedStat {
 		return nil // unchanged by stat and parser — skip without reading content
 	}
-
-	// A stored cursor lets one read serve two purposes: the full content
-	// hash for change detection AND prefix verification for the append
-	// path — with the running hasher handed to the adapter so the tail
-	// parse seeks straight to the offset instead of re-reading the prefix
-	// (previously every append read a multi-GB active log twice).
-	var cursor agent.TailState
-	tp, tailable := a.(agent.TailParser)
-	haveCursor := false
-	if !versionChanged && tailable && prior.ParseState != "" && src.Kind == agent.SourceFile {
-		if err := json.Unmarshal([]byte(prior.ParseState), &cursor); err == nil && cursor.Offset > 0 {
-			haveCursor = true
-		}
-	}
-
-	var hash, sh string
-	var err error
-	prefixOK := false
-	if haveCursor {
-		var resume []byte
-		hash, resume, err = hashFileWithPrefix(src.Path, cursor.Offset, cursor.PrefixHash)
-		if err == nil {
-			hash, err = foldCompanions(hash, src.CompanionPaths, hashPath)
-			if err == nil {
-				hash = foldMetadataDigest(hash, src.MetadataDigest)
-			}
-		}
-		if err == nil {
-			sh, err = sidecarHash(src)
-		}
-		if err == nil && resume != nil && sh == cursor.SidecarHash {
-			cursor.ResumeHash = resume
-			prefixOK = true
-		}
-	} else {
-		hash, err = hashSource(src)
-		if err == nil && tailable {
-			sh, err = sidecarHash(src)
-		}
-	}
-	if err != nil {
+	if p.safetyErr != nil {
 		report.Issues = append(report.Issues, canon.Issue{
 			Agent: a.Slug(), Severity: canon.SeverityWarn,
-			Category: "io", SourcePath: src.Path,
-			Detail: fmt.Sprintf("hashing failed: %v", err),
+			Category: "io", SourcePath: p.src.Path,
+			Detail: p.safetyErr.Error(),
 		})
 		return nil
 	}
-	if statErr != nil {
-		statSig = "" // unknown stat must never match next run
+	if p.hashErr != nil {
+		report.Issues = append(report.Issues, canon.Issue{
+			Agent: a.Slug(), Severity: canon.SeverityWarn,
+			Category: "io", SourcePath: p.src.Path,
+			Detail: fmt.Sprintf("hashing failed: %v", p.hashErr),
+		})
+		return nil
 	}
 
-	if !versionChanged && prior.ContentHash == hash {
+	if !p.versionChanged && p.prior.ContentHash == p.hash {
 		// Identical bytes behind a new stat (e.g. rewritten in place):
 		// refresh the fingerprint so the fast path works next run.
-		return r.store.TouchSourceStat(ctx, src.Path, statSig)
+		return r.store.TouchSourceStat(ctx, p.src.Path, p.statSig)
 	}
 
 	report.FilesChanged++
@@ -377,8 +527,8 @@ func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent
 	// written. A cursor the source can't resume from (rewritten prefix,
 	// missing session row) falls back to a full parse, which records a
 	// fresh cursor.
-	if haveCursor && prefixOK {
-		err := r.ingestTail(ctx, a, tp, src, cursor, hash, statSig, report)
+	if p.haveCursor && p.prefixOK {
+		err := r.ingestTail(ctx, a, p.tp, p.src, p.cursor, p.hash, p.statSig, report)
 		if err == nil {
 			return nil
 		}
@@ -386,7 +536,7 @@ func (r *Runner) ingestIfChanged(ctx context.Context, a agent.Adapter, src agent
 			return err
 		}
 	}
-	return r.ingestSource(ctx, a, src, hash, statSig, sh, parseVersion, report)
+	return r.ingestSource(ctx, a, p.src, p.hash, p.statSig, p.sidecarHash, p.parseVersion, report)
 }
 
 // hashFileWithPrefix hashes a whole file in one pass, additionally
