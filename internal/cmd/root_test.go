@@ -24,7 +24,8 @@ func newRootTestCommand(t *testing.T) *cobra.Command {
 	cmd.Flags().Bool("skip-index", false, "")
 	cmd.Flags().Bool("index-only", true, "")
 	cmd.Flags().Bool("open", false, "")
-	cmd.Flags().Bool("watch", false, "")
+	cmd.Flags().Bool("watch", true, "")
+	cmd.Flags().Bool("no-watch", false, "")
 	cmd.Flags().Bool("rebuild", false, "")
 	cmd.Flags().Bool("prune", false, "")
 	cmd.Flags().Bool("skip-scan", true, "")
@@ -70,6 +71,16 @@ func TestWatchIntervalIsDeprecated(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(w.Usage), "periodic") {
 		t.Errorf("--watch help still says %q", w.Usage)
+	}
+	if w.DefValue != "true" {
+		t.Errorf("--watch default = %q, want true so web UI matches tui realtime updates", w.DefValue)
+	}
+	nw := rootCmd.Flags().Lookup("no-watch")
+	if nw == nil {
+		t.Fatal("--no-watch is missing")
+	}
+	if nw.DefValue != "false" {
+		t.Errorf("--no-watch default = %q, want false", nw.DefValue)
 	}
 }
 
@@ -139,6 +150,16 @@ func TestRunRejectsContradictoryFlags(t *testing.T) {
 			name: "index-only and watch",
 			set:  map[string]string{"watch": "true"},
 			want: "--index-only and --watch",
+		},
+		{
+			name: "index-only and no-watch",
+			set:  map[string]string{"no-watch": "true"},
+			want: "--index-only and --no-watch",
+		},
+		{
+			name: "watch and no-watch",
+			set:  map[string]string{"index-only": "false", "watch": "true", "no-watch": "true"},
+			want: "--watch and --no-watch",
 		},
 		{
 			name: "index-only and open",

@@ -82,7 +82,8 @@ func init() {
 	rootCmd.Flags().Bool("skip-index", false, "Skip indexing, serve existing data")
 	rootCmd.Flags().Bool("index-only", false, "Index and exit (don't start server)")
 	rootCmd.Flags().BoolP("open", "o", false, "Open browser after starting server")
-	rootCmd.Flags().BoolP("watch", "w", false, "Re-index while serving, on filesystem changes")
+	rootCmd.Flags().BoolP("watch", "w", true, "Re-index while serving, on filesystem changes (enabled by default; use --no-watch to disable)")
+	rootCmd.Flags().Bool("no-watch", false, "Do not re-index on filesystem changes while serving")
 	rootCmd.Flags().Bool("rebuild", false, "Reparse available sources and regenerate derived data; retain missing-source history")
 	rootCmd.Flags().Bool("prune", false, "Remove data from source files that no longer exist on disk")
 	rootCmd.Flags().Bool("skip-scan", false, "Skip secret scanning after indexing")
@@ -149,6 +150,15 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 	indexOnly, _ := cmd.Flags().GetBool("index-only")
 	openBrowser, _ := cmd.Flags().GetBool("open")
 	watch, _ := cmd.Flags().GetBool("watch")
+	noWatch, _ := cmd.Flags().GetBool("no-watch")
+	if noWatch && cmd.Flags().Changed("watch") && watch {
+		return fmt.Errorf("--watch and --no-watch are mutually exclusive")
+	}
+	// --no-watch disables watching; --skip-index also disables it unless the
+	// user explicitly opted into --watch alongside it.
+	if noWatch || (skipIndex.skip && !cmd.Flags().Changed("watch")) {
+		watch = false
+	}
 	rebuild, _ := cmd.Flags().GetBool("rebuild")
 	prune, _ := cmd.Flags().GetBool("prune")
 	skipScan, _ := cmd.Flags().GetBool("skip-scan")
@@ -175,7 +185,7 @@ func runWithBrowser(cmd *cobra.Command, launchBrowser func(string)) error {
 		return fmt.Errorf("--skip-index and --prune are mutually exclusive: pruning happens during an index pass")
 	}
 	if indexOnly {
-		for _, name := range []string{"watch", "open", "port"} {
+		for _, name := range []string{"watch", "no-watch", "open", "port"} {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("--index-only and --%s are mutually exclusive: --index-only indexes and exits without serving", name)
 			}

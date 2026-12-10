@@ -16,11 +16,10 @@ import (
 
 // Timing for the kqueue-platform loop (see Watch and poll).
 const (
-	// pollInterval is the idle scan cadence. It matches v1's
-	// fixed-interval ticker default; a no-change pass is a stat-only
-	// fingerprint sweep, so the steady-state cost is metadata
-	// syscalls, not reads.
-	pollInterval = 30 * time.Second
+	// pollInterval is the idle scan cadence on kqueue platforms. A no-change
+	// pass is a stat-only fingerprint sweep across workers, so 5s keeps
+	// newly created session files showing up promptly even after quiet periods.
+	pollInterval = 5 * time.Second
 	// hotPollInterval is the scan cadence while changes are landing:
 	// new files are invisible to the per-file watches until a pass
 	// finds them, so the backstop tightens during activity.
@@ -251,8 +250,12 @@ func (r *Runner) poll(ctx context.Context, opts Options, t pollTimings, onChange
 		r.syncHotWatches(watcher, opts, watched)
 	}
 
-	var lastChange time.Time
-	timer := time.NewTimer(t.idle)
+	// Start warm so brand-new session files created right after launching
+	// ccpeek or ccpeek tui are discovered within t.fast instead of waiting a
+	// full idle interval, then decay to t.idle after t.hotFor of quiet.
+	lastChange := time.Now()
+	droppedWatch := false
+	timer := time.NewTimer(t.fast)
 	defer timer.Stop()
 	arm := func(d time.Duration) {
 		if !timer.Stop() {
@@ -282,6 +285,7 @@ func (r *Runner) poll(ctx context.Context, opts Options, t pollTimings, onChange
 					_ = watcher.Remove(ev.Name)
 				}
 				delete(watched, ev.Name)
+				droppedWatch = true
 			}
 			arm(t.debounce)
 
@@ -312,14 +316,13 @@ func (r *Runner) poll(ctx context.Context, opts Options, t pollTimings, onChange
 				if onChange != nil {
 					onChange(report)
 				}
-				// New hot files can only appear when a pass changed
-				// something, so syncing here keeps the re-walk off the
-				// no-change fast path. Aged-out watches linger until
-				// the next change, which is harmless: the set stays
-				// bounded at maxHotFiles either way.
-				if watcher != nil {
-					r.syncHotWatches(watcher, opts, watched)
-				}
+			}
+			// Re-sync hot watches whenever a pass saw changes OR a kqueue watch
+			// was detached by Remove/Rename (atomic rewrites and SQLite WAL
+			// checkpoints can detach the vnode even when content hashes match).
+			if watcher != nil && (report.FilesChanged > 0 || droppedWatch) {
+				droppedWatch = false
+				r.syncHotWatches(watcher, opts, watched)
 			}
 			if time.Since(lastChange) < t.hotFor {
 				timer.Reset(t.fast)

@@ -1182,6 +1182,141 @@ func TestHotFileEventTriggersPassWithoutScan(t *testing.T) {
 	}
 }
 
+// Starting warm at fast (rather than idle) means a brand-new session created
+// right after launching ccpeek or ccpeek tui is discovered promptly without
+// waiting a full idle scan interval.
+func TestPollStartsWarmForNewFiles(t *testing.T) {
+	runner, _ := newRunner(t)
+	tmp := t.TempDir()
+	copyDir(t, fixturePath(t, "claude-code"), filepath.Join(tmp, "claude-code"))
+	opts := fixtureOptions(t)
+	opts.ConfigRoots[claude.Slug] = []string{filepath.Join(tmp, "claude-code")}
+	if _, err := runner.Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes := make(chan *Report, 1)
+	go func() {
+		timings := pollTimings{
+			idle: time.Hour, fast: 20 * time.Millisecond,
+			hotFor: time.Minute, debounce: 10 * time.Millisecond,
+		}
+		_ = runner.poll(ctx, opts, timings, func(rep *Report) {
+			select {
+			case changes <- rep:
+			default:
+			}
+		})
+	}()
+
+	fresh := filepath.Join(tmp, "claude-code", "projects", "-home-u-demo-api",
+		"33333333-aaaa-bbbb-cccc-333333333333.jsonl")
+	line := `{"isSidechain":false,"cwd":"/home/u/demo/api","sessionId":"33333333-aaaa-bbbb-cccc-333333333333","type":"user","message":{"role":"user","content":"brand new session"},"uuid":"u-new-1","timestamp":"2026-07-02T09:11:00.000Z"}` + "\n"
+	if err := os.WriteFile(fresh, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case rep := <-changes:
+		if rep.FilesChanged == 0 {
+			t.Errorf("expected changed files > 0 for new session")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("warm poll never discovered the newly created session")
+	}
+}
+
+// Atomic rewrites (rename over target) detach kqueue vnodes even when the
+// content hash did not move. poll must re-sync hot watches after a dropped
+// watch so subsequent appends still arrive without waiting for a scan tick.
+func TestHotFileWatchReattachesAfterNoChangeRename(t *testing.T) {
+	if w, err := fsnotify.NewWatcher(); err != nil {
+		t.Skipf("fsnotify unavailable: %v", err)
+	} else {
+		w.Close()
+	}
+
+	runner, _ := newRunner(t)
+	tmp := t.TempDir()
+	copyDir(t, fixturePath(t, "claude-code"), filepath.Join(tmp, "claude-code"))
+	opts := fixtureOptions(t)
+	opts.ConfigRoots[claude.Slug] = []string{filepath.Join(tmp, "claude-code")}
+	if _, err := runner.Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+
+	target := filepath.Join(tmp, "claude-code", "projects", "-home-u-demo-api",
+		"22222222-aaaa-bbbb-cccc-222222222222.jsonl")
+	orig, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	passes := make(chan struct{}, 8)
+	opts.WatchPass = func() {
+		select {
+		case passes <- struct{}{}:
+		default:
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes := make(chan *Report, 1)
+	go func() {
+		timings := pollTimings{
+			idle: time.Hour, fast: time.Hour,
+			hotFor: time.Minute, debounce: 10 * time.Millisecond,
+		}
+		_ = runner.poll(ctx, opts, timings, func(rep *Report) {
+			select {
+			case changes <- rep:
+			default:
+			}
+		})
+	}()
+
+	// Replace target atomically with identical bytes until a no-change pass runs
+	// (confirming the initial watch fired Remove/Rename and re-synced).
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("rename never triggered a pass")
+		}
+		staged := target + ".tmp"
+		if err := os.WriteFile(staged, orig, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(staged, target); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-passes:
+			goto renamed
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+renamed:
+	// Now append new data to the replacement inode: if the watch re-attached,
+	// onChange fires immediately without waiting for the 1-hour scan timer.
+	line := `{"parentUuid":"u-103","isSidechain":false,"cwd":"/home/u/demo/api","sessionId":"22222222-aaaa-bbbb-cccc-222222222222","gitBranch":"feat/limits","type":"user","message":{"role":"user","content":"after rename"},"uuid":"u-105","timestamp":"2026-07-02T09:12:00.000Z"}` + "\n"
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("append after no-change rename never triggered a pass")
+		}
+		appendTo(t, target, line)
+		select {
+		case rep := <-changes:
+			if rep.FilesChanged == 0 {
+				t.Errorf("expected FilesChanged > 0 after append")
+			}
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // hotFiles bounds the descriptor budget: only files modified within
 // hotWindow qualify, the newest win when over maxHotFiles, and the
 // result is newest-first.

@@ -63,7 +63,6 @@ test("an open transcript shows appended messages without a reload", async ({
       join(dir, "ccpeek2.db"),
       "--data-file",
       join(dir, "ccpeek.db"),
-      "--watch",
     ],
     {
       env: {
