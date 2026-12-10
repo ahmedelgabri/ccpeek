@@ -1,7 +1,7 @@
 # CCPeek
 
 Explore your coding-agent history. A local web app that indexes
-**Claude Code, Pi, Codex CLI, and OpenCode** sessions (plus
+**Claude Code, Pi, Codex CLI, OpenCode, and Antigravity** sessions (plus
 **Cursor**, experimental — see the capability matrix below) into one
 session-centric database — conversations, plans, todos, tasks, shell
 snapshots, file history, paste cache, memories, and commands — with real
@@ -277,7 +277,7 @@ ccpeek skill install
 
 Agent data roots resolve as: explicit config > the agent's own env
 override (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `CODEX_HOME`,
-`OPENCODE_DATA_DIR`; Cursor has none, so ccpeek honors
+`OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`; Cursor has none, so ccpeek honors
 `CCPEEK_CURSOR_DIR`) > platform defaults.
 
 ## Development

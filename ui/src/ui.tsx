@@ -901,6 +901,7 @@ export const FILTER_AGENTS = [
   "codex",
   "opencode",
   "cursor",
+  "antigravity",
 ];
 
 // agentLabel marks experimental adapters wherever agents are offered as

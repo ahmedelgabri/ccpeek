@@ -476,5 +476,11 @@ func Candidates(model string) []string {
 	}
 	add(bedrockVersion.ReplaceAllString(noRegion, ""))
 
+	// Gemini models published in LiteLLM under a -preview suffix (e.g.
+	// gemini-3-pro -> gemini-3-pro-preview).
+	if strings.HasPrefix(tail, "gemini-") && !strings.HasSuffix(tail, "-preview") {
+		add(tail + "-preview")
+	}
+
 	return out
 }

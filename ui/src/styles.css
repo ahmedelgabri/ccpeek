@@ -72,6 +72,7 @@
   --color-agent-codex: light-dark(#9a6700, #c98500);
   --color-agent-opencode: light-dark(#6d5fc9, #9085e9);
   --color-agent-cursor: light-dark(#c94f4f, #e66767);
+  --color-agent-antigravity: light-dark(#a82472, #e879b9);
 
   /* Transcript registers: the user speaks in accent, the assistant in
      violet. Identity never rides on color alone — glyphs, labels, and

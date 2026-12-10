@@ -71,6 +71,7 @@ test("an open transcript shows appended messages without a reload", async ({
         CODEX_HOME: join(fixtures, "agents/codex"),
         OPENCODE_DATA_DIR: join(fixtures, "agents/opencode"),
         CCPEEK_CURSOR_DIR: join(fixtures, "agents/cursor"),
+        ANTIGRAVITY_DATA_DIR: join(fixtures, "agents/antigravity"),
         CCPEEK_NO_PRICING_REFRESH: "1",
       },
       stdio: "ignore",

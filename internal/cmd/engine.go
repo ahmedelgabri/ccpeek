@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ahmedelgabri/ccpeek/internal/adapters/antigravity"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/claude"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/codex"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/cursor"
@@ -644,7 +645,7 @@ func resolveIndexFile(cmd *cobra.Command, legacy string) (string, error) {
 // would reject `--root sixth=/path` for an agent ingest handles fine.
 func launchAdapters() []agent.Adapter {
 	return []agent.Adapter{
-		claude.New(), pi.New(), codex.New(), opencode.New(), cursor.New(),
+		claude.New(), pi.New(), codex.New(), opencode.New(), cursor.New(), antigravity.New(),
 	}
 }
 
@@ -658,8 +659,9 @@ func knownAgent(slug canon.AgentSlug) bool {
 }
 
 func agentSlugs() []string {
-	out := make([]string, 0, 5)
-	for _, a := range launchAdapters() {
+	adapters := launchAdapters()
+	out := make([]string, 0, len(adapters))
+	for _, a := range adapters {
 		out = append(out, string(a.Slug()))
 	}
 	slices.Sort(out)

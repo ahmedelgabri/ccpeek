@@ -31,7 +31,7 @@ var rootCmd = &cobra.Command{
 	Use:   "ccpeek",
 	Short: "Index and explore your coding-agent history",
 	Long: `ccpeek indexes local sessions from Claude Code, Pi, Codex CLI, OpenCode,
-and Cursor into one searchable database with real token usage and
+Cursor, and Antigravity into one searchable database with real token usage and
 estimated cost. Everything stays on this machine.
 
 Run with no arguments, ccpeek indexes every agent's history and serves

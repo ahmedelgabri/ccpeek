@@ -41,7 +41,7 @@ func Agent(slug string) string {
 	switch slug {
 	case "claude-code":
 		return "agent-claude"
-	case "pi", "codex", "opencode", "cursor":
+	case "pi", "codex", "opencode", "cursor", "antigravity":
 		return "agent-" + slug
 	}
 	return "ink-faint"
