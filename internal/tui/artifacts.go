@@ -97,6 +97,7 @@ func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 		if m.artList.cursor < len(m.artifacts) {
 			a := m.artifacts[m.artList.cursor]
 			m.view, m.artOpen, m.artifact, m.tabScroll = viewArtifact, artifactKey{a.Agent, a.Kind, a.Name}, nil, 0
+			m.artVer++
 			return m, m.loadArtifact(a)
 		}
 	}
@@ -175,6 +176,38 @@ func (m Model) viewArtifact(width int) string {
 }
 
 func (m Model) artifactBody(width int) []string {
+	body := m.artifactBodyAll(width)
+	page := max(1, m.bodyHeight()-3)
+	start := min(m.tabScroll, max(0, len(body)-page))
+	start = min(start, len(body))
+	return body[start:]
+}
+
+func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
+	if key == "esc" {
+		m.view = viewArtifacts
+		return m, nil
+	}
+	if m.artifact != nil {
+		page := max(1, m.bodyHeight()-3)
+		bottom := max(0, len(m.artifactBodyAll(m.bodyWidth()))-page)
+		switch mo {
+		case toTop:
+			m.tabScroll = 0
+		case toBottom:
+			m.tabScroll = bottom
+		default:
+			m.tabScroll = max(0, min(bottom, m.tabScroll+mo.step(page)))
+		}
+	}
+	return m, nil
+}
+
+// artifactBodyAll is the whole body, unscrolled, cached by (artVer, width).
+func (m Model) artifactBodyAll(width int) []string {
+	if m.cache != nil && m.cache.artLines != nil && m.cache.artVer == m.artVer && m.cache.artWidth == width {
+		return m.cache.artLines
+	}
 	a := m.artifact
 	var body []string
 	if len(a.SessionIDs) > 0 {
@@ -206,34 +239,8 @@ func (m Model) artifactBody(width int) []string {
 			}
 		}
 	}
-	page := max(1, m.bodyHeight()-3)
-	start := min(m.tabScroll, max(0, len(body)-page))
-	start = min(start, len(body))
-	return body[start:]
-}
-
-func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
-	if key == "esc" {
-		m.view = viewArtifacts
-		return m, nil
+	if m.cache != nil {
+		m.cache.artVer, m.cache.artWidth, m.cache.artLines = m.artVer, width, body
 	}
-	if m.artifact != nil {
-		page := max(1, m.bodyHeight()-3)
-		bottom := max(0, len(m.artifactBodyAll(m.bodyWidth()))-page)
-		switch mo {
-		case toTop:
-			m.tabScroll = 0
-		case toBottom:
-			m.tabScroll = bottom
-		default:
-			m.tabScroll = max(0, min(bottom, m.tabScroll+mo.step(page)))
-		}
-	}
-	return m, nil
-}
-
-// artifactBodyAll is the whole body, unscrolled, for the scroll bounds.
-func (m Model) artifactBodyAll(width int) []string {
-	m.tabScroll = 0
-	return m.artifactBody(width)
+	return body
 }

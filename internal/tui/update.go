@@ -44,11 +44,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.follow {
 			before := len(m.tailLines())
 			m.transcript = mergeTail(m.transcript, msg.from, msg.msgs)
+			m.tailVer++
 			// Scroll counts lines up from the end: grow it with the tail so
 			// the lines the reader is on stay on screen.
 			m.scroll = max(0, m.scroll+len(m.tailLines())-before)
 		} else {
 			m.transcript = mergeTail(m.transcript, msg.from, msg.msgs)
+			m.tailVer++
 		}
 		return m, nil
 	case detailMsg:
@@ -60,6 +62,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toolsMsg:
 		if msg.ref == m.tail {
 			m.tools = msg.rows
+			m.tailVer++
 		}
 		return m, nil
 	case eventsMsg:
@@ -103,6 +106,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.key == m.artOpen {
 			m.err = nil
 			m.artifact = msg.detail
+			m.artVer++
 		}
 		return m, nil
 	case scanMsg:

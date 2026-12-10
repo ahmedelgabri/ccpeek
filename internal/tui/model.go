@@ -65,6 +65,7 @@ type Model struct {
 
 	overview overviewData
 	canvas   *charts.Canvas
+	cache    *renderCache
 
 	sessions    []query.SessionSummary
 	cursor      int
@@ -80,6 +81,7 @@ type Model struct {
 	// The open session's page.
 	tail       sessionRef
 	transcript []query.TranscriptMessage
+	tailVer    int
 	follow     bool
 	scroll     int // transcript lines up from its end
 	detail     *query.SessionDetail
@@ -107,6 +109,7 @@ type Model struct {
 	artMore   bool
 	artOpen   artifactKey
 	artifact  *query.ArtifactDetail
+	artVer    int
 
 	scan     scanMsg
 	scanAll  bool
@@ -129,6 +132,16 @@ type sessionRef struct{ agent, id string }
 
 func (r sessionRef) key() string { return r.agent + "\x00" + r.id }
 
+// renderCache memoizes expensive word-wrapped lines across Bubble Tea's
+// value-receiver Update/View cycles so scrolling never re-sanitizes and
+// re-wraps unchanged transcripts or artifacts on every keypress.
+type renderCache struct {
+	tailVer, tailWidth int
+	tailLines          []string
+	artVer, artWidth   int
+	artLines           []string
+}
+
 // New builds the model. ctx bounds the feed subscription.
 func New(ctx context.Context, svc *query.Service) Model {
 	return Model{
@@ -139,6 +152,7 @@ func New(ctx context.Context, svc *query.Service) Model {
 		usage:     usageFilter{group: "day"},
 		insights:  insightsFilter{tab: "errors"},
 		canvas:    charts.New(false, 0, 0),
+		cache:     &renderCache{},
 		status:    "starting…",
 	}
 }

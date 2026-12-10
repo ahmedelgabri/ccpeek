@@ -2,31 +2,73 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Link,
   Outlet,
   useLocation,
   useNavigate,
   useSearch,
 } from "@tanstack/react-router";
-import { useCallback, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { OverviewPage } from "./pages/Overview";
-import { SessionsPage } from "./pages/Sessions";
-import { SessionDetailPage } from "./pages/SessionDetail";
-import { CommandsPage } from "./pages/Commands";
-import { UsagePage } from "./pages/Usage";
-import { ArtifactsPage } from "./pages/Artifacts";
-import { ArtifactDetailPage } from "./pages/ArtifactDetail";
-import { ScanPage } from "./pages/Scan";
-import { ComparePage } from "./pages/Compare";
-import { InsightsPage } from "./pages/Insights";
 import { Palette } from "./Palette";
 import { NAV } from "./nav";
 import { ErrorBoundary, ErrorPanel } from "./ErrorState";
 import { useThemePref, type ThemePref } from "./theme";
-import { PALETTE_KEY, isApple, openPalette, useKeyShortcut } from "./ui";
-import { useEffect } from "react";
+import {
+  Loading,
+  PALETTE_KEY,
+  SkeletonRows,
+  isApple,
+  openPalette,
+  useKeyShortcut,
+} from "./ui";
 import type { ArchiveStatus } from "./api";
+
+// Keep Overview eager so the landing route renders without an extra chunk
+// waterfall; lazy-load secondary routes via TanStack Router's lazyRouteComponent
+// so chunks preload before navigation commits and the previous route never
+// lingers in the DOM after the URL changes.
+const SessionsPage = lazyRouteComponent(
+  () => import("./pages/Sessions"),
+  "SessionsPage",
+);
+const SessionDetailPage = lazyRouteComponent(
+  () => import("./pages/SessionDetail"),
+  "SessionDetailPage",
+);
+const CommandsPage = lazyRouteComponent(
+  () => import("./pages/Commands"),
+  "CommandsPage",
+);
+const UsagePage = lazyRouteComponent(
+  () => import("./pages/Usage"),
+  "UsagePage",
+);
+const ArtifactsPage = lazyRouteComponent(
+  () => import("./pages/Artifacts"),
+  "ArtifactsPage",
+);
+const ArtifactDetailPage = lazyRouteComponent(
+  () => import("./pages/ArtifactDetail"),
+  "ArtifactDetailPage",
+);
+const ScanPage = lazyRouteComponent(() => import("./pages/Scan"), "ScanPage");
+const ComparePage = lazyRouteComponent(
+  () => import("./pages/Compare"),
+  "ComparePage",
+);
+const InsightsPage = lazyRouteComponent(
+  () => import("./pages/Insights"),
+  "InsightsPage",
+);
 
 // The health endpoint's terminal state for a pass that gave up. Both the
 // v1 import and the bootstrap index are read against it, in three places.
@@ -423,7 +465,15 @@ function Layout() {
             {/* Inside the layout, so a failing route keeps the nav rail
                 and the user can move on rather than facing a blank page. */}
             <RouteErrorBoundary>
-              <Outlet />
+              <Suspense
+                fallback={
+                  <Loading label="Loading view…">
+                    <SkeletonRows rows={6} />
+                  </Loading>
+                }
+              >
+                <Outlet />
+              </Suspense>
             </RouteErrorBoundary>
           </ArchiveContent>
         </div>

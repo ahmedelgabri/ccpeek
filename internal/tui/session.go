@@ -46,6 +46,7 @@ func (m Model) openSession(ref sessionRef) (Model, tea.Cmd) {
 	m.tail = ref
 	m.transcript, m.scroll, m.follow = nil, 0, true
 	m.detail, m.tools, m.events, m.context = nil, nil, nil, nil
+	m.tailVer++
 	m.sessTab, m.tabScroll = "transcript", 0
 	m.view = viewTail
 	return m, m.reloadSession(-1)
@@ -345,6 +346,9 @@ const measure = 100
 // each message's tool calls as chips beneath it.
 func (m Model) tailLines() []string {
 	width := min(measure, max(20, m.bodyWidth()-4))
+	if m.cache != nil && m.cache.tailLines != nil && m.cache.tailVer == m.tailVer && m.cache.tailWidth == width {
+		return m.cache.tailLines
+	}
 	wrap := lipgloss.NewStyle().Width(width)
 	byMsg := map[int][]query.ToolCallRow{}
 	for _, t := range m.tools {
@@ -373,6 +377,9 @@ func (m Model) tailLines() []string {
 			lines = append(lines, "  "+name+"  "+detail)
 		}
 		lines = append(lines, "")
+	}
+	if m.cache != nil {
+		m.cache.tailVer, m.cache.tailWidth, m.cache.tailLines = m.tailVer, width, lines
 	}
 	return lines
 }
