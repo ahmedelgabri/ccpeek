@@ -21,8 +21,13 @@ func (p *countingPricer) Lookup(string) (pricing.Rate, bool) {
 func rollupSnapshot(t *testing.T, store *Store) string {
 	t.Helper()
 	var out []string
-	for _, table := range []string{"rollup_usage_daily", "rollup_session_days"} {
-		rows, err := store.DB().Query(`SELECT * FROM ` + table + ` ORDER BY 1,2,3,4`)
+	for _, q := range []string{
+		`SELECT * FROM rollup_usage_daily ORDER BY 1,2,3,4`,
+		`SELECT * FROM rollup_session_days ORDER BY 1,2,3,4,5`,
+		`SELECT * FROM rollup_effort_daily ORDER BY 1,2,3`,
+		`SELECT * FROM session_rollups ORDER BY 1`,
+	} {
+		rows, err := store.DB().Query(q)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,5 +135,83 @@ func TestIncrementalRollupsMatchFullRebuild(t *testing.T) {
 	equivalent()
 	if n := count(t, store, `SELECT COUNT(*) FROM rollup_usage_daily`); n != 0 {
 		t.Fatalf("stale final rollups=%d", n)
+	}
+}
+
+func TestIncrementalRollupsEffortNullMessageTimeAndToolCallDirty(t *testing.T) {
+	ctx := context.Background()
+	store, _ := openTemp(t)
+	pricer := &countingPricer{}
+
+	// Seed a session with a non-null session CreatedAt but a NULL message
+	// CreatedAt (which rollup_effort_daily indexes under day='').
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Rollback()
+	at := time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
+	sessID, err := w.UpsertSession(canon.Session{
+		Agent: "claude-code", ExternalID: "null-msg-ts", SourcePath: "/null-msg-ts", CreatedAt: at,
+	}, "h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.InsertMessage(sessID, "claude-code", canon.Message{
+		Seq: 0, Role: canon.RoleAssistant, Model: "model", Effort: "high",
+		Usage: &canon.Usage{InputTokens: 100, OutputTokens: 20},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.RecordSourceFile("/null-msg-ts", "claude-code", "h1", "", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefreshRollups(ctx, pricer); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, store, `SELECT COUNT(*) FROM rollup_effort_daily WHERE day = ''`); n != 1 {
+		t.Fatalf("expected 1 day='' effort rollup row, got %d", n)
+	}
+
+	// Inserting a tool call on an existing session without touching the
+	// session/messages must still dirty session_rollups.tool_calls.
+	w2, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w2.Rollback()
+	if err := w2.InsertToolCall(sessID, canon.ToolCall{MessageSeq: 0, Seq: 0, Name: "Bash", Kind: canon.ToolShell}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefreshRollups(ctx, pricer); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, store, `SELECT tool_calls FROM session_rollups WHERE session_id = ?`, sessID); n != 1 {
+		t.Fatalf("session_rollups.tool_calls = %d, want 1", n)
+	}
+
+	// Pruning the session must clear its stale day='' row in rollup_effort_daily
+	// during incremental RefreshRollups.
+	if _, err := store.PruneMissingSources(ctx, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefreshRollups(ctx, pricer); err != nil {
+		t.Fatal(err)
+	}
+	incremental := rollupSnapshot(t, store)
+	if n := count(t, store, `SELECT COUNT(*) FROM rollup_effort_daily`); n != 0 {
+		t.Fatalf("stale rollup_effort_daily rows after prune = %d", n)
+	}
+	if err := store.RegenerateRollups(ctx, pricer); err != nil {
+		t.Fatal(err)
+	}
+	if full := rollupSnapshot(t, store); full != incremental {
+		t.Fatalf("incremental:\n%s\nfull:\n%s", incremental, full)
 	}
 }

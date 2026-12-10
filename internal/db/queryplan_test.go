@@ -100,8 +100,8 @@ func TestCommandsListStopsAtTheLimit(t *testing.T) {
 		ORDER BY tc.started_at DESC, tc.id DESC
 		LIMIT ? OFFSET ?`, 100, 0)
 
-	if !strings.Contains(plan, "idx_tool_calls_kind") {
-		t.Errorf("commands list does not use idx_tool_calls_kind:\n%s", plan)
+	if !strings.Contains(plan, "idx_tool_calls_shell_cmd") {
+		t.Errorf("commands list does not use idx_tool_calls_shell_cmd:\n%s", plan)
 	}
 	if strings.Contains(plan, "TEMP B-TREE FOR ORDER BY") {
 		t.Errorf("commands list sorts the whole result set before its LIMIT:\n%s", plan)
@@ -200,6 +200,17 @@ func TestV28IndexesEngageOnHotQueries(t *testing.T) {
 			query: `DELETE FROM history WHERE agent_id = ? AND source_path = ?`,
 			args:  []any{1, "/tmp/history.jsonl"},
 			want:  "idx_history_source",
+		},
+		{
+			name:  "overview commands count uses partial shell command index",
+			query: `SELECT COUNT(*) FROM tool_calls WHERE kind = 'shell' AND command <> ''`,
+			want:  "idx_tool_calls_shell_cmd",
+		},
+		{
+			name:  "changes aggregate uses partial lines index",
+			query: `SELECT SUM(lines_added), SUM(lines_removed) FROM tool_calls WHERE lines_added IS NOT NULL AND started_at >= ?`,
+			args:  []any{"2026-01-01"},
+			want:  "idx_tool_calls_lines",
 		},
 	}
 	for _, tc := range cases {

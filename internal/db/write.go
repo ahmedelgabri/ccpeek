@@ -472,6 +472,9 @@ func (w *Writer) InsertToolCall(sessionID int64, tc canon.ToolCall) error {
 	if input == "" {
 		input = "{}"
 	}
+	if err := w.markSessionDirty(sessionID); err != nil {
+		return err
+	}
 	if err := w.noteSessionSeq(sessionID, tc.MessageSeq); err != nil {
 		return err
 	}

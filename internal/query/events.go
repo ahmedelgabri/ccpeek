@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ahmedelgabri/ccpeek/internal/canon"
+	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
 // parseKinds splits a comma-separated kind filter and validates it; an
@@ -579,6 +580,9 @@ func (s *Service) Effort(ctx context.Context, f EffortFilter) ([]EffortRow, erro
 	default:
 		return nil, fmt.Errorf("%w: group=%q (want level or day)", ErrBadRequest, f.GroupBy)
 	}
+	if s.canUseEffortRollups(ctx) {
+		return s.effortFromRollups(ctx, f)
+	}
 	key := first + " || char(31) || m.effort"
 	where, args := windowClauses([]string{"m.role = 'assistant'"}, nil,
 		"m.created_at", f.Agent, f.Since, f.Until)
@@ -614,4 +618,95 @@ func (s *Service) Effort(ctx context.Context, f EffortFilter) ([]EffortRow, erro
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+func (s *Service) canUseEffortRollups(ctx context.Context) bool {
+	if !s.rollupsMatchPricer(ctx) {
+		return false
+	}
+	var dirty, hasEffort, hasUsage bool
+	err := s.store.ReadDB().QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM dirty_sessions),
+		       EXISTS(SELECT 1 FROM rollup_effort_daily),
+		       EXISTS(SELECT 1 FROM message_usage)`).Scan(&dirty, &hasEffort, &hasUsage)
+	return err == nil && !dirty && (hasEffort || !hasUsage)
+}
+
+func (s *Service) effortFromRollups(ctx context.Context, f EffortFilter) ([]EffortRow, error) {
+	first := "a.slug"
+	if f.GroupBy == "day" {
+		first = "r.day"
+	}
+	var where []string
+	var args []any
+	if f.Agent != "" {
+		where = append(where, "a.slug = ?")
+		args = append(args, f.Agent)
+	}
+	if f.Since != "" {
+		where = append(where, "r.day >= ?")
+		args = append(args, f.Since)
+	}
+	if f.Until != "" {
+		// Mirror m.created_at < ? which excludes NULL timestamps (r.day = '').
+		where = append(where, "r.day <> '' AND r.day < ?")
+		args = append(args, exclusiveUntil(f.Until))
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
+		SELECT `+first+` AS head, r.effort,
+		       SUM(r.requests),
+		       SUM(r.input_tokens), SUM(r.output_tokens),
+		       SUM(r.cache_read_tokens), SUM(r.cache_write_tokens),
+		       SUM(r.cost_nanos), SUM(r.cost_reported_nanos), SUM(r.cost_estimated_nanos),
+		       SUM(r.unpriced_input_tokens), SUM(r.unpriced_output_tokens),
+		       SUM(r.unpriced_cache_read_tokens), SUM(r.unpriced_cache_write_tokens)
+		FROM rollup_effort_daily r
+		JOIN agents a ON a.id = r.agent_id
+		`+whereClause(where)+`
+		GROUP BY head, r.effort
+		ORDER BY head, r.effort`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading effort rollups: %w", err)
+	}
+	defer rows.Close()
+	out := []EffortRow{}
+	for rows.Next() {
+		var head, level string
+		var requests int
+		var tokens TokenTotals
+		var totalNanos, repNanos, estNanos pricing.Amount
+		var unpIn, unpOut, unpCR, unpCW int64
+		if err := rows.Scan(&head, &level, &requests,
+			&tokens.Input, &tokens.Output, &tokens.CacheRead, &tokens.CacheWrite,
+			&totalNanos, &repNanos, &estNanos,
+			&unpIn, &unpOut, &unpCR, &unpCW); err != nil {
+			return nil, err
+		}
+		row := EffortRow{
+			Level:    level,
+			Requests: requests,
+			CostTotals: CostTotals{
+				Tokens:                tokens,
+				CostUSD:               totalNanos.USD(),
+				CostUSDExact:          totalNanos.String(),
+				CostReportedUSD:       repNanos.USD(),
+				CostReportedUSDExact:  repNanos.String(),
+				CostEstimatedUSD:      estNanos.USD(),
+				CostEstimatedUSDExact: estNanos.String(),
+			},
+		}
+		if n := unpIn + unpOut + unpCR + unpCW; n > 0 {
+			row.UnpricedTokens = n
+			row.UnpricedTokenTypes = &TokenTotals{
+				Input: unpIn, Output: unpOut, CacheRead: unpCR, CacheWrite: unpCW,
+			}
+		}
+		if f.GroupBy == "day" {
+			row.Day = head
+		} else {
+			row.Agent = head
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }

@@ -155,6 +155,16 @@ func seedV13(t *testing.T, path string) {
 	if _, err := raw.ExecContext(ctx, derivedSchema+derivedVirtualSchema+userSchema); err != nil {
 		t.Fatal(err)
 	}
+	for _, drop := range []string{
+		`DROP INDEX IF EXISTS idx_tool_calls_lines`,
+		`DROP INDEX IF EXISTS idx_tool_calls_shell_cmd`,
+		`DROP TABLE IF EXISTS session_rollups`,
+		`DROP TABLE IF EXISTS rollup_effort_daily`,
+	} {
+		if _, err := raw.ExecContext(ctx, drop); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for table, columns := range map[string][]string{
 		"messages":           {"provider", "text_content", "usage_request_id", "thinking_text", "images_json", "effort"},
 		"tool_calls":         {"result_content", "started_ms", "duration_ms", "lines_added", "lines_removed"},

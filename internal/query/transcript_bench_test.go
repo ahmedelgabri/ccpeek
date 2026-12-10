@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ahmedelgabri/ccpeek/internal/canon"
 	"github.com/ahmedelgabri/ccpeek/internal/db"
+	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
 // BenchmarkTranscriptPage measures one page of a long session's transcript
@@ -69,6 +71,79 @@ func BenchmarkTranscriptPage(b *testing.B) {
 		}
 		if page[0].Text == "" {
 			b.Fatal("transcript text did not come back")
+		}
+	}
+}
+
+func seedSessionsBench(b *testing.B, sessions, msgsPerSession int) (*db.Store, *pricing.Table) {
+	b.Helper()
+	ctx := context.Background()
+	store, err := db.Open(ctx, filepath.Join(b.TempDir(), "v2.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { store.Close() })
+	table, err := pricing.Embedded()
+	if err != nil {
+		b.Fatal(err)
+	}
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		b.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	efforts := []string{"low", "medium", "high", ""}
+	for i := range sessions {
+		ts := base.AddDate(0, 0, i%30)
+		id, err := w.UpsertSession(canon.Session{
+			Agent: "claude-code", ExternalID: fmt.Sprintf("s%d", i),
+			Title: fmt.Sprintf("Session %d", i), CreatedAt: ts, ModifiedAt: ts.Add(time.Hour),
+		}, "h")
+		if err != nil {
+			b.Fatal(err)
+		}
+		for j := range msgsPerSession {
+			if err := w.InsertMessage(id, "claude-code", canon.Message{
+				Seq: j, Role: canon.RoleAssistant, Model: "claude-sonnet-4-5-20250929",
+				Effort:    efforts[j%len(efforts)],
+				CreatedAt: ts.Add(time.Duration(j) * time.Minute),
+				Usage:     &canon.Usage{InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 5000},
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	if err := w.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	if err := store.RegenerateRollups(ctx, table); err != nil {
+		b.Fatal(err)
+	}
+	return store, table
+}
+
+func BenchmarkSessionsPage(b *testing.B) {
+	store, table := seedSessionsBench(b, 200, 100) // 20k usage rows across 200 sessions
+	svc := New(store, table)
+	ctx := context.Background()
+	b.ResetTimer()
+	for b.Loop() {
+		rows, err := svc.Sessions(ctx, SessionsFilter{Limit: 100})
+		if err != nil || len(rows) != 100 {
+			b.Fatalf("Sessions: len=%d err=%v", len(rows), err)
+		}
+	}
+}
+
+func BenchmarkEffort(b *testing.B) {
+	store, table := seedSessionsBench(b, 200, 100) // 20k usage rows
+	svc := New(store, table)
+	ctx := context.Background()
+	b.ResetTimer()
+	for b.Loop() {
+		rows, err := svc.Effort(ctx, EffortFilter{GroupBy: "day"})
+		if err != nil || len(rows) == 0 {
+			b.Fatalf("Effort: len=%d err=%v", len(rows), err)
 		}
 	}
 }

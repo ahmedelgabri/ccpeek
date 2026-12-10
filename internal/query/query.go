@@ -120,11 +120,75 @@ const summaryColumns = `a.slug, se.id, se.external_id, se.title,
 	          WHERE r.from_session_id = se.id AND r.kind = 'subagent_of'), ''),
 	(SELECT COUNT(*) FROM session_relations r WHERE r.to_session_id = se.id AND r.kind = 'subagent_of')`
 
+// summaryRollupColumns extends summaryColumns with materialized session_rollups
+// columns (aliased as sr) so clean sessions skip correlated message/tool counts
+// and per-message Go pricing completely.
+const summaryRollupColumns = `a.slug, se.id, se.external_id, se.title,
+	COALESCE(se.created_at, ''), COALESCE(se.modified_at, ''),
+	se.cwd, se.git_branch,
+	CASE WHEN sr.session_id IS NOT NULL THEN sr.messages ELSE (SELECT COUNT(*) FROM messages m WHERE m.session_id = se.id) END,
+	CASE WHEN sr.session_id IS NOT NULL THEN sr.tool_calls ELSE (SELECT COUNT(*) FROM tool_calls tc WHERE tc.session_id = se.id) END,
+	COALESCE((SELECT p.external_id FROM session_relations r JOIN sessions p ON p.id = r.to_session_id
+	          WHERE r.from_session_id = se.id AND r.kind = 'subagent_of'), ''),
+	COALESCE((SELECT json_extract(r.evidence_json, '$.agentType') FROM session_relations r
+	          WHERE r.from_session_id = se.id AND r.kind = 'subagent_of'), ''),
+	(SELECT COUNT(*) FROM session_relations r WHERE r.to_session_id = se.id AND r.kind = 'subagent_of'),
+	sr.session_id IS NOT NULL,
+	COALESCE(sr.input_tokens, 0), COALESCE(sr.output_tokens, 0),
+	COALESCE(sr.cache_read_tokens, 0), COALESCE(sr.cache_write_tokens, 0),
+	COALESCE(sr.cost_nanos, 0), COALESCE(sr.cost_reported_nanos, 0), COALESCE(sr.cost_estimated_nanos, 0),
+	COALESCE(sr.unpriced_input_tokens, 0), COALESCE(sr.unpriced_output_tokens, 0),
+	COALESCE(sr.unpriced_cache_read_tokens, 0), COALESCE(sr.unpriced_cache_write_tokens, 0)`
+
+const sessionRollupJoin = `LEFT JOIN session_rollups sr ON sr.session_id = se.id
+	AND NOT EXISTS (SELECT 1 FROM dirty_sessions ds WHERE ds.session_id = se.id)`
+
 func scanSummary(rows interface{ Scan(...any) error }, sum *SessionSummary, rowID *int64) error {
 	return rows.Scan(&sum.Agent, rowID, &sum.ID, &sum.Title,
 		&sum.CreatedAt, &sum.ModifiedAt, &sum.CWD, &sum.GitBranch,
 		&sum.Messages, &sum.ToolCalls,
 		&sum.ParentID, &sum.SubagentType, &sum.SubagentCount)
+}
+
+func scanSummaryWithRollup(rows interface{ Scan(...any) error }, sum *SessionSummary, rowID *int64) (hasRollup bool, err error) {
+	var totalNanos, repNanos, estNanos pricing.Amount
+	var unpIn, unpOut, unpCR, unpCW int64
+	if err := rows.Scan(&sum.Agent, rowID, &sum.ID, &sum.Title,
+		&sum.CreatedAt, &sum.ModifiedAt, &sum.CWD, &sum.GitBranch,
+		&sum.Messages, &sum.ToolCalls,
+		&sum.ParentID, &sum.SubagentType, &sum.SubagentCount,
+		&hasRollup,
+		&sum.Tokens.Input, &sum.Tokens.Output, &sum.Tokens.CacheRead, &sum.Tokens.CacheWrite,
+		&totalNanos, &repNanos, &estNanos,
+		&unpIn, &unpOut, &unpCR, &unpCW); err != nil {
+		return false, err
+	}
+	if hasRollup {
+		sum.CostUSD, sum.CostUSDExact = totalNanos.USD(), totalNanos.String()
+		sum.CostReportedUSD, sum.CostReportedUSDExact = repNanos.USD(), repNanos.String()
+		sum.CostEstimatedUSD, sum.CostEstimatedUSDExact = estNanos.USD(), estNanos.String()
+		if n := unpIn + unpOut + unpCR + unpCW; n > 0 {
+			sum.UnpricedTokens = n
+			sum.UnpricedTokenTypes = &TokenTotals{
+				Input: unpIn, Output: unpOut, CacheRead: unpCR, CacheWrite: unpCW,
+			}
+		}
+	}
+	return hasRollup, nil
+}
+
+// rollupsMatchPricer reports whether materialized cost tables were built with
+// the Service's active pricing fingerprint and are not flagged for a full rebuild.
+func (s *Service) rollupsMatchPricer(ctx context.Context) bool {
+	fp := db.PricerFingerprint(s.pricer)
+	if fp == "" {
+		return false
+	}
+	var stored, full string
+	err := s.store.ReadDB().QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT value FROM meta WHERE key = 'pricing_rollup_fingerprint'), ''),
+		       COALESCE((SELECT value FROM meta WHERE key = 'rollups_full'), '0')`).Scan(&stored, &full)
+	return err == nil && full != "1" && stored == fp
 }
 
 // SessionsFilter narrows the sessions op.
@@ -200,6 +264,21 @@ func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSumm
 	}
 	args = append(args, f.Limit, f.Offset)
 
+	if s.rollupsMatchPricer(ctx) {
+		rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
+			SELECT %s
+			FROM sessions se
+			JOIN agents a ON a.id = se.agent_id
+			%s
+			%s
+			ORDER BY se.modified_at DESC, se.id DESC
+			LIMIT ? OFFSET ?`, summaryRollupColumns, sessionRollupJoin, clause), args...)
+		if err != nil {
+			return nil, fmt.Errorf("listing sessions: %w", err)
+		}
+		return s.summariesWithRollups(ctx, rows)
+	}
+
 	rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM sessions se
@@ -212,6 +291,41 @@ func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSumm
 	}
 
 	return s.summaries(ctx, rows)
+}
+
+// summariesWithRollups scans summaryRollupColumns rows and only runs Go-side
+// pricing for rows that are dirty or not yet materialized in session_rollups.
+func (s *Service) summariesWithRollups(ctx context.Context, rows *sql.Rows) ([]SessionSummary, error) {
+	defer rows.Close()
+	var out []SessionSummary
+	var fallbackIDs []int64
+	var fallbackIdx []int
+	for rows.Next() {
+		var sum SessionSummary
+		var rowID int64
+		hasRollup, err := scanSummaryWithRollup(rows, &sum, &rowID)
+		if err != nil {
+			return nil, err
+		}
+		if !hasRollup {
+			fallbackIDs = append(fallbackIDs, rowID)
+			fallbackIdx = append(fallbackIdx, len(out))
+		}
+		out = append(out, sum)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(fallbackIDs) > 0 {
+		fallbackSums := make([]SessionSummary, len(fallbackIDs))
+		if err := s.attachCosts(ctx, fallbackIDs, fallbackSums); err != nil {
+			return nil, err
+		}
+		for i, idx := range fallbackIdx {
+			out[idx].CostTotals = fallbackSums[i].CostTotals
+		}
+	}
+	return out, nil
 }
 
 // summaries scans summaryColumns rows and attaches their costs.
@@ -436,15 +550,31 @@ func (s *Service) Session(ctx context.Context, agentSlug, externalID string) (*S
 
 	detail := &SessionDetail{}
 	var ignored int64
-	err = scanSummary(s.store.ReadDB().QueryRowContext(ctx, `
-		SELECT `+summaryColumns+`
-		FROM sessions se JOIN agents a ON a.id = se.agent_id
-		WHERE se.id = ?`, rowID), &detail.SessionSummary, &ignored)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.attachCost(ctx, rowID, &detail.SessionSummary); err != nil {
-		return nil, err
+	if s.rollupsMatchPricer(ctx) {
+		hasRollup, err := scanSummaryWithRollup(s.store.ReadDB().QueryRowContext(ctx, `
+			SELECT `+summaryRollupColumns+`
+			FROM sessions se JOIN agents a ON a.id = se.agent_id
+			`+sessionRollupJoin+`
+			WHERE se.id = ?`, rowID), &detail.SessionSummary, &ignored)
+		if err != nil {
+			return nil, err
+		}
+		if !hasRollup {
+			if err := s.attachCost(ctx, rowID, &detail.SessionSummary); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		err = scanSummary(s.store.ReadDB().QueryRowContext(ctx, `
+			SELECT `+summaryColumns+`
+			FROM sessions se JOIN agents a ON a.id = se.agent_id
+			WHERE se.id = ?`, rowID), &detail.SessionSummary, &ignored)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.attachCost(ctx, rowID, &detail.SessionSummary); err != nil {
+			return nil, err
+		}
 	}
 	if detail.SubagentCount > 0 {
 		if err := s.attachSubagents(ctx, rowID, detail); err != nil {

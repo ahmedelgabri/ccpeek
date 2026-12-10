@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 28
+const schemaVersion = 29
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -191,6 +191,8 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_external ON tool_calls(session_id, ext
 CREATE INDEX IF NOT EXISTS idx_tool_calls_msg_seq ON tool_calls(session_id, message_seq, seq);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_name ON tool_calls(name);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_file ON tool_calls(file_path) WHERE file_path <> '';
+CREATE INDEX IF NOT EXISTS idx_tool_calls_shell_cmd ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> '';
+CREATE INDEX IF NOT EXISTS idx_tool_calls_lines ON tool_calls(started_at, session_id, file_path, lines_added, lines_removed) WHERE lines_added IS NOT NULL;
 -- The Overview's recent-file-edits feed: newest write/edit first, capped
 -- at 120. Its predicate is spelled here literally so the planner uses the
 -- index for both the filter AND the order, letting the LIMIT stop early
@@ -387,6 +389,42 @@ CREATE TABLE IF NOT EXISTS rollup_session_days (
 );
 CREATE INDEX IF NOT EXISTS idx_rollup_session_days_session ON rollup_session_days(session_id, day);
 
+CREATE TABLE IF NOT EXISTS session_rollups (
+	session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	messages INTEGER NOT NULL DEFAULT 0,
+	tool_calls INTEGER NOT NULL DEFAULT 0,
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	cost_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+	unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS rollup_effort_daily (
+	day TEXT NOT NULL,
+	agent_id INTEGER NOT NULL,
+	effort TEXT NOT NULL DEFAULT '',
+	requests INTEGER NOT NULL DEFAULT 0,
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	cost_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+	unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (day, agent_id, effort)
+);
+
 -- Secret-scan findings are derived (rescannable); the user's ignore
 -- decisions live in user_annotations keyed by natural key.
 -- scan_state records the content hash each entity carried when it was
@@ -570,6 +608,8 @@ CREATE TABLE IF NOT EXISTS user_annotations (
 var derivedTables = []string{
 	"scan_findings",
 	"scan_state",
+	"session_rollups",
+	"rollup_effort_daily",
 	"rollup_session_days",
 	"rollup_usage_daily",
 	"dirty_sessions",
@@ -772,6 +812,54 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_history_session ON history(session_id) WHERE session_id IS NOT NULL`,
 			`CREATE INDEX IF NOT EXISTS idx_history_source ON history(source_path, agent_id)`,
 			`CREATE INDEX IF NOT EXISTS idx_rollup_session_days_session ON rollup_session_days(session_id, day)`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	// v29: materialized session and effort rollups plus partial covering
+	// indexes for shell command counts/lists and file-churn aggregates.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE TABLE IF NOT EXISTS session_rollups (
+				session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+				messages INTEGER NOT NULL DEFAULT 0,
+				tool_calls INTEGER NOT NULL DEFAULT 0,
+				input_tokens INTEGER NOT NULL DEFAULT 0,
+				output_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				cost_nanos INTEGER NOT NULL DEFAULT 0,
+				cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+				cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+				unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0
+			)`,
+			`CREATE TABLE IF NOT EXISTS rollup_effort_daily (
+				day TEXT NOT NULL,
+				agent_id INTEGER NOT NULL,
+				effort TEXT NOT NULL DEFAULT '',
+				requests INTEGER NOT NULL DEFAULT 0,
+				input_tokens INTEGER NOT NULL DEFAULT 0,
+				output_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				cost_nanos INTEGER NOT NULL DEFAULT 0,
+				cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+				cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+				unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				PRIMARY KEY (day, agent_id, effort)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_tool_calls_shell_cmd ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> ''`,
+			`CREATE INDEX IF NOT EXISTS idx_tool_calls_lines ON tool_calls(started_at, session_id, file_path, lines_added, lines_removed) WHERE lines_added IS NOT NULL`,
+			`INSERT OR REPLACE INTO meta(key,value) VALUES ('rollups_full','1')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
