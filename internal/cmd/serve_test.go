@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"compress/gzip"
 	"context"
 	"io"
 	"net"
@@ -83,6 +84,103 @@ func TestLegacyRedirectsBlockOpenRedirect(t *testing.T) {
 		if strings.HasPrefix(loc, "//") || strings.HasPrefix(loc, `/\`) || strings.Contains(loc, "://") {
 			t.Errorf("%s redirected to %q", p, loc)
 		}
+	}
+}
+
+func TestGzipMiddlewareCompressesJSONAndSkipsSSE(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/events" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: ping\ndata: {}\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hello":"world"}`))
+	})
+	h := gzipMiddleware(inner)
+
+	req := httptest.NewRequest("GET", "http://127.0.0.1:3000/api/v1/stats", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	gr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	body, err := io.ReadAll(gr)
+	gr.Close()
+	if err != nil || string(body) != `{"hello":"world"}` {
+		t.Fatalf("decoded = %q err=%v", string(body), err)
+	}
+
+	sseReq := httptest.NewRequest("GET", "http://127.0.0.1:3000/api/v1/events", nil)
+	sseReq.Header.Set("Accept-Encoding", "gzip")
+	sseRec := httptest.NewRecorder()
+	h.ServeHTTP(sseRec, sseReq)
+	if got := sseRec.Header().Get("Content-Encoding"); got != "" {
+		t.Errorf("SSE Content-Encoding = %q, want empty", got)
+	}
+
+	// Empty-body status must not emit a 20-byte gzip stream or Content-Encoding.
+	emptyH := gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/sessions")
+		w.WriteHeader(http.StatusMovedPermanently)
+	}))
+	emptyReq := httptest.NewRequest("POST", "http://127.0.0.1:3000/legacy", nil)
+	emptyReq.Header.Set("Accept-Encoding", "gzip")
+	emptyRec := httptest.NewRecorder()
+	emptyH.ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusMovedPermanently {
+		t.Errorf("empty status = %d, want 301", emptyRec.Code)
+	}
+	if got := emptyRec.Header().Get("Content-Encoding"); got != "" {
+		t.Errorf("empty Content-Encoding = %q, want empty", got)
+	}
+	if emptyRec.Body.Len() != 0 {
+		t.Errorf("empty body len = %d, want 0", emptyRec.Body.Len())
+	}
+
+	// 1xx informational status must pass through without suppressing final status.
+	var codes []int
+	hintRec := &codeCaptureWriter{ResponseWriter: httptest.NewRecorder(), codes: &codes}
+	hintH := gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	hintReq := httptest.NewRequest("GET", "http://127.0.0.1:3000/api/v1/stats", nil)
+	hintReq.Header.Set("Accept-Encoding", "gzip")
+	hintH.ServeHTTP(hintRec, hintReq)
+	if len(codes) != 2 || codes[0] != http.StatusEarlyHints || codes[1] != http.StatusCreated {
+		t.Errorf("1xx+final codes = %v, want [103 201]", codes)
+	}
+	if got := hintRec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Errorf("1xx+final Content-Encoding = %q, want gzip", got)
+	}
+
+	// gzip;q=0 explicitly declines gzip encoding.
+	q0Req := httptest.NewRequest("GET", "http://127.0.0.1:3000/api/v1/stats", nil)
+	q0Req.Header.Set("Accept-Encoding", "gzip;q=0, identity")
+	q0Rec := httptest.NewRecorder()
+	h.ServeHTTP(q0Rec, q0Req)
+	if got := q0Rec.Header().Get("Content-Encoding"); got != "" {
+		t.Errorf("q=0 Content-Encoding = %q, want empty", got)
+	}
+}
+
+type codeCaptureWriter struct {
+	http.ResponseWriter
+	codes *[]int
+}
+
+func (c *codeCaptureWriter) WriteHeader(code int) {
+	*c.codes = append(*c.codes, code)
+	if code >= 200 {
+		c.ResponseWriter.WriteHeader(code)
 	}
 }
 

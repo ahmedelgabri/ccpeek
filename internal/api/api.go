@@ -12,9 +12,11 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ahmedelgabri/ccpeek/internal/model"
 	"github.com/ahmedelgabri/ccpeek/internal/ops"
@@ -433,13 +435,42 @@ func (h *handlers) transcript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The web UI renders prose messages as markdown; tool records and
-	// system events stay literal.
+	// system events stay literal. Fan out rendering across a small worker
+	// pool on larger transcript pages to cut p99 latency.
+	renderTranscriptMarkdown(msgs)
+	writeJSON(w, http.StatusOK, msgs)
+}
+
+func renderTranscriptMarkdown(msgs []query.TranscriptMessage) {
+	var indices []int
 	for i := range msgs {
-		if msgs[i].Kind == "message" {
-			msgs[i].HTML = renderMarkdown(msgs[i].Text)
+		if msgs[i].Kind == "message" && msgs[i].Text != "" {
+			indices = append(indices, i)
 		}
 	}
-	writeJSON(w, http.StatusOK, msgs)
+	workers := min(runtime.GOMAXPROCS(0), 4)
+	if workers <= 1 || len(indices) < 16 {
+		for _, i := range indices {
+			msgs[i].HTML = renderMarkdown(msgs[i].Text)
+		}
+		return
+	}
+	ch := make(chan int, len(indices))
+	for _, i := range indices {
+		ch <- i
+	}
+	close(ch)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for i := range ch {
+				msgs[i].HTML = renderMarkdown(msgs[i].Text)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func (h *handlers) sessionTools(w http.ResponseWriter, r *http.Request) {

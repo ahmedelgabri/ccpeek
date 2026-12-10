@@ -1,11 +1,14 @@
 package cmd
 
 import (
+	"compress/gzip"
 	"context"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +52,148 @@ func buildServeHandler(apiHandler http.Handler) http.Handler {
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/", spa)
 	registerLegacyRedirects(mux, spa)
-	return requestLog(api.LoopbackOnly(mux))
+	return requestLog(api.LoopbackOnly(gzipMiddleware(mux)))
+}
+
+var gzipPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gz          *gzip.Writer
+	status      int
+	wroteHeader bool
+	bypass      bool
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	if g.wroteHeader {
+		return
+	}
+	if code >= 100 && code < 200 {
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	if code == http.StatusNoContent || code == http.StatusNotModified {
+		g.wroteHeader = true
+		g.bypass = true
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	// Defer header emission and gzip allocation until the first body byte so
+	// header-only responses (e.g. non-GET redirects) stay empty without a
+	// 20-byte empty gzip stream.
+	if g.status == 0 {
+		g.status = code
+	}
+}
+
+func (g *gzipResponseWriter) commitOnWrite(p []byte) {
+	code := g.status
+	if code == 0 {
+		code = http.StatusOK
+	}
+	g.wroteHeader = true
+	h := g.Header()
+	if h.Get("Content-Type") == "" && len(p) > 0 {
+		h.Set("Content-Type", http.DetectContentType(p))
+	}
+	ct := h.Get("Content-Type")
+	if h.Get("Content-Encoding") != "" ||
+		strings.HasPrefix(ct, "text/event-stream") ||
+		strings.HasPrefix(ct, "image/") {
+		g.bypass = true
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	h.Del("Content-Length")
+	h.Set("Content-Encoding", "gzip")
+	h.Add("Vary", "Accept-Encoding")
+	gw := gzipPool.Get().(*gzip.Writer)
+	gw.Reset(g.ResponseWriter)
+	g.gz = gw
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) {
+	if !g.wroteHeader {
+		if len(p) == 0 {
+			return 0, nil
+		}
+		g.commitOnWrite(p)
+	}
+	if g.bypass {
+		return g.ResponseWriter.Write(p)
+	}
+	return g.gz.Write(p)
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if !g.wroteHeader && g.status != 0 && strings.HasPrefix(g.Header().Get("Content-Type"), "text/event-stream") {
+		g.wroteHeader = true
+		g.bypass = true
+		g.ResponseWriter.WriteHeader(g.status)
+	}
+	if g.gz != nil {
+		_ = g.gz.Flush()
+	}
+	if f, ok := g.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+
+func (g *gzipResponseWriter) close() {
+	if g.gz != nil {
+		_ = g.gz.Close()
+		g.gz.Reset(io.Discard)
+		gzipPool.Put(g.gz)
+		g.gz = nil
+		return
+	}
+	if !g.wroteHeader && g.status != 0 {
+		g.wroteHeader = true
+		g.ResponseWriter.WriteHeader(g.status)
+	}
+}
+
+func acceptsGzip(header string) bool {
+	for part := range strings.SplitSeq(header, ",") {
+		enc, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(enc), "gzip") {
+			continue
+		}
+		for param := range strings.SplitSeq(params, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q <= 0 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead ||
+			r.Header.Get("Range") != "" ||
+			r.URL.Path == "/api/v1/events" ||
+			!acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		gw := &gzipResponseWriter{ResponseWriter: w}
+		defer gw.close()
+		next.ServeHTTP(gw, r)
+	})
 }
 
 // registerLegacyRedirects maps v1 routes to their session-centric

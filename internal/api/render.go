@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -112,16 +113,27 @@ func renderArtifact(kind, content string) string {
 // megabyte blobs); the UI falls back to preformatted text.
 const renderMarkdownLimit = 128 * 1024
 
+var mdBufPool = sync.Pool{
+	New: func() any { return new(bytes.Buffer) },
+}
+
 // renderMarkdown converts markdown to sanitized HTML ("" on failure or
 // oversized input).
 func renderMarkdown(text string) string {
 	if text == "" || len(text) > renderMarkdownLimit {
 		return ""
 	}
-	var buf bytes.Buffer
-	if err := md.Convert([]byte(text), &buf); err != nil {
+	buf := mdBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	err := md.Convert([]byte(text), buf)
+	var out string
+	if err != nil {
 		log.Printf("markdown render failed: %v", err)
-		return ""
+	} else {
+		out = buf.String()
 	}
-	return buf.String()
+	if buf.Cap() <= 64*1024 {
+		mdBufPool.Put(buf)
+	}
+	return out
 }
