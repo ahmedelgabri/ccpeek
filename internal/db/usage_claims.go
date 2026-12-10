@@ -65,7 +65,11 @@ func richerUsage(prior, candidate canon.Usage) (canon.Usage, bool) {
 func (w *Writer) selectUsage(k usageKey, candidate canon.Usage) (canon.Usage, bool, error) {
 	var version int
 	var raw, source string
-	err := w.tx.QueryRowContext(w.ctx, `SELECT parser_version,usage_json,source_path FROM usage_claim_versions WHERE agent_id=? AND content_id=? AND request_id=? ORDER BY parser_version DESC LIMIT 1`, k.agentID, k.contentID, k.requestID).Scan(&version, &raw, &source)
+	stSel, err := w.prepare(&w.stmtSelectClaimVer, `SELECT parser_version,usage_json,source_path FROM usage_claim_versions WHERE agent_id=? AND content_id=? AND request_id=? ORDER BY parser_version DESC LIMIT 1`)
+	if err != nil {
+		return candidate, false, err
+	}
+	err = stSel.QueryRowContext(w.ctx, k.agentID, k.contentID, k.requestID).Scan(&version, &raw, &source)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return candidate, false, err
 	}
@@ -91,10 +95,18 @@ func (w *Writer) selectUsage(k usageKey, candidate canon.Usage) (canon.Usage, bo
 	if err != nil {
 		return candidate, false, err
 	}
-	if _, err := w.tx.ExecContext(w.ctx, `INSERT INTO usage_claim_versions(agent_id,content_id,request_id,parser_version,source_path,usage_json) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,content_id,request_id,parser_version) DO UPDATE SET source_path=excluded.source_path,usage_json=excluded.usage_json`, k.agentID, k.contentID, k.requestID, w.usageVersion, selectedSource, string(body)); err != nil {
+	stVer, err := w.prepare(&w.stmtUpsertClaimVer, `INSERT INTO usage_claim_versions(agent_id,content_id,request_id,parser_version,source_path,usage_json) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,content_id,request_id,parser_version) DO UPDATE SET source_path=excluded.source_path,usage_json=excluded.usage_json`)
+	if err != nil {
 		return candidate, false, err
 	}
-	_, err = w.tx.ExecContext(w.ctx, `INSERT INTO usage_claims(agent_id,content_id,request_id,usage_json) VALUES(?,?,?,?) ON CONFLICT(agent_id,content_id,request_id) DO UPDATE SET usage_json=excluded.usage_json`, k.agentID, k.contentID, k.requestID, string(body))
+	if _, err := stVer.ExecContext(w.ctx, k.agentID, k.contentID, k.requestID, w.usageVersion, selectedSource, string(body)); err != nil {
+		return candidate, false, err
+	}
+	stClaim, err := w.prepare(&w.stmtUpsertClaim, `INSERT INTO usage_claims(agent_id,content_id,request_id,usage_json) VALUES(?,?,?,?) ON CONFLICT(agent_id,content_id,request_id) DO UPDATE SET usage_json=excluded.usage_json`)
+	if err != nil {
+		return candidate, false, err
+	}
+	_, err = stClaim.ExecContext(w.ctx, k.agentID, k.contentID, k.requestID, string(body))
 	return candidate, corrected, err
 }
 

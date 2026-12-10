@@ -29,6 +29,51 @@ type Writer struct {
 	changes       map[int64]*sessionChange
 	usageSource   string
 	usageVersion  int
+
+	// Lazily prepared statements reused across rows in this transaction.
+	stmts               []*sql.Stmt
+	stmtInsertSearchDoc *sql.Stmt
+	stmtInsertMessage   *sql.Stmt
+	stmtLookupUsage     *sql.Stmt
+	stmtUpdateUsage     *sql.Stmt
+	stmtInsertUsage     *sql.Stmt
+	stmtInsertToolCall  *sql.Stmt
+	stmtInsertEvent     *sql.Stmt
+	stmtUpdateToolRes   *sql.Stmt
+	stmtSelectClaimVer  *sql.Stmt
+	stmtUpsertClaimVer  *sql.Stmt
+	stmtUpsertClaim     *sql.Stmt
+}
+
+func (w *Writer) prepare(slot **sql.Stmt, query string) (*sql.Stmt, error) {
+	if *slot != nil {
+		return *slot, nil
+	}
+	st, err := w.tx.PrepareContext(w.ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	*slot = st
+	w.stmts = append(w.stmts, st)
+	return st, nil
+}
+
+func (w *Writer) closeStmts() {
+	for _, st := range w.stmts {
+		_ = st.Close()
+	}
+	w.stmts = nil
+	w.stmtInsertSearchDoc = nil
+	w.stmtInsertMessage = nil
+	w.stmtLookupUsage = nil
+	w.stmtUpdateUsage = nil
+	w.stmtInsertUsage = nil
+	w.stmtInsertToolCall = nil
+	w.stmtInsertEvent = nil
+	w.stmtUpdateToolRes = nil
+	w.stmtSelectClaimVer = nil
+	w.stmtUpsertClaimVer = nil
+	w.stmtUpsertClaim = nil
 }
 
 type sessionKey struct {
@@ -69,11 +114,13 @@ func (w *Writer) Commit() error {
 		_ = w.Rollback()
 		return err
 	}
+	w.closeStmts()
 	return w.tx.Commit()
 }
 
 // Rollback aborts the transaction; safe to defer after Commit.
 func (w *Writer) Rollback() error {
+	w.closeStmts()
 	err := w.tx.Rollback()
 	if errors.Is(err, sql.ErrTxDone) {
 		return nil
@@ -213,10 +260,13 @@ func (w *Writer) InsertSearchDoc(sessionID, artifactID int64, docType string, se
 	if artifactID != 0 {
 		aid = artifactID
 	}
-	_, err := w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtInsertSearchDoc, `
 		INSERT INTO search_docs (session_id, artifact_id, doc_type, seq, title, text_content)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		sid, aid, docType, seq, title, text)
+		VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("preparing search doc (%s): %w", docType, err)
+	}
+	_, err = st.ExecContext(w.ctx, sid, aid, docType, seq, title, text)
 	if err != nil {
 		return fmt.Errorf("inserting search doc (%s): %w", docType, err)
 	}
@@ -264,12 +314,16 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 			usageCorrected = corrected
 		}
 	}
-	res, err := w.tx.ExecContext(w.ctx, `
+	stMsg, err := w.prepare(&w.stmtInsertMessage, `
 		INSERT INTO messages
 			(session_id, seq, external_id, parent_external_id, content_id,
 			 role, kind, created_at, provider, model, cwd, is_sidechain, content, text_content, usage_request_id,
 			 thinking_text, images_json, effort)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("preparing message insert seq %d: %w", msg.Seq, err)
+	}
+	res, err := stMsg.ExecContext(w.ctx,
 		sessionID, msg.Seq, msg.ExternalID, msg.ParentExternalID, msg.ContentID,
 		string(msg.Role), kindText(msg.Kind), timeText(msg.CreatedAt),
 		msg.Provider, msg.Model, msg.CWD, boolInt(msg.IsSidechain), string(msg.Content), msg.Text, requestID,
@@ -296,7 +350,7 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 		var existingID, existingOut, existingTotal int64
 		var existingReported sql.NullFloat64
 		var existingReportedNanos sql.NullInt64
-		err = w.tx.QueryRowContext(w.ctx, `
+		stLookup, err := w.prepare(&w.stmtLookupUsage, `
 			SELECT u.message_id, u.output_tokens,
 			       u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens,
 			       u.reported_cost_usd, u.reported_cost_nanos
@@ -305,8 +359,11 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 			JOIN sessions s ON s.id = m.session_id
 			WHERE s.agent_id = ? AND m.content_id = ? AND m.content_id <> ''
 			  AND u.request_id = ?
-			LIMIT 1`,
-			agentID, msg.ContentID, msg.Usage.RequestID).
+			LIMIT 1`)
+		if err != nil {
+			return fmt.Errorf("preparing usage dedupe lookup: %w", err)
+		}
+		err = stLookup.QueryRowContext(w.ctx, agentID, msg.ContentID, msg.Usage.RequestID).
 			Scan(&existingID, &existingOut, &existingTotal, &existingReported, &existingReportedNanos)
 		switch {
 		case err == nil:
@@ -339,13 +396,17 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 						}
 					}
 				}
-				if _, err := w.tx.ExecContext(w.ctx, `
+				stUpd, err := w.prepare(&w.stmtUpdateUsage, `
 					UPDATE message_usage SET
 						input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
 						cache_write_tokens = ?, cache_write_1h_tokens = ?,
 						reasoning_tokens = ?, service_tier = ?, reported_cost_usd = ?,
 						reported_cost_nanos = ?
-					WHERE message_id = ?`,
+					WHERE message_id = ?`)
+				if err != nil {
+					return fmt.Errorf("preparing deduplicated usage update: %w", err)
+				}
+				if _, err := stUpd.ExecContext(w.ctx,
 					u.InputTokens, u.OutputTokens, u.CacheReadTokens,
 					u.CacheWriteTokens, u.CacheWrite1hTokens, u.ReasoningTokens,
 					u.ServiceTier, selectedCost, selectedNanos, existingID); err != nil {
@@ -372,12 +433,16 @@ func (w *Writer) insertUsage(msgID int64, u canon.Usage) error {
 	if err != nil {
 		return err
 	}
-	if _, err := w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtInsertUsage, `
 		INSERT INTO message_usage
 			(message_id, input_tokens, output_tokens, cache_read_tokens,
 			 cache_write_tokens, cache_write_1h_tokens, reasoning_tokens,
 			 service_tier, reported_cost_usd, reported_cost_nanos, request_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("preparing usage insert for message seq %d: %w", msgID, err)
+	}
+	if _, err := st.ExecContext(w.ctx,
 		msgID, u.InputTokens, u.OutputTokens, u.CacheReadTokens,
 		u.CacheWriteTokens, u.CacheWrite1hTokens, u.ReasoningTokens,
 		u.ServiceTier, u.ReportedCostUSD, reportedNanos, u.RequestID); err != nil {
@@ -412,12 +477,16 @@ func (w *Writer) InsertToolCall(sessionID int64, tc canon.ToolCall) error {
 	}
 	// The excerpt bound is applied here, where every adapter's calls
 	// converge, rather than trusted from each of them.
-	_, err := w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtInsertToolCall, `
 		INSERT INTO tool_calls
 			(session_id, message_seq, seq, external_id, name, kind, input_json,
 			 result_status, result_excerpt, file_path, command, old_text, new_text,
 			 started_at, started_ms, duration_ms, lines_added, lines_removed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("preparing tool call insert seq %d (%s): %w", tc.Seq, tc.Name, err)
+	}
+	_, err = st.ExecContext(w.ctx,
 		sessionID, tc.MessageSeq, tc.Seq, tc.ExternalID, tc.Name, string(kind), input,
 		tc.ResultStatus, tc.ResultExcerpt, tc.FilePath,
 		tc.Command,
@@ -453,10 +522,14 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 	if err := w.noteSessionSeq(sessionID, ev.MessageSeq); err != nil {
 		return err
 	}
-	_, err := w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtInsertEvent, `
 		INSERT INTO session_events
 			(session_id, message_seq, kind, at, label, status, duration_ms, detail, payload_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("preparing %s event insert: %w", ev.Kind, err)
+	}
+	_, err = st.ExecContext(w.ctx,
 		sessionID, ev.MessageSeq, string(ev.Kind), timeText(ev.At), ev.Label, ev.Status,
 		ev.DurationMs, detail, payload)
 	if err != nil {
@@ -476,7 +549,7 @@ func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) err
 	// is not a negative duration; the duration stays unknown.
 	// The literal `external_id <> ''` lets SQLite prove the partial index
 	// idx_tool_calls_external applies instead of scanning the session's calls.
-	rows, err := w.tx.QueryContext(w.ctx, `
+	st, err := w.prepare(&w.stmtUpdateToolRes, `
 		UPDATE tool_calls SET result_status = ?, result_excerpt = ?, result_content = ?,
 			duration_ms = CASE
 				WHEN ? IS NOT NULL AND started_ms IS NOT NULL AND ? >= started_ms THEN ? - started_ms
@@ -485,7 +558,11 @@ func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) err
 			lines_added = COALESCE(?, lines_added),
 			lines_removed = COALESCE(?, lines_removed)
 		WHERE session_id = ? AND external_id = ? AND external_id <> ''
-		RETURNING message_seq`,
+		RETURNING message_seq`)
+	if err != nil {
+		return fmt.Errorf("preparing tool call result update %s: %w", res.CallExternalID, err)
+	}
+	rows, err := st.QueryContext(w.ctx,
 		res.Status, res.Excerpt, res.Content,
 		unixMillis(res.At), unixMillis(res.At), unixMillis(res.At),
 		linesAdded(res.Lines), linesRemoved(res.Lines),

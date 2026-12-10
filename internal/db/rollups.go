@@ -367,5 +367,11 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.path != "" && s.path != ":memory:" {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
+	}
+	return nil
 }
