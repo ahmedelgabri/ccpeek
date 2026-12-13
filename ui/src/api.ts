@@ -18,6 +18,7 @@ export interface SessionSummary {
   gitBranch?: string;
   messages: number;
   toolCalls: number;
+  recentTools?: string[];
   tokens: TokenTotals;
   costUSD: number;
   costUSDExact: string;
@@ -358,6 +359,7 @@ export const api = {
     since?: string;
     until?: string;
     subagents?: string;
+    activity?: string;
     limit?: string;
     offset?: string;
   }) => get<SessionSummary[]>("/sessions", filters),

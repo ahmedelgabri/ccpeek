@@ -159,6 +159,7 @@ func Registry() []Op {
 				{Name: "model", Type: "string", Desc: "Filter to sessions that used a model"},
 				sinceParam, untilParam,
 				{Name: "query", Type: "string", Desc: "Substring filter on session title", CLIFlag: "title"},
+				{Name: "activity", Type: "boolean", Desc: "Include the last 20 tool kinds per session in call order"},
 				{Name: "subagents", Type: "boolean", Desc: "Include subagent sessions (hidden by default; a parent's `session` lists its own)"},
 				limitParam("Maximum results", query.SessionsLimit),
 				{Name: "offset", Type: "integer", Desc: "Pagination offset"},
@@ -169,6 +170,7 @@ func Registry() []Op {
 					Model: a.Str["model"], Since: a.Str["since"],
 					Until: a.Str["until"], Query: a.Str["query"],
 					Subagents: a.Bool["subagents"],
+					Activity:  a.Bool["activity"],
 					Limit:     a.Int["limit"], Offset: a.Int["offset"],
 				})
 				return out, len(out) == 0, err

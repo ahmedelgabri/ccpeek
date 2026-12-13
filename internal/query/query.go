@@ -9,8 +9,10 @@ package query
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -71,15 +73,16 @@ type TokenTotals struct {
 
 // SessionSummary is one row of the primary `sessions` op.
 type SessionSummary struct {
-	Agent      string `json:"agent"`
-	ID         string `json:"id"` // external id
-	Title      string `json:"title"`
-	CreatedAt  string `json:"createdAt"`
-	ModifiedAt string `json:"modifiedAt"`
-	CWD        string `json:"cwd"`
-	GitBranch  string `json:"gitBranch,omitempty"`
-	Messages   int    `json:"messages"`
-	ToolCalls  int    `json:"toolCalls"`
+	Agent       string   `json:"agent"`
+	ID          string   `json:"id"` // external id
+	Title       string   `json:"title"`
+	CreatedAt   string   `json:"createdAt"`
+	ModifiedAt  string   `json:"modifiedAt"`
+	CWD         string   `json:"cwd"`
+	GitBranch   string   `json:"gitBranch,omitempty"`
+	Messages    int      `json:"messages"`
+	ToolCalls   int      `json:"toolCalls"`
+	RecentTools []string `json:"recentTools,omitempty"`
 	CostTotals
 	// ParentID is set on a subagent's session: the session (or parent
 	// subagent) that spawned it. SubagentType is the spawning agent type
@@ -203,6 +206,7 @@ type SessionsFilter struct {
 	// parent can spawn dozens, and they read as noise beside the
 	// conversations a person actually had. The parent's detail lists them.
 	Subagents bool
+	Activity  bool // include the most recent tool kinds in call order
 	Limit     int
 	Offset    int
 }
@@ -276,7 +280,7 @@ func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSumm
 		if err != nil {
 			return nil, fmt.Errorf("listing sessions: %w", err)
 		}
-		return s.summariesWithRollups(ctx, rows)
+		return s.summariesWithRollups(ctx, rows, f.Activity)
 	}
 
 	rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
@@ -290,14 +294,15 @@ func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSumm
 		return nil, fmt.Errorf("listing sessions: %w", err)
 	}
 
-	return s.summaries(ctx, rows)
+	return s.summaries(ctx, rows, f.Activity)
 }
 
 // summariesWithRollups scans summaryRollupColumns rows and only runs Go-side
 // pricing for rows that are dirty or not yet materialized in session_rollups.
-func (s *Service) summariesWithRollups(ctx context.Context, rows *sql.Rows) ([]SessionSummary, error) {
+func (s *Service) summariesWithRollups(ctx context.Context, rows *sql.Rows, activity bool) ([]SessionSummary, error) {
 	defer rows.Close()
 	var out []SessionSummary
+	var activityIDs []int64
 	var fallbackIDs []int64
 	var fallbackIdx []int
 	for rows.Next() {
@@ -306,6 +311,9 @@ func (s *Service) summariesWithRollups(ctx context.Context, rows *sql.Rows) ([]S
 		hasRollup, err := scanSummaryWithRollup(rows, &sum, &rowID)
 		if err != nil {
 			return nil, err
+		}
+		if activity {
+			activityIDs = append(activityIDs, rowID)
 		}
 		if !hasRollup {
 			fallbackIDs = append(fallbackIDs, rowID)
@@ -325,11 +333,11 @@ func (s *Service) summariesWithRollups(ctx context.Context, rows *sql.Rows) ([]S
 			out[idx].CostTotals = fallbackSums[i].CostTotals
 		}
 	}
-	return out, nil
+	return s.withActivity(ctx, activityIDs, out)
 }
 
 // summaries scans summaryColumns rows and attaches their costs.
-func (s *Service) summaries(ctx context.Context, rows *sql.Rows) ([]SessionSummary, error) {
+func (s *Service) summaries(ctx context.Context, rows *sql.Rows, activity bool) ([]SessionSummary, error) {
 	defer rows.Close()
 	var out []SessionSummary
 	var rowIDs []int64
@@ -348,7 +356,48 @@ func (s *Service) summaries(ctx context.Context, rows *sql.Rows) ([]SessionSumma
 	if err := s.attachCosts(ctx, rowIDs, out); err != nil {
 		return nil, err
 	}
+	if activity {
+		return s.withActivity(ctx, rowIDs, out)
+	}
 	return out, nil
+}
+
+// One bounded reverse index scan per session in a single page query. Neither
+// large tool payloads nor the entire history belong on the session list.
+func (s *Service) withActivity(ctx context.Context, ids []int64, page []SessionSummary) ([]SessionSummary, error) {
+	if len(ids) == 0 {
+		return page, nil
+	}
+	args := make([]any, len(ids))
+	byID := make(map[int64]int, len(ids))
+	for i, id := range ids {
+		args[i] = id
+		byID[id] = i
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
+		SELECT se.id, (
+			SELECT json_group_array(kind) FROM (
+				SELECT kind FROM tool_calls WHERE session_id = se.id ORDER BY seq DESC LIMIT 20
+			)
+		)
+		FROM sessions se WHERE se.id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing session activity: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var kinds []byte
+		if err := rows.Scan(&id, &kinds); err != nil {
+			return nil, err
+		}
+		session := &page[byID[id]]
+		if err := json.Unmarshal(kinds, &session.RecentTools); err != nil {
+			return nil, err
+		}
+		slices.Reverse(session.RecentTools)
+	}
+	return page, rows.Err()
 }
 
 // attachCost computes one session's token totals and auto-mode cost.
@@ -784,7 +833,7 @@ func (s *Service) attachSubagents(ctx context.Context, rowID int64, detail *Sess
 	if err != nil {
 		return err
 	}
-	if detail.Subagents, err = s.summaries(ctx, rows); err != nil {
+	if detail.Subagents, err = s.summaries(ctx, rows, false); err != nil {
 		return err
 	}
 

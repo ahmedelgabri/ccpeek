@@ -393,6 +393,7 @@ func (h *handlers) sessions(w http.ResponseWriter, r *http.Request) {
 		Until:     p.Str("until"),
 		Query:     p.Str("query"),
 		Subagents: p.Bool("subagents"),
+		Activity:  p.Bool("activity"),
 		Limit:     p.Int("limit"),
 		Offset:    p.Int("offset"),
 	}

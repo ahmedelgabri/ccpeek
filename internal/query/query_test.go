@@ -121,6 +121,51 @@ func TestSessionsList(t *testing.T) {
 	}
 }
 
+func TestRecentToolActivity(t *testing.T) {
+	ctx := context.Background()
+	store, table := newStore(t)
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := w.UpsertSession(canon.Session{Agent: "claude-code", ExternalID: "activity"}, "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 21 {
+		kind := canon.ToolFileRead
+		if i == 0 {
+			kind = canon.ToolShell
+		} else if i == 20 {
+			kind = canon.ToolFileEdit
+		}
+		if err := w.InsertToolCall(id, canon.ToolCall{Seq: i, Name: string(kind), Kind: kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(store, table)
+	check := func(activity bool, want string) {
+		t.Helper()
+		rows, err := svc.Sessions(ctx, SessionsFilter{Activity: activity})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("sessions: %d rows, err %v", len(rows), err)
+		}
+		if got := strings.Join(rows[0].RecentTools, ","); got != want || rows[0].ToolCalls != 21 {
+			t.Fatalf("got %d calls with activity %q, want 21 and %q", rows[0].ToolCalls, got, want)
+		}
+	}
+	want := strings.Repeat("file_read,", 19) + "file_edit"
+	check(false, "")
+	check(true, want)
+	if err := store.RegenerateRollups(ctx, table); err != nil {
+		t.Fatal(err)
+	}
+	check(true, want)
+}
+
 func TestSessionsFilters(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
