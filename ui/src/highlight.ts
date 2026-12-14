@@ -20,6 +20,7 @@ export const theme: Theme = {
     defaults: { foreground: "var(--color-ink)" },
   },
   style: {
+    background: "surface",
     foreground: "ink",
     syntax: {
       comment: { color: "ink-faint", font_style: "italic" },

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { parseDiffFromFile, registerCustomTheme } from "@pierre/diffs";
 import { File, FileDiff } from "@pierre/diffs/react";
 import { theme } from "./highlight";
@@ -12,19 +12,21 @@ registerCustomTheme(theme.name, () => Promise.resolve(theme), "zed");
 // The diff draws inside its own shadow root, whose color-scheme defaults
 // to the system's — themeType pins it to the app's toggle so the palette's
 // light-dark() tokens resolve the same inside the diff as around it.
-function useOptions() {
+function useOptions(diffStyle: "unified" | "split" = "unified") {
   const [themeType] = useThemePref();
   return useMemo(
     () => ({
       theme: theme.name,
       themeType,
       preferredHighlighter: "highlights" as const,
-      diffStyle: "unified" as const,
+      diffStyle,
+      diffIndicators: "classic" as const,
+      overflow: "wrap" as const,
       // The surrounding chrome carries the counts; the tool chip above
       // already names the file.
       disableFileHeader: true,
     }),
-    [themeType],
+    [themeType, diffStyle],
   );
 }
 
@@ -32,19 +34,42 @@ function useOptions() {
 // write has no "before", so every line qualified as an addition and a
 // diff painted several hundred lines of solid green — a wash that hid the
 // code inside it while implying a comparison that never happened.
+function DiffFrame({
+  path,
+  summary,
+  children,
+}: {
+  path?: string;
+  summary: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="min-w-0 overflow-hidden rounded-md border border-edge bg-surface">
+      <div className="flex items-center gap-3 border-b border-edge bg-surface-2 px-3 py-2 font-mono text-meta tabular-nums">
+        <span className="min-w-0 flex-1 truncate text-ink-dim" title={path}>
+          {path || "Recorded excerpt"}
+        </span>
+        {summary}
+      </div>
+      <div className="max-h-[55vh] overflow-auto">{children}</div>
+    </div>
+  );
+}
+
 function NewFileView({ text, path }: { text: string; path?: string }) {
   const options = useOptions();
-  const lines = text.split("\n").length;
+  const lines = text.replace(/\n$/, "").split("\n").length;
   return (
-    <div className="overflow-hidden rounded-md border border-edge">
-      <div className="flex items-center gap-2 border-b border-edge bg-surface-2 px-3 py-1 font-mono text-micro text-ink-faint">
-        <span className="text-ok">new file</span>
-        <span className="tabular-nums">{lines.toLocaleString()} lines</span>
-      </div>
-      <div className="max-h-96 overflow-auto">
-        <File file={{ name: path ?? "", contents: text }} options={options} />
-      </div>
-    </div>
+    <DiffFrame
+      path={path}
+      summary={
+        <span className="text-ok">
+          +{lines.toLocaleString()} · recorded text
+        </span>
+      }
+    >
+      <File file={{ name: path ?? "", contents: text }} options={options} />
+    </DiffFrame>
   );
 }
 
@@ -65,7 +90,8 @@ export function DiffView({
 }) {
   // A write with no prior content is a new file, not a diff.
   const isNew = old === "" && neu !== "";
-  const options = useOptions();
+  const [split, setSplit] = useState(false);
+  const options = useOptions(split ? "split" : "unified");
 
   // The parent is the transcript, which re-renders on every virtualizer
   // range change — continuously while scrolling — so the parse is
@@ -95,14 +121,23 @@ export function DiffView({
     removed += h.deletionLines;
   }
   return (
-    <div className="overflow-hidden rounded-md border border-edge">
-      <div className="flex items-center gap-3 border-b border-edge bg-surface-2 px-3 py-1 font-mono text-micro tabular-nums">
-        <span className="text-ok">+{added}</span>
-        <span className="text-warn">−{removed}</span>
-      </div>
-      <div className="max-h-96 overflow-auto">
-        <FileDiff fileDiff={fileDiff} options={options} />
-      </div>
-    </div>
+    <DiffFrame
+      path={path}
+      summary={
+        <>
+          <span className="text-ok">+{added}</span>
+          <span className="text-warn">−{removed}</span>
+          <button
+            type="button"
+            className="rounded border border-edge-strong px-2 py-0.5 text-ink-dim hover:text-accent"
+            onClick={() => setSplit(!split)}
+          >
+            {split ? "Unified diff" : "Split diff"}
+          </button>
+        </>
+      }
+    >
+      <FileDiff fileDiff={fileDiff} options={options} />
+    </DiffFrame>
   );
 }
