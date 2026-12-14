@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { ToolCallRow } from "../../api";
+import { callTarget } from "../../nav";
 import { localClock } from "../../time";
 import {
   EmptyNote,
@@ -84,9 +85,7 @@ export function CallLinks({
           <Link
             key={target}
             className="trace-link"
-            to="/sessions/$agent/$sessionId"
-            params={{ agent, sessionId }}
-            search={{ tab: target, call: call.seq }}
+            {...callTarget(agent, sessionId, call.seq, target)}
           >
             Open in{" "}
             {target === "trace"
@@ -598,9 +597,7 @@ export function Trace({
                     key={t.seq}
                     className="trace-link block text-xs"
                     title={t.detail}
-                    to="/sessions/$agent/$sessionId"
-                    params={{ agent, sessionId }}
-                    search={{ tab: "trace", call: t.seq }}
+                    {...callTarget(agent, sessionId, t.seq)}
                   >
                     {label}
                   </Link>

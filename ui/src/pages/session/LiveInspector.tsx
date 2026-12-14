@@ -9,6 +9,7 @@ import {
   totalTokens,
   type SessionSummary,
 } from "../../api";
+import { callTarget } from "../../nav";
 import { sessionKey } from "../../live";
 import { fmtWhen, localClock } from "../../time";
 import { EmptyNote, LoadError, SkeletonRows, toolColor } from "../../ui";
@@ -88,9 +89,7 @@ export function LiveInspector({ session: s }: { session: SessionSummary }) {
             <Link
               className="block border-t border-edge pt-3"
               key={t.seq}
-              to="/sessions/$agent/$sessionId"
-              params={params}
-              search={{ tab: "trace", call: t.seq }}
+              {...callTarget(s.agent, s.id, t.seq)}
             >
               <div className="trace-meta flex gap-3">
                 <span style={{ color: toolColor(t.kind) }}>{t.name}</span>

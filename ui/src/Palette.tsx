@@ -16,7 +16,7 @@ import {
   Modal,
   useDebounced,
 } from "./ui";
-import { NAV } from "./nav";
+import { callTarget, NAV } from "./nav";
 
 interface Item {
   key: string;
@@ -167,14 +167,13 @@ export function Palette() {
       hit: h,
       run: () => {
         close();
-        if (h.sessionId) {
+        if (h.sessionId && h.toolSeq != null) {
+          void navigate(callTarget(h.agent, h.sessionId, h.toolSeq));
+        } else if (h.sessionId) {
           void navigate({
             to: "/sessions/$agent/$sessionId",
             params: { agent: h.agent, sessionId: h.sessionId },
-            search:
-              h.toolSeq != null
-                ? { tab: "trace", call: h.toolSeq }
-                : { seq: h.seq },
+            search: { seq: h.seq },
           });
         } else if (h.artifact) {
           void navigate({

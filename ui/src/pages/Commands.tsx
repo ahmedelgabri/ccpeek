@@ -4,6 +4,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { api, plural, shortPath, type CommandRow } from "../api";
 import { fmtWhen, fullWhen } from "../time";
 import { useHighlight } from "../highlight";
+import { callTarget } from "../nav";
 import { useRowWindow } from "../windowed";
 import {
   AgentDot,
@@ -385,9 +386,7 @@ function CommandRuns({
               </span>
               <Link
                 className="trace-link ml-auto"
-                to="/sessions/$agent/$sessionId"
-                params={{ agent: c.agent, sessionId: c.sessionId }}
-                search={{ tab: "trace", call: c.toolSeq }}
+                {...callTarget(c.agent, c.sessionId, c.toolSeq, "trace")}
               >
                 {c.status === "error"
                   ? "Inspect failed run"
@@ -395,9 +394,7 @@ function CommandRuns({
               </Link>
               <Link
                 className="trace-link"
-                to="/sessions/$agent/$sessionId"
-                params={{ agent: c.agent, sessionId: c.sessionId }}
-                search={{ tab: "replay", call: c.toolSeq }}
+                {...callTarget(c.agent, c.sessionId, c.toolSeq, "replay")}
               >
                 Replay
               </Link>

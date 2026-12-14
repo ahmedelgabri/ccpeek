@@ -9,6 +9,7 @@ import {
   useArchiveSearch,
 } from "../archiveSearch";
 import { ToolExpansion } from "./session/ToolExpansion";
+import { callTarget } from "../nav";
 import { stripMarkers } from "../snippet";
 import {
   AgentChip,
@@ -201,9 +202,7 @@ function MatchPreview({
       {h.sessionId && h.toolSeq != null && (
         <Link
           className="trace-link"
-          to="/sessions/$agent/$sessionId"
-          params={{ agent: h.agent, sessionId: h.sessionId }}
-          search={{ tab: "trace", call: h.toolSeq }}
+          {...callTarget(h.agent, h.sessionId, h.toolSeq)}
         >
           Open in Trace
         </Link>
