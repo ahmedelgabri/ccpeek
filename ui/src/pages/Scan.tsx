@@ -218,16 +218,30 @@ export function ScanPage() {
         </div>
       )}
 
-      <div className="space-y-3">
-        {groups.map((g) => (
-          <RuleGroup
-            key={g.ruleId}
-            group={g}
-            pending={toggle.isPending}
-            onToggle={(ids, ignore) => toggle.mutate({ ids, ignored: ignore })}
-          />
-        ))}
-      </div>
+      {groups.length > 0 && (
+        <ScanReview
+          groups={groups}
+          pending={toggle.isPending}
+          onToggle={(id, next) => toggle.mutate({ ids: [id], ignored: next })}
+        />
+      )}
+      {groups.length > 0 && (
+        <details className="space-y-3">
+          <summary className="trace-link cursor-pointer">
+            Review by rule · bulk actions
+          </summary>
+          {groups.map((g) => (
+            <RuleGroup
+              key={g.ruleId}
+              group={g}
+              pending={toggle.isPending}
+              onToggle={(ids, ignore) =>
+                toggle.mutate({ ids, ignored: ignore })
+              }
+            />
+          ))}
+        </details>
+      )}
     </div>
   );
 }
@@ -236,6 +250,67 @@ export function ScanPage() {
 // fewer than `findings` whenever ignored ones are hidden, so the counts in
 // the header come from the rule, not from the list.
 type Group = ScanRule & { items: ScanFinding[] };
+
+function ScanReview({
+  groups,
+  pending,
+  onToggle,
+}: {
+  groups: Group[];
+  pending: boolean;
+  onToggle: (id: number, ignored: boolean) => void;
+}) {
+  const [id, select] = useState<number>();
+  const rows = groups.flatMap((g) => g.items);
+  const index = Math.max(
+    0,
+    rows.findIndex((f) => f.id === id),
+  );
+  const f = rows[index];
+  if (!f) return null;
+  return (
+    <section aria-label="Review findings" className="trace-split mb-4">
+      <div className="trace-list">
+        {rows.map((row) => (
+          <button
+            type="button"
+            className="trace-row"
+            key={row.id}
+            aria-pressed={f === row}
+            onClick={() => select(row.id)}
+          >
+            <span className="trace-meta">
+              {row.ruleId} · {row.ignored ? "ignored" : "active"}
+            </span>
+            <span className="block truncate font-mono">
+              {row.matchRedacted}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="trace-inspector">
+        <div className="microlabel">
+          Redacted · {index + 1} / {rows.length}
+        </div>
+        <h2 className="text-lg font-semibold">{f.ruleId}</h2>
+        <p className="text-sm">{f.description}</p>
+        <code className="block rounded border border-edge bg-surface-2 px-3 py-2 text-warn">
+          {f.matchRedacted}
+        </code>
+        <FindingLocation finding={f} />
+        <div className="flex items-center justify-between">
+          <span className="trace-meta">{fullWhen(f.scannedAt)}</span>
+          <GhostButton
+            disabled={pending}
+            onClick={() => onToggle(f.id, !f.ignored)}
+          >
+            {f.ignored ? "Restore finding" : "Ignore finding"}
+          </GhostButton>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function RuleGroup({
   group,

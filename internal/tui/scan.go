@@ -79,7 +79,10 @@ func (m Model) keyScan(key string, mo motion) (Model, tea.Cmd) {
 			f := shown[m.scanList.cursor]
 			// message/<agent>/<session id>: open the session.
 			if parts := strings.SplitN(f.NaturalKey, "/", 3); f.EntityType == "message" && len(parts) == 3 {
-				return m.openSession(sessionRef{parts[1], parts[2]})
+				return m.openAt(sessionRef{parts[1], parts[2]}, &f.Line)
+			}
+			if parts := strings.SplitN(f.NaturalKey, "/", 4); f.EntityType == "artifact" && len(parts) == 4 {
+				return m.openArtifact(query.ArtifactSummary{Agent: parts[1], Kind: parts[2], Name: parts[3]})
 			}
 		}
 	}
@@ -87,7 +90,7 @@ func (m Model) keyScan(key string, mo motion) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) scanPage() int { return max(1, m.bodyHeight()-6) }
+func (m Model) scanPage() int { return max(1, m.bodyHeight()-8) }
 
 func (m Model) viewScan(width int) string {
 	shown := m.shownFindings()
@@ -123,6 +126,8 @@ func (m Model) viewScan(width int) string {
 	if len(shown) == 0 {
 		return strings.Join(header, "\n")
 	}
+	selected := shown[min(m.scanList.cursor, len(shown)-1)]
+	header = append(header, ui.Fit(ui.Fg("warn").Render("Redacted  "+ui.OneLine(selected.MatchRedacted))+"  "+ui.Ink(ui.OneLine(selected.Description)), width), ui.Fit(ui.Dim(ui.OneLine(selected.NaturalKey))+"  "+ui.Faint(ui.When(selected.ScannedAt)), width), "")
 	// Redacted matches are short ("6b58…a6"); the location needs the room.
 	const ruleW, matchW = 24, 12
 	var rows [][]string
@@ -145,6 +150,10 @@ func (m Model) viewScan(width int) string {
 		match := ui.Ink(redacted)
 		if f.Ignored {
 			match = ui.Faint(redacted)
+		}
+		if width < 65 {
+			rows = append(rows, []string{ui.Fit(match+" "+state+" "+ui.OneLine(f.RuleID), width-1)})
+			continue
 		}
 		rows = append(rows, []string{rule + " " + state + ui.Fit(match, matchW) + " " + ui.Fit(ui.Dim(where), width-1-ruleW-1-8-matchW-1)})
 	}

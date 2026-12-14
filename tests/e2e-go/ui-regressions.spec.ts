@@ -24,7 +24,20 @@ test.describe("layout", () => {
   ] as const) {
     test(`no horizontal overflow at ${name} (${width}px)`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      for (const route of ["/", "/sessions", "/usage", "/commands"]) {
+      for (const route of [
+        "/",
+        "/sessions",
+        "/usage",
+        "/commands",
+        "/workspaces",
+        "/live",
+        "/find?q=middleware",
+        "/artifacts",
+        "/insights",
+        "/scan",
+        "/compare",
+        "/sessions/claude-code/11111111-aaaa-bbbb-cccc-111111111111?tab=replay",
+      ]) {
         await page.goto(route);
         // Let the queries land — overflow only appears once rows render.
         await expect(page.locator("h1").first()).toBeVisible();

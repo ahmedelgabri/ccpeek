@@ -587,6 +587,13 @@ func TestScanIgnoreRoundTrip(t *testing.T) {
 		t.Fatal("no active finding shown")
 	}
 	fitsScreen(t, m, "scan")
+	if !strings.Contains(m.View(), "Redacted") || strings.Contains(m.View(), token) {
+		t.Fatal("scan must inspect only redacted content")
+	}
+	opened := press(t, m, "enter")
+	if opened.anchor == nil || *opened.anchor != m.shownFindings()[0].Line {
+		t.Fatal("scan should jump to the message")
+	}
 	m = press(t, m, "i")
 	if n := len(m.shownFindings()); n != 0 {
 		t.Fatalf("after i, %d active findings remain", n)
