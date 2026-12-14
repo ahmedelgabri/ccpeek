@@ -721,6 +721,9 @@ export function TokenMixBar({
 // styles.css). Chips and badges always pair the color with the kind or
 // tool name as text.
 const TOOL_COLOR: Record<string, string> = {
+  prompt: "var(--color-assistant)",
+  failures: "var(--color-warn)",
+  reply: "var(--color-accent)",
   shell: "var(--color-tool-shell)",
   file_edit: "var(--color-tool-edit)",
   file_write: "var(--color-tool-write)",
@@ -835,10 +838,8 @@ export function Segmented<T extends string>({
     <div
       role={isTab ? "tablist" : "radiogroup"}
       aria-label={label}
-      // Scrolls rather than overflowing the page: five facets with counts
-      // are wider than a 390px viewport, and a control that cannot fit
-      // should carry its own scrollbar, not give the whole document one.
-      className={`inline-flex max-w-full overflow-x-auto rounded-md border border-edge font-mono text-xs ${className}`}
+      // A deep link can select the last tab before the row ever receives focus.
+      className={`${isTab ? "flex flex-wrap border-b border-edge text-sm" : "inline-flex max-w-full overflow-x-auto rounded-md border border-edge font-mono text-xs"} ${className}`}
     >
       {options.map((o, i) => {
         const active = o.value === value;
@@ -870,15 +871,15 @@ export function Segmented<T extends string>({
               }
             }}
             onClick={() => onChange(o.value)}
-            className={`px-2.5 py-1.5 whitespace-nowrap first:rounded-l-md last:rounded-r-md transition-colors ${
-              active
-                ? "bg-surface-2 text-ink"
-                : "text-ink-dim hover:bg-surface-2/40 hover:text-ink"
-            }`}
+            className={
+              isTab
+                ? "border-b-2 border-transparent px-2 py-2 text-data whitespace-nowrap text-ink-dim hover:text-ink aria-selected:border-accent aria-selected:text-accent sm:px-3 sm:text-sm"
+                : `px-2.5 py-1.5 whitespace-nowrap first:rounded-l-md last:rounded-r-md transition-colors ${active ? "bg-surface-2 text-ink" : "text-ink-dim hover:bg-surface-2/40 hover:text-ink"}`
+            }
           >
             {o.label}
             {o.badge != null && (
-              <span className="ml-1.5 text-ink-faint tabular-nums">
+              <span className="ml-1.5 font-mono text-xs text-ink-faint tabular-nums">
                 {o.badge}
               </span>
             )}

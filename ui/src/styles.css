@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Instrument-panel tokens: ink surfaces, hairline edges, one phosphor
+/* Instrument-panel tokens: ink surfaces, hairline edges, one mint
    accent, and the validated per-agent palette (worst adjacent CVD ΔE
    15.7 on surface-1; see CostTimeline). Mono carries data, Sans prose.
 
@@ -20,9 +20,8 @@
     "IBM Plex Sans", "Inter", ui-sans-serif, system-ui, -apple-system,
     "Segoe UI", sans-serif;
   --font-mono:
-    "PragmataPro Mono Liga", "IBM Plex Mono", "Berkeley Mono",
-    "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", "Menlo",
-    "Consolas", monospace;
+    "IBM Plex Mono", "Berkeley Mono", "JetBrains Mono", "Menlo",
+    "Cascadia Code", ui-monospace, "SF Mono", "Consolas", monospace;
 
   /* The type scale. Five named steps replace the nine ad-hoc sizes the
      UI had grown (text-xs/sm plus one-off text-[9px]/[10px]/[11px]/[13px]
@@ -30,9 +29,9 @@
      beside them, data for the mono body of tables and lists, body for
      prose, title for page headings. Named steps are what keep a dense
      instrument panel from drifting a pixel at a time. */
-  --text-micro: 0.625rem; /* 10px — microlabels, chips, gutters */
+  --text-micro: 0.6875rem; /* 11px — microlabels, chips, gutters */
   --text-micro--line-height: 1.4;
-  --text-meta: 0.6875rem; /* 11px — timestamps, counts, paths */
+  --text-meta: 0.75rem; /* 12px — timestamps, counts, paths */
   --text-meta--line-height: 1.45;
   --text-data: 0.8125rem; /* 13px — mono table/list body */
   --text-data--line-height: 1.5;
@@ -42,30 +41,21 @@
   --radius-card: 0.375rem;
   --radius-control: 0.25rem;
 
-  --color-surface: light-dark(#f3f5f9, #0a0d13);
-  --color-surface-1: light-dark(#fbfcfe, #11151f);
-  --color-surface-2: light-dark(#e7ebf3, #1a2030);
-  --color-edge: light-dark(#d9dfe9, #232b3d);
-  --color-edge-strong: light-dark(#b8c2d3, #303a52);
-  --color-ink: light-dark(#232a3b, #d6dbe7);
-  /* The ink ramp is measured against ALL THREE surfaces, not just the
-     card: chips, table headers and gutters sit on surface-2, which is the
-     tightest of the three, so a token that passes only on surface-1 fails
-     wherever it is actually used.
-
-     ink-faint carries every timestamp, path, count and microlabel at
-     10–11px — body text by WCAG's reckoning, needing 4.5:1. The previous
-     pair (#8a92a5 / #5c6478) measured 3.0–3.3:1 everywhere: it read as
-     "quiet" because it was failing. Both steps moved together so the ramp
-     keeps its spacing (faint ≈4.5, dim ≈6.5 on the worst surface). */
-  --color-ink-dim: light-dark(#4b5263, #9ba4ba);
-  --color-ink-faint: light-dark(#646a78, #7c87a2);
-  --color-accent: light-dark(#3060c9, #7aa2f7);
+  --color-surface: light-dark(#f6f8fa, #101419);
+  --color-surface-1: light-dark(#ffffff, #151b22);
+  --color-surface-2: light-dark(#e6edf0, #222b34);
+  --color-edge: light-dark(#d5dfe2, #303943);
+  --color-edge-strong: light-dark(#a9bdc3, #455564);
+  --color-ink: light-dark(#17242b, #edf1f5);
+  /* Caption and data colors must clear 4.5:1 on all three surfaces. */
+  --color-ink-dim: light-dark(#41525d, #bdc9d2);
+  --color-ink-faint: light-dark(#52646d, #a1adb9);
+  --color-accent: light-dark(#006b55, #71e4bf);
   /* ok/warn are read on surface and surface-2 as well as on cards, so
      they are darkened (light) until the worst of the three clears 4.5:1 —
      the old values held only on surface-1. */
-  --color-ok: light-dark(#42691d, #9ece6a);
-  --color-warn: light-dark(#7d5709, #e0af68);
+  --color-ok: light-dark(#21663c, #8ddfa7);
+  --color-warn: light-dark(#8b4516, #ffae83);
 
   --color-agent-claude: light-dark(#2c6ecb, #3987e5);
   --color-agent-pi: light-dark(#0f7d58, #199e70);
@@ -74,20 +64,19 @@
   --color-agent-cursor: light-dark(#c94f4f, #e66767);
   --color-agent-antigravity: light-dark(#a82472, #e879b9);
 
-  /* Transcript registers: the user speaks in accent, the assistant in
-     violet. Identity never rides on color alone — glyphs, labels, and
+  /* Transcript registers: prompts use violet and replies use mint. Identity never rides on color alone — glyphs, labels, and
      card layout differ too. */
-  --color-assistant: light-dark(#6d4fc4, #bb9af7);
+  --color-assistant: light-dark(#6742bb, #b7a3ff);
 
   /* Tool-call kinds (chips always carry the tool name as text). */
-  --color-tool-shell: light-dark(#96690f, #e0af68);
-  --color-tool-edit: light-dark(#b95c1d, #ff9e64);
-  --color-tool-write: light-dark(#4f7d23, #9ece6a);
-  --color-tool-read: light-dark(#1f6f9d, #7dcfff);
+  --color-tool-shell: light-dark(#80540c, #f1bd76);
+  --color-tool-edit: light-dark(#006b55, #71e4bf);
+  --color-tool-write: light-dark(#386831, #9ddfa8);
+  --color-tool-read: light-dark(#165f92, #79bdff);
   --color-tool-search: light-dark(#0e7d92, #2ac3de);
   --color-tool-discovery: light-dark(#177a68, #73daca);
   --color-tool-web: light-dark(#b23a68, #d55181);
-  --color-tool-subagent: light-dark(#6d4fc4, #bb9af7);
+  --color-tool-subagent: light-dark(#6742bb, #b7a3ff);
   --color-tool-script: light-dark(#3760bf, #7aa2f7);
 }
 
@@ -105,6 +94,34 @@
 
 body {
   @apply bg-surface font-sans text-ink antialiased;
+}
+
+.session-columns {
+  @apply flex min-w-0 items-center gap-3 xl:grid;
+  grid-template-columns:
+    4.5rem 7rem minmax(0, 1.65fr) minmax(0, 1fr)
+    5rem 4rem 5rem 5rem;
+}
+
+/* A short list and its inspector share the same selection treatment
+   across Live, Projects, Commands, Search and Artifacts. */
+.trace-split {
+  @apply grid min-w-0 overflow-hidden rounded-card border border-edge lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)];
+}
+.trace-list {
+  @apply max-h-80 min-w-0 divide-y divide-edge overflow-auto lg:max-h-[70vh];
+}
+.trace-row {
+  @apply block w-full min-w-0 cursor-pointer border-l-2 border-l-transparent px-4 py-3 text-left text-sm hover:bg-surface-2 aria-pressed:border-l-accent aria-pressed:bg-accent/10;
+}
+.trace-inspector {
+  @apply min-w-0 space-y-4 border-t border-edge bg-surface-1 p-5 wrap-anywhere lg:border-t-0 lg:border-l;
+}
+.trace-link {
+  @apply text-sm font-medium text-accent hover:underline;
+}
+.trace-meta {
+  @apply font-mono text-xs text-ink-dim;
 }
 
 /* One focus ring for the whole app. The UI previously shipped no

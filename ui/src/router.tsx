@@ -237,12 +237,12 @@ function ThemeToggle({ compact = false }: { compact?: boolean }) {
       onClick={() => setPref(next)}
       className="microlabel flex items-center gap-2 transition-colors hover:text-ink"
       title={label}
-      aria-label={compact ? label : undefined}
+      aria-label={label}
     >
-      <span aria-hidden className="text-xs leading-none">
+      <span aria-hidden className="text-sm leading-none xl:text-lg">
         {THEME_GLYPH[pref]}
       </span>
-      {!compact && <>theme · {pref}</>}
+      {!compact && <span className="xl:hidden">theme · {pref}</span>}
     </button>
   );
 }
@@ -279,14 +279,15 @@ function NavLinks({
           title={collapsed ? n.label : undefined}
           aria-label={collapsed ? n.label : undefined}
           activeProps={{
-            className: "border-l-2 border-accent bg-surface-2/70 text-ink",
+            className:
+              "border-l-2 border-accent bg-surface-2/70 text-ink xl:bg-transparent xl:text-accent",
           }}
           inactiveProps={{
             className:
               "border-l-2 border-transparent text-ink-dim hover:bg-surface-2/40 hover:text-ink",
           }}
           activeOptions={{ exact: n.exact ?? false }}
-          className={`rounded-r py-1.5 font-sans text-data transition-colors ${
+          className={`rounded-r py-1.5 font-sans text-data transition-colors xl:flex xl:items-center xl:rounded-none xl:border-b-2 xl:border-l-0 xl:px-2 xl:text-sm ${
             collapsed ? "px-0 text-center" : "px-3"
           }`}
         >
@@ -333,7 +334,7 @@ function SidebarFooter({
 }) {
   return (
     <div
-      className={`mt-auto space-y-2 pb-4 ${
+      className={`mt-auto space-y-2 pb-4 xl:mt-0 xl:ml-auto xl:flex xl:flex-row xl:items-center xl:gap-2 xl:space-y-0 xl:pb-0 ${
         collapsed ? "flex flex-col items-center px-1" : "px-4"
       }`}
     >
@@ -344,7 +345,7 @@ function SidebarFooter({
           title="local · 127.0.0.1"
         />
       ) : (
-        <div className="microlabel flex items-center gap-2">
+        <div className="microlabel flex items-center gap-2 xl:hidden min-[1640px]:flex">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-ok" />
           local · 127.0.0.1
         </div>
@@ -355,9 +356,15 @@ function SidebarFooter({
         type="button"
         onClick={() => openPalette()}
         aria-label="Search"
-        className="microlabel rounded border border-edge px-1.5 py-0.5 transition-colors hover:border-edge-strong hover:text-ink"
+        className="inline-flex items-center gap-3 rounded-control border border-edge px-2 py-1 font-mono text-xs text-ink-dim transition-colors hover:border-edge-strong hover:text-ink"
       >
-        {collapsed ? RAIL_PALETTE_KEY : `${PALETTE_KEY} search`}
+        {collapsed ? (
+          RAIL_PALETTE_KEY
+        ) : (
+          <>
+            Search <kbd className="text-ink-faint">{PALETTE_KEY}</kbd>
+          </>
+        )}
       </button>
       <button
         type="button"
@@ -367,12 +374,27 @@ function SidebarFooter({
         aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         className="microlabel flex items-center gap-2 transition-colors hover:text-ink"
       >
-        <span aria-hidden className="text-xs leading-none">
+        <span aria-hidden className="text-xs leading-none xl:px-1 xl:text-base">
           {collapsed ? "»" : "«"}
         </span>
-        {!collapsed && "collapse"}
+        {!collapsed && <span className="xl:hidden">collapse</span>}
       </button>
     </div>
+  );
+}
+
+function Wordmark({ compact = false }: { compact?: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-2 font-sans text-lg font-semibold tracking-tight">
+      <svg
+        viewBox="0 0 25 24"
+        className="h-5 w-5 fill-accent"
+        aria-hidden="true"
+      >
+        <path d="M0 0h10v5H5v14h5v5H0zM15 0h10v24H15v-5h5V5h-5zM10 10h5v5h-5z" />
+      </svg>
+      {!compact && "ccpeek"}
+    </span>
   );
 }
 
@@ -388,7 +410,7 @@ function Layout() {
   return (
     <div className="flex min-h-screen">
       <aside
-        className={`fixed inset-y-0 left-0 hidden flex-col border-r border-edge bg-surface-1/60 md:flex ${
+        className={`fixed inset-y-0 left-0 hidden flex-col border-r border-edge bg-surface-1 overflow-y-auto md:flex xl:bottom-auto xl:z-20 xl:h-14 xl:w-full xl:flex-row xl:items-center xl:gap-1 xl:border-r-0 xl:border-b xl:bg-surface xl:px-4 ${
           collapsed ? "w-12" : "w-52"
         }`}
       >
@@ -396,37 +418,32 @@ function Layout() {
           to="/"
           aria-label={collapsed ? "ccpeek" : undefined}
           title={collapsed ? "ccpeek" : undefined}
-          className={`flex items-baseline gap-0 pt-5 pb-4 ${
+          className={`flex items-center gap-0 pt-5 pb-4 xl:py-0 ${
             collapsed ? "justify-center" : "px-4"
           }`}
         >
-          <span className="font-mono text-lg font-semibold tracking-tight text-accent">
-            cc
-          </span>
-          {!collapsed && (
-            <span className="font-mono text-lg font-semibold tracking-tight">
-              peek
-            </span>
-          )}
+          <Wordmark compact={collapsed} />
         </Link>
         <nav
           aria-label="Main"
-          className={`flex flex-col gap-0.5 ${collapsed ? "px-1" : "px-2"}`}
+          className={`flex flex-col gap-0.5 xl:h-full xl:flex-row xl:gap-0 ${collapsed ? "px-1" : "px-2"}`}
         >
           <NavLinks collapsed={collapsed} />
         </nav>
         <SidebarFooter collapsed={collapsed} onToggle={toggleSidebar} />
       </aside>
 
-      <div className={`min-w-0 flex-1 ${collapsed ? "md:pl-12" : "md:pl-52"}`}>
+      <div
+        className={`min-w-0 flex-1 xl:pt-14 xl:pl-0 ${collapsed ? "md:pl-12" : "md:pl-52"}`}
+      >
         <div className="mx-auto max-w-[1500px] px-5 py-5">
           {/* Below md the rail becomes a real disclosure menu. The old
               fallback wrapped every link inline around the logo, which
               reflowed into three ragged rows and marked nothing active. */}
           <div className="mb-4 md:hidden">
             <div className="flex items-center gap-3">
-              <Link to="/" className="font-mono text-lg font-semibold">
-                <span className="text-accent">cc</span>peek
+              <Link to="/" className="flex items-center">
+                <Wordmark />
               </Link>
               <button
                 type="button"

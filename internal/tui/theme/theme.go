@@ -49,6 +49,7 @@ func Agent(slug string) string {
 
 // toolTokens is ui/src/ui.tsx's TOOL_COLOR: canonical tool kind → token.
 var toolTokens = map[string]string{
+	"prompt": "assistant", "reply": "accent",
 	"shell":      "tool-shell",
 	"file_edit":  "tool-edit",
 	"file_write": "tool-write",

@@ -205,7 +205,7 @@ test.describe("accessibility", () => {
     expect(ring.style).toBe("solid");
     expect(ring.width).toBe("2px");
     // --color-accent resolves per scheme; the run's scheme is not pinned.
-    expect(["rgb(122, 162, 247)", "rgb(48, 96, 201)"]).toContain(ring.color);
+    expect(["rgb(113, 228, 191)", "rgb(0, 107, 85)"]).toContain(ring.color);
   });
 });
 
