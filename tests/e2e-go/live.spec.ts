@@ -39,6 +39,128 @@ async function waitReady(origin: string, server: ChildProcess) {
   throw new Error("live server never became ready");
 }
 
+async function withArchive(
+  use: (origin: string, sessionFile: string) => Promise<void>,
+  prepare?: (fixtures: string) => void,
+) {
+  test.setTimeout(180_000);
+  const dir = mkdtempSync(join(tmpdir(), "ccpeek-live-"));
+  const fixtures = join(dir, "testdata");
+  cpSync("testdata", fixtures, { recursive: true });
+  prepare?.(fixtures);
+  // A built binary, not `go run`: killing `go run` can leave the compiled
+  // server it started running.
+  const bin = join(dir, "ccpeek");
+  execFileSync("go", ["build", "-tags", "withui", "-o", bin, "./cmd/ccpeek"]);
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const server = spawn(
+    bin,
+    [
+      "--claude-dir",
+      fixtures,
+      "--port",
+      String(port),
+      "--index-file",
+      join(dir, "ccpeek2.db"),
+      "--data-file",
+      join(dir, "ccpeek.db"),
+    ],
+    {
+      env: {
+        ...process.env,
+        PI_CODING_AGENT_DIR: join(fixtures, "agents/pi"),
+        CODEX_HOME: join(fixtures, "agents/codex"),
+        OPENCODE_DATA_DIR: join(fixtures, "agents/opencode"),
+        CCPEEK_CURSOR_DIR: join(fixtures, "agents/cursor"),
+        ANTIGRAVITY_DATA_DIR: join(fixtures, "agents/antigravity"),
+        CCPEEK_NO_PRICING_REFRESH: "1",
+      },
+      stdio: "ignore",
+    },
+  );
+  try {
+    await waitReady(origin, server);
+    await use(
+      origin,
+      join(fixtures, "projects/test-project", `${SESSION}.jsonl`),
+    );
+  } finally {
+    server.kill("SIGTERM");
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("Projects pins live updates once, respects filters and expires idle sessions", async ({
+  page,
+}) =>
+  withArchive(async (origin, sessionFile) => {
+    const timestamp = "2027-03-01T10:00:00Z";
+    await page.clock.install({ time: new Date(timestamp) });
+    await page.setViewportSize({ width: 1366, height: 840 });
+    await page.goto(`${origin}/sessions`);
+    const heading = page.getByRole("heading", { name: /Active now/ });
+    const project = page.getByRole("button", { name: /test-project/ });
+    const session = page.locator(`a[href="/sessions/claude-code/${SESSION}"]`);
+    await expect(session).toHaveCount(1);
+    await expect(heading).toHaveCount(0);
+    appendFileSync(
+      sessionFile,
+      JSON.stringify({
+        type: "user",
+        timestamp,
+        uuid: "active-session",
+        sessionId: SESSION,
+        cwd: "/tmp/test-project",
+        message: { role: "user", content: "Check recent activity" },
+      }) + "\n",
+    );
+    await expect(heading).toBeVisible({ timeout: 15000 });
+    await expect(page.locator("ul li a").first()).toHaveAttribute(
+      "href",
+      `/sessions/claude-code/${SESSION}`,
+    );
+    const dot = session.getByRole("img", { name: /last 2 minutes/ });
+    await expect(dot).toBeVisible();
+    await expect(
+      project.getByRole("img", { name: /last 2 minutes/ }),
+    ).toBeVisible();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(dot).toHaveCSS("animation-name", "pulse");
+    await page.mouse.move(900, 600);
+    await page.mouse.wheel(0, 550);
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(300);
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(session).toBeInViewport({ ratio: 1 });
+    expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(
+      (await page.locator("aside nav").boundingBox())!.height,
+    );
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole("button", { name: "Preview activity" }).click();
+    const preview = page.getByRole("region", { name: "Recent activity" });
+    await expect(preview).toContainText("Check recent activity");
+    await expect(page.getByLabel("Preview session")).toHaveValue("");
+    await page.getByLabel("Preview session").selectOption({ index: 1 });
+    await expect(preview).toContainText("Latest calls");
+    await page.getByRole("button", { name: "Close preview" }).click();
+    await expect(preview).toHaveCount(0);
+    await page.getByLabel("Filter by agent").selectOption("codex");
+    await expect(session).toHaveCount(0);
+    await expect(heading).toHaveCount(0);
+    await page.getByLabel("Filter by agent").selectOption("");
+    await expect(heading).toBeVisible();
+    await expect(session).toHaveCount(1);
+    await page.clock.fastForward(120000);
+    await expect(heading).toHaveCount(0);
+    await expect(dot).toHaveCount(0);
+    await expect(
+      project.getByRole("img", { name: /last 2 minutes/ }),
+    ).toHaveCount(0);
+    await expect(session).toHaveCount(1);
+  }));
+
 test("an open transcript shows appended messages without a reload", async ({
   page,
 }) => {

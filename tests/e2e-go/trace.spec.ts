@@ -111,13 +111,54 @@ test("chronological edits and request samples link to their source messages", as
   await expect(page).toHaveURL(/seq=\d+/);
 });
 
+test("Projects keeps messages, tokens and cost together in compact and regular rows", async ({
+  page,
+}) => {
+  await page.goto("/sessions?agent=codex");
+  const sessionRow = page
+    .getByRole("link")
+    .filter({ hasText: "profile-login-performance" });
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const compact of [false, true]) {
+      if (compact) await page.getByRole("button", { name: "compact" }).click();
+      await expect(
+        sessionRow.getByText("codex", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        sessionRow.getByText("3 messages", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        sessionRow.getByText("12.2k tokens", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        sessionRow.getByText("$0.022", { exact: true }),
+      ).toBeVisible();
+    }
+    await page.getByRole("button", { name: "compact" }).click();
+  }
+});
+
+test("Projects opens Compare with a selected session and timed activity", async ({
+  page,
+}) => {
+  await page.goto("/sessions");
+  const compare = page.getByRole("link", {
+    name: /^Compare: Refactor the auth middleware/,
+  });
+  await compare.click();
+  await expect(page).toHaveURL(/compare\?a=claude-code.*11111111/);
+});
 test("overview links to activity, usage separates pricing sources and comparison links to traces", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("link", { name: "Open live monitor" }),
-  ).toHaveAttribute("href", "/live");
+    page.getByRole("link", { name: "Browse projects" }),
+  ).toHaveAttribute("href", "/sessions");
+  await expect(
+    page.getByRole("link", { name: "Live", exact: true }),
+  ).toHaveCount(0);
   await page.goto("/usage");
   const mix = page.getByRole("region", { name: "Cost sources" });
   await expect(mix).toContainText("Reported");
@@ -137,32 +178,90 @@ test("overview links to activity, usage separates pricing sources and comparison
   await expect(trace).toHaveAttribute("href", /22222222.*tab=trace/);
 });
 
-test("project drilldown and live monitor open archive sessions", async ({
+test("project details link recent files and a scoped artifact library", async ({
   page,
 }) => {
+  await page.goto("/sessions?project=%2Ftmp%2Ftest-project");
+  await expect(
+    page.getByRole("link", { name: /auth.go/ }).first(),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Project artifacts" }).click();
+  await expect(page.getByRole("button", { name: "all kinds 0" })).toBeVisible();
+  await page.goto("/sessions?project=%2FUsers%2Fdemo%2Fcode%2Fweb-app");
+  await page.getByRole("link", { name: "Project artifacts" }).click();
+  await expect(page).toHaveURL(/artifacts\?.*project=/);
+  await expect(
+    page.getByRole("button", { name: /Preview / }).first(),
+  ).toBeVisible();
+  await page.getByRole("link", { name: /Back to project/ }).click();
+  await expect(page).toHaveURL(/sessions\?.*project=/);
+});
+
+test("Projects scopes the session stream without clearing other filters", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 840 });
   await page.goto("/workspaces");
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  const all = page.getByRole("button", { name: "All projects" });
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Filter by agent").selectOption("codex");
+  await page.getByLabel("Filter by title").fill("profile");
+  await expect(page).toHaveURL(/q=profile/);
+  await page.getByLabel("Filter projects").fill("test-project");
   await page
     .getByRole("button", { name: /test-project/ })
     .first()
     .click();
-  await expect(
-    page.getByRole("link", { name: /All sessions in .*test-project/ }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: /All sessions in/ }).click();
   await expect(page).toHaveURL(/sessions\?.*project=/);
-  await page.goto("/live");
   await expect(
-    page.getByRole("heading", { name: "Live monitor" }),
+    page.getByText("No usage recorded", { exact: false }),
   ).toBeVisible();
+  await expect(page.getByLabel("Filter by title")).toHaveValue("profile");
+  await expect(page.getByLabel("Filter by agent")).toHaveValue("codex");
+  await all.click();
+  await expect(page).not.toHaveURL(/project=/);
   await expect(
-    page.getByRole("link", { name: /Latest message/ }),
+    page.getByText("profile-login-performance", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Open transcript" }).click();
-  await expect(page.getByRole("tab", { name: "transcript" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(page.getByLabel("Filter by title")).toHaveValue("profile");
+});
+
+test("project sidebar remembers visibility without changing the session filter", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 840 });
+  await page.goto("/sessions?agent=codex");
+  const picker = page.getByLabel("Filter projects");
+  await expect(picker).toBeVisible();
+  await page.getByRole("button", { name: "Hide project sidebar" }).click();
+  await expect(picker).toBeHidden();
+  await page.reload();
+  await expect(page.getByLabel("Filter by agent")).toHaveValue("codex");
+  await expect(picker).toBeHidden();
+  await page.getByRole("button", { name: "Show project sidebar" }).click();
+  await expect(picker).toBeVisible();
+});
+
+test("project picker closes after selection on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/sessions");
+  const picker = page.getByRole("button", { name: "Choose project" });
+  await picker.click();
+  const drawer = page.getByRole("dialog", { name: "Projects" });
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await picker.click();
+  await page
+    .getByRole("button", { name: /demo\/api/ })
+    .first()
+    .click();
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText(/Project total/)).toBeVisible();
+  await expect(page).toHaveURL(/project=/);
+  await page.reload();
+  await expect(page.getByText(/Project total/)).toBeVisible();
 });
 
 test("archive finder previews a match and opens its source", async ({

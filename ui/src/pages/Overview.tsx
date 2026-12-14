@@ -96,10 +96,7 @@ export function OverviewPage() {
         }
       >
         <div className="ml-auto flex flex-wrap items-center gap-4">
-          <Link className="trace-link" to="/live">
-            Open live monitor
-          </Link>
-          <Link className="trace-link" to="/workspaces">
+          <Link className="trace-link" to="/sessions">
             Browse projects
           </Link>
           <Link className="trace-link" to="/find">

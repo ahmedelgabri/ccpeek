@@ -3,6 +3,7 @@ import {
   createRoute,
   createRouter,
   lazyRouteComponent,
+  redirect,
   Link,
   Outlet,
   useLocation,
@@ -23,19 +24,11 @@ import type { ArchiveStatus } from "./api";
 // waterfall; lazy-load secondary routes via TanStack Router's lazyRouteComponent
 // so chunks preload before navigation commits and the previous route never
 // lingers in the DOM after the URL changes.
-const LivePage = lazyRouteComponent(
-  () => import("./pages/Archive"),
-  "LivePage",
-);
 const ProjectsPage = lazyRouteComponent(
-  () => import("./pages/Archive"),
+  () => import("./pages/Sessions"),
   "ProjectsPage",
 );
 const FindPage = lazyRouteComponent(() => import("./pages/Find"), "FindPage");
-const SessionsPage = lazyRouteComponent(
-  () => import("./pages/Sessions"),
-  "SessionsPage",
-);
 const SessionDetailPage = lazyRouteComponent(
   () => import("./pages/SessionDetail"),
   "SessionDetailPage",
@@ -435,6 +428,19 @@ function SearchDoorway() {
   return null;
 }
 
+function projectFilters(s: Record<string, unknown>) {
+  return pickStrings(s, [
+    "agent",
+    "q",
+    "project",
+    "model",
+    "since",
+    "until",
+    "subagents",
+    "during",
+  ]);
+}
+
 const rootRoute = createRootRoute({ component: Layout });
 
 // Session-centric URLs: /sessions/$agent/$sessionId.
@@ -443,17 +449,15 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: "/",
     component: OverviewPage,
-  }),
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: "/live",
-    component: LivePage,
+    validateSearch: (s) => pickStrings(s, ["week", "year"]),
   }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/workspaces",
-    component: ProjectsPage,
-    validateSearch: (s: Record<string, unknown>) => pickStrings(s, ["project"]),
+    validateSearch: projectFilters,
+    beforeLoad: ({ search }) => {
+      throw redirect({ to: "/sessions", search, replace: true });
+    },
   }),
   createRoute({
     getParentRoute: () => rootRoute,
@@ -465,18 +469,8 @@ const routeTree = rootRoute.addChildren([
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/sessions",
-    component: SessionsPage,
-    // Only non-empty filters serialize, keeping /sessions URLs clean.
-    validateSearch: (s: Record<string, unknown>) =>
-      pickStrings(s, [
-        "agent",
-        "q",
-        "project",
-        "model",
-        "since",
-        "until",
-        "subagents",
-      ]),
+    component: ProjectsPage,
+    validateSearch: projectFilters,
   }),
   createRoute({
     getParentRoute: () => rootRoute,

@@ -10,8 +10,9 @@ test.describe("navigation", () => {
     await page.goto("/");
 
     const nav = page.locator("aside nav");
+    await expect(nav.getByRole("link", { name: "Find" })).toHaveCount(0);
     const links = [
-      { text: "Sessions", url: "/sessions" },
+      { text: "Projects", url: "/sessions" },
       { text: "Commands", url: "/commands" },
       { text: "Usage", url: "/usage" },
       { text: "Insights", url: "/insights" },

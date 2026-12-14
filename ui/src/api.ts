@@ -390,6 +390,7 @@ export const api = {
     since?: string;
     until?: string;
     subagents?: string;
+    during?: string;
     activity?: string;
     limit?: string;
     offset?: string;

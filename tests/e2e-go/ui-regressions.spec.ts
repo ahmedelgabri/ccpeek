@@ -38,7 +38,6 @@ test.describe("layout", () => {
         "/usage",
         "/commands",
         "/workspaces",
-        "/live",
         "/find?q=middleware",
         "/artifacts",
         "/insights",

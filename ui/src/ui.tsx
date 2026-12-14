@@ -658,7 +658,6 @@ export function dropEmpty(
 /** The routes whose search IS their filter state. */
 type FilterRoute =
   | "/find"
-  | "/workspaces"
   | "/sessions"
   | "/commands"
   | "/usage"
@@ -688,7 +687,7 @@ export function useSetFilter(from: FilterRoute) {
  *
  *  Typing stays local and responsive, and only the settled value is pushed
  *  — but the URL is the authority in the other direction too: any external
- *  navigation (the sidebar's Sessions link, a heatmap day, the browser's
+ *  navigation (the Projects link, a heatmap day, the browser's
  *  back button) overwrites the box. Syncing on the DEBOUNCED value alone
  *  left the two out of step — the address bar said "no filter" while the
  *  list stayed narrowed by text the user could no longer see. */

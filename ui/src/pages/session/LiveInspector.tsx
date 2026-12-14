@@ -90,7 +90,7 @@ export function LiveInspector({ session: s }: { session: SessionSummary }) {
               key={t.seq}
               to="/sessions/$agent/$sessionId"
               params={params}
-              search={{ seq: t.messageSeq }}
+              search={{ tab: "trace", call: t.seq }}
             >
               <div className="trace-meta flex gap-3">
                 <span style={{ color: toolColor(t.kind) }}>{t.name}</span>
