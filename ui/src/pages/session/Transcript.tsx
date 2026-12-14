@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -31,11 +32,21 @@ import {
   useSlashFocus,
   useToggleSet,
 } from "../../ui";
+import { CallLinks } from "./Trace";
 import { isCodeKind, ToolExpansion } from "./ToolExpansion";
 
 // Transcript lenses: the reader's filter over a session that can run to
 // thousands of entries.
 type Lens = "all" | "talk" | "prompts" | "tools";
+
+// Claude also records tool results as user messages with no prompt text.
+function isPrompt(m: TranscriptMessage) {
+  return (
+    m.role === "user" &&
+    m.kind === "message" &&
+    (m.text.trim() !== "" || (m.images?.length ?? 0) > 0)
+  );
+}
 
 // Scrubber bucket count — see the component below.
 const SCRUB_BUCKETS = 160;
@@ -54,6 +65,8 @@ export function Transcript({
 }) {
   const {
     msgs,
+    newestFirst,
+    changeOrder,
     chipRows: tools,
     chipsSettled,
     focusSeq,
@@ -70,6 +83,11 @@ export function Transcript({
     liveAdded,
     ackLive,
   } = transcript;
+  const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
+  const lightbox = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (image) lightbox.current?.showModal();
+  }, [image]);
   const [treeView, setTreeView] = useState(false);
   const [lens, setLens] = useState<Lens>("all");
   const [find, setFind] = useState("");
@@ -88,6 +106,7 @@ export function Transcript({
   // diff collapsed itself behind their back and re-fetched its payload on
   // the way back up.
   const [openTools, toggleTool] = useToggleSet<number>();
+  const [lastFailure, setLastFailure] = useState<number>();
   const container = useRef<HTMLDivElement>(null);
   const depths = useMemo(() => computeDepths(msgs), [msgs]);
   const toolsByMsg = useMemo(() => {
@@ -108,27 +127,40 @@ export function Transcript({
       text: string;
       createdAt: string;
       calls: number;
+      kinds: Map<string, number>;
       failed: number;
+      changes: ToolCallRow[];
     }[] = [];
     for (const m of msgs) {
-      if (m.role === "user" && m.kind === "message") {
+      if (isPrompt(m)) {
         turns.push({
           seq: m.seq,
           text: m.text.trim() || "(no text)",
           createdAt: m.createdAt,
           calls: 0,
+          kinds: new Map(),
           failed: 0,
+          changes: [],
         });
       }
       const turn = turns.at(-1);
       const calls = toolsByMsg.get(m.seq);
       if (turn && calls) {
         turn.calls += calls.length;
-        for (const c of calls) if (c.status === "error") turn.failed++;
+        for (const c of calls) {
+          if (c.status === "error") turn.failed++;
+          if (
+            c.status === "error" ||
+            c.kind === "file_edit" ||
+            c.kind === "file_write"
+          )
+            turn.changes.push(c);
+          turn.kinds.set(c.kind, (turn.kinds.get(c.kind) ?? 0) + 1);
+        }
       }
     }
-    return turns;
-  }, [msgs, toolsByMsg]);
+    return newestFirst ? turns.toReversed() : turns;
+  }, [msgs, toolsByMsg, newestFirst]);
 
   // Tool-only messages carry no prose: fold them into their tool chips
   // and drop rows that have neither text nor tools (unless deep-linked).
@@ -161,21 +193,20 @@ export function Transcript({
     () => new Map(withContent.map((m) => [m.seq, m.text.toLowerCase()])),
     [withContent],
   );
-  const visible = useMemo(
-    () =>
-      withContent.filter((m) => {
-        if (m.seq === focusSeq) return true;
-        const isUser = m.role === "user" && m.kind === "message";
-        const isAssistant = m.role === "assistant";
-        const hasTools = (toolsByMsg.get(m.seq)?.length ?? 0) > 0;
-        if (lens === "prompts" && !isUser) return false;
-        if (lens === "tools" && !hasTools) return false;
-        if (lens === "talk" && !isUser && !isAssistant) return false;
-        if (needle && !haystack.get(m.seq)?.includes(needle)) return false;
-        return true;
-      }),
-    [withContent, haystack, toolsByMsg, focusSeq, lens, needle],
-  );
+  const visible = useMemo(() => {
+    const filtered = withContent.filter((m) => {
+      if (m.seq === focusSeq) return true;
+      const isUser = isPrompt(m);
+      const isAssistant = m.role === "assistant";
+      const hasTools = (toolsByMsg.get(m.seq)?.length ?? 0) > 0;
+      if (lens === "prompts" && !isUser) return false;
+      if (lens === "tools" && !hasTools) return false;
+      if (lens === "talk" && !isUser && !isAssistant) return false;
+      if (needle && !haystack.get(m.seq)?.includes(needle)) return false;
+      return true;
+    });
+    return newestFirst ? filtered.toReversed() : filtered;
+  }, [withContent, haystack, toolsByMsg, focusSeq, lens, needle, newestFirst]);
   const hidden = msgs.length - withContent.length;
   const filteredOut = withContent.length - visible.length;
 
@@ -203,6 +234,7 @@ export function Transcript({
   // scroll WE caused — a deep link, a permalink, a scrubber jump — during
   // which the resulting scroll events are ours, not the reader's.
   const userScrolled = useRef(false);
+  const [readingSeq, setReadingSeq] = useState(focusSeq);
   const spyResumeAt = useRef(0);
   const quietSpy = (ms = 800) => {
     spyResumeAt.current = Date.now() + ms;
@@ -219,6 +251,7 @@ export function Transcript({
   const [focusDone, setFocusDone] = useState(focusSeq === undefined);
   useEffect(() => {
     setFocusDone(focusSeq === undefined);
+    setReadingSeq(focusSeq);
   }, [focusSeq]);
   useLayoutEffect(() => {
     // Wait for the range's tool chips: they arrive after the messages and
@@ -253,44 +286,44 @@ export function Transcript({
     virtualizer.options.scrollMargin,
   ]);
 
-  // Prepending older messages grows the document above the viewport, which
-  // would jump the reader downward. Capture the height just before an older
-  // fetch and restore the scroll offset by the delta once it commits.
-  const beforeOlder = useRef<number | null>(null);
-  const loadOlder = () => {
-    if (loadingOlder) return;
-    beforeOlder.current = document.documentElement.scrollHeight;
-    onLoadOlder();
-  };
+  // Only the visual direction changes. The cache and live updates always
+  // page forward towards larger seqs.
+  const above = newestFirst ? hasMore : hasOlder;
+  const below = newestFirst ? hasOlder : hasMore;
+  const loadingAbove = newestFirst ? loadingMore : loadingOlder;
+  const loadingBelow = newestFirst ? loadingOlder : loadingMore;
+  const fetchAbove = newestFirst ? onLoadMore : onLoadOlder;
+  const fetchBelow = newestFirst ? onLoadOlder : onLoadMore;
+  const beforePrepend = useRef<number | null>(null);
+  const loadAbove = useCallback(() => {
+    if (loadingAbove) return;
+    beforePrepend.current = document.documentElement.scrollHeight;
+    fetchAbove();
+  }, [loadingAbove, fetchAbove]);
   useLayoutEffect(() => {
-    if (beforeOlder.current === null) return;
-    const delta = document.documentElement.scrollHeight - beforeOlder.current;
-    beforeOlder.current = null;
+    if (beforePrepend.current === null) return;
+    const delta = document.documentElement.scrollHeight - beforePrepend.current;
+    beforePrepend.current = null;
     if (delta > 0) window.scrollBy(0, delta);
   }, [msgs]);
 
-  // The virtualizer's visible range drives the infinite scroll: nearing
-  // the last rows pulls newer pages, nearing the first pulls older ones
-  // (once the deep-link scroll has settled). The buttons above/below stay
-  // as the explicit, accessible fallback.
+  // Keep the buttons as an accessible fallback for automatic paging.
   const rangeStart = range?.startIndex;
   const rangeEnd = range?.endIndex;
   useEffect(() => {
-    if (!hasMore || loadingMore || rangeEnd === undefined) return;
-    if (rangeEnd >= visible.length - 8) onLoadMore();
-  }, [hasMore, loadingMore, rangeEnd, visible.length, onLoadMore]);
+    if (!below || loadingBelow || rangeEnd === undefined) return;
+    if (rangeEnd >= visible.length - 8) fetchBelow();
+  }, [below, loadingBelow, rangeEnd, visible.length, fetchBelow]);
   useEffect(() => {
-    if (!hasOlder || loadingOlder || !focusDone || rangeStart === undefined)
-      return;
+    if (!above || !focusDone || rangeStart === undefined) return;
     // The virtual range can lag a programmatic scroll by a frame. Check
     // the real list position too, or releasing the focus gate can prepend
     // old pages while the reader is already at the middle-of-session target.
     const top = listRef.current?.getBoundingClientRect().top;
     if (rangeStart <= 4 && top !== undefined && top >= -window.innerHeight) {
-      beforeOlder.current = document.documentElement.scrollHeight;
-      onLoadOlder();
+      loadAbove();
     }
-  }, [hasOlder, loadingOlder, focusDone, rangeStart, onLoadOlder, listRef]);
+  }, [above, focusDone, rangeStart, loadAbove, listRef]);
 
   // Scroll-spy: keep the URL pointed at the topmost message in view so the
   // address bar is always a shareable link to the reader's spot. During a
@@ -302,6 +335,7 @@ export function Transcript({
     const onScroll = () => {
       if (Date.now() < spyResumeAt.current) return;
       userScrolled.current = true;
+      setReadingSeq(undefined);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -322,9 +356,9 @@ export function Transcript({
   useEffect(() => {
     const measure = () => {
       const doc = document.documentElement;
-      atEnd.current =
-        window.innerHeight + window.scrollY >= doc.scrollHeight - 200;
-      // Scrolling down to the new messages is seeing them.
+      atEnd.current = newestFirst
+        ? (listRef.current?.getBoundingClientRect().top ?? 0) >= 0
+        : window.innerHeight + window.scrollY >= doc.scrollHeight - 200;
       if (atEnd.current) ackLiveRef.current();
     };
     measure();
@@ -334,10 +368,11 @@ export function Transcript({
       window.removeEventListener("scroll", measure);
       window.removeEventListener("resize", measure);
     };
-  }, []);
+  }, [newestFirst, listRef]);
   const toEnd = () => {
     quietSpy();
-    virtualizer.scrollToIndex(visible.length - 1, { align: "end" });
+    if (newestFirst) window.scrollTo(0, 0);
+    else virtualizer.scrollToIndex(visible.length - 1, { align: "end" });
     ackLive();
   };
   useLayoutEffect(() => {
@@ -356,18 +391,30 @@ export function Transcript({
     );
   };
 
-  const activeIndex = prompts.findLastIndex(
-    (m) => m.seq <= (visible[rangeStart ?? 0]?.seq ?? 0),
-  );
+  // A centered jump can leave the preceding prompt at the top of the window.
+  const topSeq = readingSeq ?? visible[rangeStart ?? 0]?.seq ?? 0;
+  const activeIndex = newestFirst
+    ? prompts.findIndex((m) => m.seq <= topSeq)
+    : prompts.findLastIndex((m) => m.seq <= topSeq);
   const startPrompt = Math.max(
     0,
     Math.min(activeIndex - 3, prompts.length - 8),
   );
+  const activePrompt = prompts[activeIndex];
+  const failures = tools.filter((t) => t.status === "error");
+  if (newestFirst) failures.reverse();
   const jumpPrompt = (seq: number) => {
     setLens("all");
     setFind("");
+    setReadingSeq(seq);
+    if (seq === focusSeq) setFocusDone(false);
     transcript.jumpToSeq(seq);
   };
+  function revealCall(t: ToolCallRow) {
+    if (!openTools.has(t.seq)) toggleTool(t.seq);
+    if (t.status === "error") setLastFailure(t.seq);
+    jumpPrompt(t.messageSeq);
+  }
   return (
     <div ref={container}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -379,6 +426,38 @@ export function Transcript({
           {filteredOut > 0 && ` · ${fmtCount(filteredOut)} filtered out`}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {chipsSettled && failures.length > 0 && (
+            <button
+              type="button"
+              className="rounded border border-warn/40 bg-warn/5 px-2 py-1 font-mono text-xs text-warn"
+              aria-label="Next failed call"
+              onClick={() =>
+                revealCall(
+                  failures[
+                    (failures.findIndex((t) => t.seq === lastFailure) + 1) %
+                      failures.length
+                  ],
+                )
+              }
+            >
+              {failures.length} failed · Next ↗
+            </button>
+          )}
+          <select
+            aria-label="Message order"
+            value={newestFirst ? "newest" : "oldest"}
+            onChange={(e) => {
+              quietSpy();
+              setReadingSeq(undefined);
+              userScrolled.current = false;
+              beforePrepend.current = null;
+              changeOrder(e.currentTarget.value === "newest", total);
+            }}
+            className="rounded border border-edge bg-surface px-2 py-1.5 font-mono text-xs"
+          >
+            <option value="oldest">Oldest first</option>
+            <option value="newest">Newest first</option>
+          </select>
           {prompts.length > 0 && (
             <select
               aria-label="Jump to prompt"
@@ -447,14 +526,18 @@ export function Transcript({
           to cover every session.
         </p>
       )}
-      {hasOlder && (
+      {above && (
         <div className="mb-3 flex justify-center">
           <button
-            onClick={loadOlder}
-            disabled={loadingOlder}
+            onClick={loadAbove}
+            disabled={loadingAbove}
             className="rounded-md border border-edge px-3 py-1.5 font-mono text-xs text-ink-dim hover:text-ink disabled:opacity-50"
           >
-            {loadingOlder ? "Loading…" : "Load older"}
+            {loadingAbove
+              ? "Loading…"
+              : newestFirst
+                ? "Load newer"
+                : "Load older"}
           </button>
         </div>
       )}
@@ -464,10 +547,10 @@ export function Transcript({
         {prompts.length > 0 && (
           <nav
             aria-label="Loaded prompts"
-            className="sticky top-16 hidden max-h-[75vh] w-64 shrink-0 self-start divide-y divide-edge overflow-auto rounded-card border border-edge xl:block"
+            className="sticky top-16 hidden max-h-[80dvh] w-72 shrink-0 self-start divide-y divide-edge overflow-auto rounded-card border border-edge bg-surface-1 xl:block"
           >
             <h2 className="microlabel p-3">
-              Nearby prompts · {prompts.length} loaded
+              Prompts · {prompts.length} loaded
             </h2>
             {prompts.slice(startPrompt, startPrompt + 8).map((m) => (
               <button
@@ -487,6 +570,15 @@ export function Transcript({
                 <span className="line-clamp-2 wrap-anywhere">
                   {m.text.slice(0, 160)}
                 </span>
+                {chipsSettled && m.calls > 0 && (
+                  <span className="mt-1 flex flex-wrap gap-2 font-mono text-xs">
+                    {Array.from(m.kinds, ([kind, n]) => (
+                      <span key={kind} style={{ color: toolColor(kind) }}>
+                        {n} {kind.replace(/^file_/, "").replaceAll("_", " ")}
+                      </span>
+                    ))}
+                  </span>
+                )}
                 {chipsSettled && m.failed > 0 && (
                   <span className="mt-1 block font-mono text-xs text-warn">
                     {m.failed} failed
@@ -494,6 +586,22 @@ export function Transcript({
                 )}
               </button>
             ))}
+            {chipsSettled && activePrompt?.changes.length > 0 && (
+              <div className="p-3 space-y-2 border-t border-edge">
+                <h3 className="microlabel">In this turn</h3>
+                {activePrompt.changes.map((t) => (
+                  <button
+                    type="button"
+                    key={t.seq}
+                    onClick={() => revealCall(t)}
+                    className={`block w-full truncate text-left font-mono text-meta hover:underline ${t.status === "error" ? "text-warn" : "text-accent"}`}
+                  >
+                    {t.status === "error" ? "Failed" : "Change"} ·{" "}
+                    {t.detail || t.name} ↗
+                  </button>
+                ))}
+              </div>
+            )}
           </nav>
         )}
         <ol
@@ -504,21 +612,17 @@ export function Transcript({
           {virtualItems.map((vi) => {
             const m = visible[vi.index];
             const msgTools = toolsByMsg.get(m.seq) ?? [];
-            // Three visual registers: the user's prompts (violet rule,
-            // raised surface), the assistant's replies (quiet card), and
-            // meta entries — system events, summaries, tool-only rows —
-            // (compact, dimmed, dashed).
-            const isUser = m.role === "user" && m.kind === "message";
+            const isUser = isPrompt(m);
             const isAssistant = m.role === "assistant";
             const isMeta = !isUser && !isAssistant;
-            const glyph = isUser ? "❯" : isAssistant ? "✦" : "·";
+            const glyph = isUser ? "You" : isAssistant ? agent : m.role;
             return (
               <li
                 key={vi.key}
                 id={`seq-${m.seq}`}
                 data-index={vi.index}
                 ref={virtualizer.measureElement}
-                className="absolute top-0 left-0 w-full pb-2"
+                className="absolute top-0 left-0 w-full pb-1"
                 style={{
                   transform: `translateY(${vi.start - virtualizer.options.scrollMargin}px)`,
                 }}
@@ -531,23 +635,7 @@ export function Transcript({
                         }
                       : undefined
                   }
-                  className={`rounded-md border border-l-2 ${
-                    m.seq === focusSeq
-                      ? "border-accent"
-                      : isUser
-                        ? "border-edge border-l-assistant"
-                        : isMeta
-                          ? "border-edge border-dashed"
-                          : "border-edge border-l-accent/60"
-                  } ${
-                    isUser
-                      ? "bg-[color-mix(in_oklab,var(--color-assistant)_7%,var(--color-surface-1))] p-3"
-                      : isMeta
-                        ? "bg-transparent px-3 py-1.5"
-                        : "bg-surface-1 p-3"
-                  } ${m.isSidechain && !treeView ? "ml-8 border-dashed" : ""} ${
-                    m.isSidechain && treeView ? "border-dashed" : ""
-                  }`}
+                  className={`border-l-2 px-3 sm:px-5 ${m.seq === focusSeq ? "border-accent bg-accent/5" : isUser ? "border-assistant bg-assistant/5" : "border-transparent"} ${isMeta ? "py-1" : "py-2.5"} ${m.isSidechain ? "border-dashed" : ""} ${m.isSidechain && !treeView ? "ml-8" : ""}`}
                 >
                   {/* An expandable meta line is a disclosure control, so it
                       carries the semantics of one: reachable by tab, opened
@@ -585,7 +673,7 @@ export function Transcript({
                       }`}
                     >
                       {m.isSidechain ? "↳ " : ""}
-                      {glyph} {m.role}
+                      {glyph}
                       {m.kind !== "message" ? ` · ${m.kind}` : ""}
                     </span>
                     <button
@@ -622,7 +710,10 @@ export function Transcript({
                       </>
                     )}
                     {m.model && (
-                      <span className="ml-auto shrink-0 truncate">
+                      <span
+                        title={m.model}
+                        className="ml-auto min-w-0 truncate"
+                      >
                         {m.model}
                       </span>
                     )}
@@ -652,7 +743,12 @@ export function Transcript({
                       </div>
                     ))}
                   {(m.images?.length ?? 0) > 0 && (
-                    <MessageImages agent={agent} sessionId={sessionId} m={m} />
+                    <MessageImages
+                      agent={agent}
+                      sessionId={sessionId}
+                      m={m}
+                      onOpen={setImage}
+                    />
                   )}
                   {msgTools.length > 0 && (
                     <MessageTools
@@ -676,6 +772,7 @@ export function Transcript({
           rangeEnd={rangeEnd}
           onJump={(i) => {
             quietSpy();
+            setReadingSeq(visible[i]?.seq);
             virtualizer.scrollToIndex(i, { align: "center" });
           }}
         />
@@ -687,20 +784,20 @@ export function Transcript({
             onClick={toEnd}
             className="pointer-events-auto rounded-full border border-edge-strong bg-surface-2 px-3 py-1.5 font-mono text-xs text-ink shadow-md hover:bg-surface-1"
           >
-            ↓ {plural(liveAdded, "new message")}
+            {newestFirst ? "↑" : "↓"} {plural(liveAdded, "new message")}
           </button>
         </div>
       )}
-      {hasMore && (
+      {below && (
         <div className="mt-3 flex justify-center">
           <button
-            onClick={onLoadMore}
-            disabled={loadingMore}
+            onClick={fetchBelow}
+            disabled={loadingBelow}
             className="rounded-md border border-edge px-3 py-1.5 font-mono text-xs text-ink-dim hover:text-ink disabled:opacity-50"
           >
-            {loadingMore
+            {loadingBelow
               ? "Loading…"
-              : `Load newer — ${msgs.length} of ${total}`}
+              : `Load ${newestFirst ? "older" : "newer"} — ${msgs.length} of ${total}`}
           </button>
         </div>
       )}
@@ -709,6 +806,44 @@ export function Transcript({
       {error != null && <LoadError error={error} />}
       {!loading && !error && msgs.length === 0 && (
         <EmptyNote>No transcript entries.</EmptyNote>
+      )}
+      {/* A live update can recycle the originating row while the image is open. */}
+      {image && (
+        <dialog
+          ref={lightbox}
+          aria-label={image.alt}
+          className="m-auto max-h-[95dvh] max-w-[95vw] rounded-card border border-edge bg-surface-1 text-ink shadow-xl backdrop:bg-black/80"
+          onKeyDown={(event) => event.stopPropagation()}
+          onClose={() => setImage(null)}
+          onClick={(event) => {
+            if (event.target === event.currentTarget)
+              event.currentTarget.close();
+          }}
+        >
+          <div className="flex items-center gap-3 p-3 text-xs">
+            <span className="trace-meta mr-auto">{image.alt}</span>
+            <a
+              className="trace-link"
+              href={image.src}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open original
+            </a>
+            <button
+              type="button"
+              className="rounded border border-edge px-3 py-1 hover:bg-surface-2"
+              onClick={() => lightbox.current?.close()}
+            >
+              Close
+            </button>
+          </div>
+          <img
+            className="mx-auto max-h-[80dvh] max-w-full object-contain"
+            src={image.src}
+            alt={image.alt}
+          />
+        </dialog>
       )}
     </div>
   );
@@ -748,7 +883,7 @@ function Thinking({
 }
 
 // MessageImages shows an entry's images (pasted screenshots, tool
-// screenshots) as thumbnails that open full size in a new tab. No
+// screenshots) as thumbnails. No
 // loading="lazy": the virtualizer already mounts only the rows on screen,
 // and native lazy loading never fired inside its transformed rows. The
 // fixed thumbnail height keeps the row's height known before the bytes
@@ -758,30 +893,33 @@ function MessageImages({
   agent,
   sessionId,
   m,
+  onOpen,
 }: {
   agent: string;
   sessionId: string;
   m: TranscriptMessage;
+  onOpen: (image: { src: string; alt: string }) => void;
 }) {
   return (
     <div className="mt-2 flex flex-wrap gap-2">
       {m.images?.map((img) => {
         const src = messageImageUrl(agent, sessionId, m.seq, img.index);
+        const alt = `Image ${img.index + 1} of message #${m.seq}`;
         return (
-          <a
+          <button
+            type="button"
             key={img.index}
-            href={src}
-            target="_blank"
-            rel="noreferrer"
+            onClick={() => onOpen({ src, alt })}
+            aria-haspopup="dialog"
             title={`Open image ${img.index + 1} (${img.mediaType})`}
-            className="block overflow-hidden rounded border border-edge hover:border-edge-strong"
+            className="block max-w-full cursor-zoom-in overflow-hidden rounded border border-edge hover:border-edge-strong"
           >
             <img
               src={src}
-              alt={`Image ${img.index + 1} of message #${m.seq}`}
-              className="block h-48 w-auto max-w-xs object-contain"
+              alt={alt}
+              className="block h-48 w-auto max-w-full object-contain sm:max-w-xs"
             />
-          </a>
+          </button>
         );
       })}
     </div>
@@ -812,61 +950,72 @@ function MessageTools({
 }) {
   return (
     <div className={className}>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid gap-1">
         {tools.map((t) => {
-          // Expand only when there is more than the chip already shows: a
-          // diff (edits and writes carry payloads behind the detail
-          // lookup), a full shell command or script, or a truncated detail.
+          // Read results, like diffs, are only fetched on expansion.
           const isCode = isCodeKind(t.kind);
+          const failed = t.status === "error";
           const expandable =
+            failed ||
+            t.kind === "file_read" ||
             t.kind === "file_edit" ||
             t.kind === "file_write" ||
             (isCode && Boolean(t.detail)) ||
             Boolean(t.detail && t.detail.length > 80);
           const isOpen = open.has(t.seq);
           return (
-            <button
+            <div
               key={t.seq}
-              onClick={expandable ? () => onToggle(t.seq) : undefined}
-              aria-expanded={expandable ? isOpen : undefined}
-              title={t.detail}
-              className={`inline-flex max-w-full items-baseline gap-1.5 rounded border px-1.5 py-0.5 font-mono text-meta ${
-                isOpen
-                  ? "border-edge-strong bg-surface-2"
-                  : "border-edge bg-surface-2/60"
-              } ${expandable ? "cursor-pointer hover:border-edge-strong" : "cursor-default"}`}
+              className={`min-w-0 max-w-full rounded-control border ${failed ? "border-warn/40 bg-warn/5" : isOpen ? "border-edge bg-surface-1" : "border-transparent"}`}
             >
-              <span
-                aria-hidden
-                className="inline-block h-1.5 w-1.5 shrink-0 self-center rounded-full"
-                style={{ background: toolColor(t.kind) }}
-              />
-              <span style={{ color: toolColor(t.kind) }}>{t.name}</span>
-              {t.detail && (
-                <span className="truncate text-ink-dim">
-                  {isCode
-                    ? t.detail.split("\n")[0].slice(0, 80)
-                    : shortPath(t.detail)}
-                </span>
+              <button
+                onClick={expandable ? () => onToggle(t.seq) : undefined}
+                aria-expanded={expandable ? isOpen : undefined}
+                title={t.detail}
+                className={`flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left font-mono text-data ${expandable ? "cursor-pointer hover:bg-surface-2" : "cursor-default"}`}
+              >
+                <span
+                  aria-hidden
+                  className="inline-block h-1.5 w-1.5 shrink-0 self-center rounded-full"
+                  style={{ background: toolColor(t.kind) }}
+                />
+                <span style={{ color: toolColor(t.kind) }}>{t.name}</span>
+                {t.detail && (
+                  <span
+                    className={
+                      isOpen && !isCode
+                        ? "text-left wrap-anywhere text-ink-dim"
+                        : "truncate text-ink-dim"
+                    }
+                  >
+                    {isCode
+                      ? t.detail.split("\n")[0].slice(0, 80)
+                      : shortPath(t.detail)}
+                  </span>
+                )}
+                {failed && (
+                  <span className="ml-auto shrink-0 text-warn">Failed</span>
+                )}
+                {expandable && (
+                  <span className="text-ink-faint">{isOpen ? "▾" : "▸"}</span>
+                )}
+              </button>
+              {isOpen && (
+                <div className="grid gap-3 p-3 border-t border-edge">
+                  <CallLinks agent={agent} sessionId={sessionId} call={t} />
+                  <ToolExpansion
+                    agent={agent}
+                    sessionId={sessionId}
+                    seq={t.seq}
+                    showResult
+                    inlinePath={isCode ? undefined : t.detail}
+                  />
+                </div>
               )}
-              {expandable && (
-                <span className="text-ink-faint">{isOpen ? "▾" : "▸"}</span>
-              )}
-            </button>
+            </div>
           );
         })}
       </div>
-      {tools
-        .filter((t) => open.has(t.seq))
-        .map((t) => (
-          <div key={t.seq} className="mt-2">
-            <div className="mb-1 font-mono text-micro text-ink-faint">
-              <span style={{ color: toolColor(t.kind) }}>{t.name}</span>
-              {t.detail && !isCodeKind(t.kind) && <> · {shortPath(t.detail)}</>}
-            </div>
-            <ToolExpansion agent={agent} sessionId={sessionId} seq={t.seq} />
-          </div>
-        ))}
     </div>
   );
 }
@@ -903,7 +1052,7 @@ function Scrubber({
       let tools = 0;
       for (let i = from; i < to && i < msgs.length; i++) {
         const m = msgs[i];
-        if (m.role === "user" && m.kind === "message") user++;
+        if (isPrompt(m)) user++;
         if ((toolsByMsg.get(m.seq)?.length ?? 0) > 0) tools++;
       }
       return { from, to, user, tools };
@@ -914,9 +1063,27 @@ function Scrubber({
   // navigate and the rail would be decoration.
   if (buckets.length < 24) return null;
 
+  const last = msgs.length - 1;
+  const position = !rangeStart
+    ? 0
+    : rangeEnd === last
+      ? last
+      : Math.floor((rangeStart + (rangeEnd ?? rangeStart)) / 2);
   return (
-    <div className="hidden w-2.5 shrink-0 xl:block" aria-hidden>
-      <div className="sticky top-6 flex h-[70vh] flex-col overflow-hidden rounded border border-edge bg-surface-1">
+    <div className="hidden w-6 shrink-0 xl:block">
+      <div className="sticky top-16 flex h-[70vh] flex-col rounded border border-edge bg-surface-1 px-1 focus-within:outline-2 focus-within:outline-accent hover:border-edge-strong">
+        <input
+          type="range"
+          min={0}
+          max={last}
+          value={position}
+          aria-label="Transcript position"
+          aria-orientation="vertical"
+          aria-valuetext={`Message #${msgs[position]?.seq}, ${position + 1} of ${msgs.length} shown`}
+          title="Click or drag to jump through the displayed messages"
+          onChange={(e) => onJump(e.currentTarget.valueAsNumber)}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [writing-mode:vertical-lr]"
+        />
         {buckets.map((b, i) => {
           const inView =
             rangeStart !== undefined &&
@@ -929,14 +1096,11 @@ function Scrubber({
               ? "var(--color-tool-shell)"
               : "var(--color-accent)";
           return (
-            <button
+            <span
               key={i}
-              type="button"
-              tabIndex={-1}
-              title={`messages ${b.from + 1}–${b.to}`}
-              onClick={() => onJump(b.from)}
+              aria-hidden
               style={{ background: color, opacity: inView ? 1 : 0.22 }}
-              className="w-full flex-1 transition-opacity hover:opacity-90"
+              className="pointer-events-none w-full flex-1 transition-opacity"
             />
           );
         })}

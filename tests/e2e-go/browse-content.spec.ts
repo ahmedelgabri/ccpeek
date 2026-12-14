@@ -78,6 +78,49 @@ test.describe("browse sessions", () => {
 test.describe("transcript deep-link paging", () => {
   const bigSession = "deadbeef-1111-2222-3333-444444444444";
 
+  test("the transcript scrollbar seeks to a message by pointer and keyboard", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 840 });
+    await page.goto(`/sessions/claude-code/${bigSession}`);
+    const rail = page.getByRole("slider", { name: "Transcript position" });
+    await expect(rail).toBeVisible();
+    await rail.click();
+    await expect(page.locator("#seq-500")).toBeInViewport();
+    await rail.press("Home");
+    await expect(page.locator("#seq-0")).toBeInViewport();
+  });
+
+  test("newest first starts at the real tail and pages back to the oldest message", async ({
+    page,
+  }) => {
+    await page.goto(`/sessions/claude-code/${bigSession}`);
+    const rows = page.locator("ol > li[id^=seq-]");
+    await expect(rows.first()).toHaveAttribute("id", "seq-0");
+    const order = page.getByRole("combobox", { name: "Message order" });
+    await order.selectOption({ label: "Newest first" });
+    await expect(rows.first()).toHaveAttribute("id", "seq-1299");
+    await expect(rows.nth(1)).toHaveAttribute("id", "seq-1298");
+    // Scrolling into the last eight rows fetches the next page, which
+    // removes the fallback button before a pointer click can land.
+    const older = page.getByRole("button", { name: /Load older/ });
+    await expect(older).toBeVisible();
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    await expect(older).toHaveCount(0);
+    await expect(
+      page.getByText("1,300 messages", { exact: true }).first(),
+    ).toBeVisible();
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    await expect(page.locator("#seq-0")).toBeInViewport();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await order.selectOption({ label: "Oldest first" });
+    await expect(rows.first()).toHaveAttribute("id", "seq-0");
+  });
+
   test("backward pages tile without overlapping the anchor", async ({
     page,
   }) => {

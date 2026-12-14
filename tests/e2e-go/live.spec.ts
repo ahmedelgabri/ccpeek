@@ -220,45 +220,8 @@ test("Projects pins live updates once, respects filters and expires idle session
 
 test("an open transcript shows appended messages without a reload", async ({
   page,
-}) => {
-  test.setTimeout(180_000);
-  const dir = mkdtempSync(join(tmpdir(), "ccpeek-live-"));
-  const fixtures = join(dir, "testdata");
-  cpSync("testdata", fixtures, { recursive: true });
-  // A built binary, not `go run`: killing `go run` can leave the compiled
-  // server it started running.
-  const bin = join(dir, "ccpeek");
-  execFileSync("go", ["build", "-tags", "withui", "-o", bin, "./cmd/ccpeek"]);
-  const port = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
-  const server = spawn(
-    bin,
-    [
-      "--claude-dir",
-      fixtures,
-      "--port",
-      String(port),
-      "--index-file",
-      join(dir, "ccpeek2.db"),
-      "--data-file",
-      join(dir, "ccpeek.db"),
-    ],
-    {
-      env: {
-        ...process.env,
-        PI_CODING_AGENT_DIR: join(fixtures, "agents/pi"),
-        CODEX_HOME: join(fixtures, "agents/codex"),
-        OPENCODE_DATA_DIR: join(fixtures, "agents/opencode"),
-        CCPEEK_CURSOR_DIR: join(fixtures, "agents/cursor"),
-        ANTIGRAVITY_DATA_DIR: join(fixtures, "agents/antigravity"),
-        CCPEEK_NO_PRICING_REFRESH: "1",
-      },
-      stdio: "ignore",
-    },
-  );
-  try {
-    await waitReady(origin, server);
-
+}) =>
+  withArchive(async (origin, sessionFile) => {
     let navigations = 0;
     page.on("request", (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame())
@@ -269,6 +232,14 @@ test("an open transcript shows appended messages without a reload", async ({
       page.locator("[id^=seq-]").getByText("Done, this looks solid. Thanks!"),
     ).toBeVisible();
 
+    const newest = await page.context().newPage();
+    await newest.goto(page.url());
+    await newest
+      .getByRole("combobox", { name: "Message order" })
+      .selectOption("newest");
+    const first = newest.locator("[id^=seq-]").first();
+    await expect(first).toHaveAttribute("id", "seq-9");
+
     // From here on, only the changed suffix may be fetched: a refetch
     // from seq 0 would mean the whole transcript was reloaded.
     const transcriptStarts: number[] = [];
@@ -278,13 +249,29 @@ test("an open transcript shows appended messages without a reload", async ({
         transcriptStarts.push(Number(url.searchParams.get("from_seq") ?? 0));
     });
 
+    const image = await page.screenshot({
+      clip: { x: 0, y: 0, width: 400, height: 240 },
+    });
     appendFileSync(
-      join(fixtures, "projects/test-project", `${SESSION}.jsonl`),
+      sessionFile,
       JSON.stringify({
         type: "user",
         timestamp: "2025-06-10T09:18:00Z",
         uuid: "u-live-1",
-        message: { role: "user", content: "A live line from the e2e test" },
+        message: {
+          role: "user",
+          content: [
+            { type: "text", text: "A live line from the e2e test" },
+            {
+              type: "image",
+              source: {
+                type: "base64",
+                media_type: "image/png",
+                data: image.toString("base64"),
+              },
+            },
+          ],
+        },
         sessionId: SESSION,
         cwd: "/tmp/test-project",
         gitBranch: "feat/jwt-auth",
@@ -296,11 +283,75 @@ test("an open transcript shows appended messages without a reload", async ({
     ).toBeVisible({
       timeout: 30_000,
     });
+    await expect(first).toContainText("A live line from the e2e test", {
+      timeout: 30000,
+    });
+    await expect(first).toBeInViewport();
+    await newest.close();
+    const thumbnail = page.getByRole("img", { name: /Image 1 of message/ });
+    const src = await thumbnail.getAttribute("src");
+    await thumbnail.click();
+    const lightbox = page.getByRole("dialog", { name: /Image 1 of message/ });
+    await expect(lightbox.getByRole("img")).toBeVisible();
+    await expect(
+      lightbox.getByRole("link", { name: "Open original" }),
+    ).toHaveAttribute("href", src ?? "");
+    await page.keyboard.press("Escape");
+    await expect(lightbox).toBeHidden();
     expect(navigations).toBe(1);
     expect(transcriptStarts.length).toBeGreaterThan(0);
     expect(Math.min(...transcriptStarts)).toBeGreaterThan(0);
-  } finally {
-    server.kill("SIGTERM");
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+  }));
+
+test("each file read expands in place with its own recorded result", async ({
+  page,
+}) =>
+  withArchive(async (origin, sessionFile) => {
+    const calls = ["alpha.ts", "beta.ts"].map((file, i) => ({
+      type: "tool_use",
+      id: "inline-" + i,
+      name: "Read",
+      input: { file_path: file },
+    }));
+    const results = calls.map((call, i) => ({
+      type: "tool_result",
+      tool_use_id: call.id,
+      content: "file contents " + i,
+    }));
+    appendFileSync(
+      sessionFile,
+      [calls, results]
+        .map((content, i) => {
+          const role = i === 0 ? "assistant" : "user";
+          return JSON.stringify({
+            type: role,
+            uuid: "inline-files-" + i,
+            timestamp: "2026-07-03T10:00:0" + i + "Z",
+            sessionId: SESSION,
+            message: { role, content },
+          });
+        })
+        .join("\n") + "\n",
+    );
+    await page.goto(`${origin}/sessions/claude-code/${SESSION}`);
+    const first = page.getByRole("button", { name: /Read.*alpha.ts/ });
+    const second = page.getByRole("button", { name: /Read.*beta.ts/ });
+    await expect(first).toBeVisible({ timeout: 30000 });
+    const prompts = page.getByLabel("Jump to prompt");
+    await expect(prompts).not.toContainText("(no text)");
+    await expect(prompts).toContainText("Done, this looks solid.");
+    await first.click();
+    await second.click();
+    const result = page.getByText("file contents 0", { exact: true });
+    await expect(result).toBeVisible();
+    await expect(
+      page.getByText("file contents 1", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("alpha.ts", { exact: true })).toHaveCount(1);
+    expect((await result.boundingBox())!.y).toBeLessThan(
+      (await second.boundingBox())!.y,
+    );
+    await first.click();
+    await expect(result).toBeHidden();
+    await expect(second).toHaveAttribute("aria-expanded", "true");
+  }));

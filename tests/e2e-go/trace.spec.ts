@@ -2,6 +2,18 @@ import { test, expect } from "@playwright/test";
 
 const session = "/sessions/claude-code/11111111-aaaa-bbbb-cccc-111111111111";
 
+test("session token mix stays visible on transcript and playback tabs", async ({
+  page,
+}) => {
+  await page.goto("/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666");
+  const mix = page.getByRole("region", { name: "Token mix" });
+  for (const tab of ["transcript", "trace", "replay"]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    await expect(mix).toBeVisible();
+    await expect(mix).toContainText("cache read");
+  }
+});
+
 test("prompt rail shows turn activity and opens the corresponding transcript row", async ({
   page,
 }) => {
@@ -13,6 +25,13 @@ test("prompt rail shows turn activity and opens the corresponding transcript row
   await turn.click();
   await expect(page.locator("#seq-3")).toBeInViewport();
   await expect(page).toHaveURL(/seq=3/);
+  await expect(turn).toHaveAttribute("aria-pressed", "true");
+  await rail
+    .getByRole("button", { name: /^Change .*middleware\/auth.go/ })
+    .click();
+  await expect(
+    page.getByRole("button", { name: /^Edit.*middleware\/auth.go/ }),
+  ).toHaveAttribute("aria-expanded", "true");
 });
 
 test("a session title and its trace link both fit on a phone", async ({
@@ -376,6 +395,14 @@ test("a failed edit is identified as an attempt in the trace and file history", 
   page,
 }) => {
   const pi = "/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666";
+  await page.goto(pi);
+  await page.getByRole("button", { name: "Next failed call" }).click();
+  const failed = page.getByRole("button", { name: /^edit .*Failed/i });
+  await expect(failed).toHaveAttribute("aria-expanded", "true");
+  await expect(failed).toBeInViewport();
+  await expect(
+    failed.locator("..").getByText("oldText not found", { exact: true }),
+  ).toBeVisible();
   await page.goto(pi + "?tab=trace");
   const failure = page.getByRole("button", { name: "Next failure" });
   await expect(failure).toBeVisible();

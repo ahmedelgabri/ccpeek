@@ -30,11 +30,13 @@ export function ToolExpansion({
   sessionId,
   seq,
   showResult = false,
+  inlinePath,
 }: {
   agent: string;
   sessionId: string;
   seq: number;
   showResult?: boolean;
+  inlinePath?: string;
 }) {
   const q = useQuery({
     queryKey: [...sessionKey(agent, sessionId), "tooldetail", seq],
@@ -72,6 +74,11 @@ export function ToolExpansion({
         >
           <DiffView old={d.old ?? ""} new={d.new ?? ""} path={d.detail} />
         </Suspense>
+      ) : inlinePath && d.detail === inlinePath ? (
+        !d.resultExcerpt &&
+        d.durationMs == null && (
+          <p className="trace-meta">No result recorded.</p>
+        )
       ) : d.detail ? (
         <pre
           className={`${isScript ? "max-h-[32rem]" : "max-h-64"} overflow-auto rounded-md border border-edge bg-surface px-3 py-2 text-meta leading-relaxed`}

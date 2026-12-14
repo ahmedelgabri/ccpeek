@@ -33,6 +33,8 @@ const SPY_WRITE_MS = 300;
 
 export interface TranscriptWindow {
   msgs: TranscriptMessage[];
+  newestFirst: boolean;
+  changeOrder: (newest: boolean, total: number) => void;
   focusSeq: number | undefined;
   /** Compact tool chips covering exactly the loaded transcript range. */
   chipRows: ToolCallRow[];
@@ -87,6 +89,7 @@ export function useTranscriptWindow(
   const [anchor, setAnchor] = useState(() =>
     searchSeq !== undefined ? Math.max(0, searchSeq - ANCHOR_LEAD) : 0,
   );
+  const [newestFirst, setNewestFirst] = useState(false);
   const [focusSeq, setFocusSeq] = useState(searchSeq);
   const lastSeqInURL = useRef<number | undefined>(searchSeq);
   // The scroll-spy's queued write (see trackSeq below).
@@ -226,11 +229,7 @@ export function useTranscriptWindow(
     // A queued scroll-spy write belongs to the session that left the
     // screen; landing it here would point the new URL at the old session's
     // message.
-    if (spyTimer.current !== undefined) {
-      window.clearTimeout(spyTimer.current);
-      spyTimer.current = undefined;
-    }
-    pendingSeq.current = undefined;
+    cancelSpy();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent, sessionId]);
 
@@ -293,13 +292,24 @@ export function useTranscriptWindow(
     },
     [putSeqInURL],
   );
+  function cancelSpy() {
+    window.clearTimeout(spyTimer.current);
+    spyTimer.current = undefined;
+    pendingSeq.current = undefined;
+  }
+  function changeOrder(newest: boolean, total: number) {
+    cancelSpy();
+    lastSeqInURL.current = undefined;
+    setFocusSeq(undefined);
+    setNewestFirst(newest);
+    // Keep API pages chronological. Open the last window directly instead
+    // of reversing the first page or downloading the whole session.
+    setAnchor(newest ? Math.max(0, total - TRANSCRIPT_PAGE) : 0);
+    void navigate({ search: {}, replace: true });
+  }
   const copyPermalink = useCallback(
     (seq: number) => {
-      if (spyTimer.current !== undefined) {
-        window.clearTimeout(spyTimer.current);
-        spyTimer.current = undefined;
-      }
-      pendingSeq.current = undefined;
+      cancelSpy();
       putSeqInURL(seq, true);
     },
     [putSeqInURL],
@@ -336,6 +346,8 @@ export function useTranscriptWindow(
 
   return {
     msgs,
+    newestFirst,
+    changeOrder,
     focusSeq,
     chipRows: chips.data ?? [],
     // The chips for the CURRENT range have answered (a failure counts: the
