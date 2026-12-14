@@ -733,23 +733,42 @@ func (s *Service) Replay(ctx context.Context, agent, id string) ([]ToolCallRow, 
 		return nil, err
 	}
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
-		SELECT seq, message_seq, name, kind, detail, status, at FROM (
+		SELECT seq, message_seq, name, kind, detail, status, at,images FROM (
 			SELECT seq, seq AS message_seq, 0 AS phase,
 				CASE role WHEN 'user' THEN 'Prompt' ELSE 'Reply' END AS name,
 				CASE role WHEN 'user' THEN 'prompt' ELSE 'reply' END AS kind,
-				substr(text_content, 1, 320) AS detail, '' AS status, COALESCE(created_at,'') AS at
+				CASE role WHEN 'user' THEN text_content ELSE substr(text_content,1,320) END AS detail, '' AS status, COALESCE(created_at,'') AS at, images_json AS images
 			FROM messages WHERE session_id = ? AND kind = 'message'
-				AND role IN ('user','assistant') AND text_content <> ''
+				AND role IN ('user','assistant') AND (text_content <> '' OR (role='user' AND images_json<>''))
 			UNION ALL
 			SELECT seq, message_seq, 1, name, kind, substr(COALESCE(NULLIF(command,''), file_path,''),1,120),
-				result_status, COALESCE(started_at,'')
+				result_status, COALESCE(started_at,''), ''
 			FROM tool_calls WHERE session_id = ?
 		) ORDER BY message_seq, phase, seq`, rowID, rowID)
 	if err != nil {
 		return nil, fmt.Errorf("session replay: %w", err)
 	}
 	defer rows.Close()
-	return scanToolRows(rows)
+	var out []ToolCallRow
+	for rows.Next() {
+		var t ToolCallRow
+		var images string
+		if err := rows.Scan(&t.Seq, &t.MessageSeq, &t.Name, &t.Kind, &t.Detail, &t.Status, &t.At, &images); err != nil {
+			return nil, err
+		}
+		if t.Kind == "prompt" {
+			kind, _, text, _ := userEntry(agent, t.Detail, images)
+			if kind != "prompt" {
+				continue
+			}
+			t.Detail = previewText(text, 320)
+			if t.Detail == "" {
+				t.Detail = "Image only"
+			}
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // SessionToolDetail fetches one call with its change excerpts — the

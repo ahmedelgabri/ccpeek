@@ -436,6 +436,7 @@ func (h *handlers) transcript(w http.ResponseWriter, r *http.Request) {
 		Limit:    p.Int("limit"),
 		Full:     p.Bool("full"),
 		Thinking: p.Bool("thinking"),
+		Timeline: p.Bool("timeline"),
 	}
 	if err := p.Err(); err != nil {
 		writeBadRequest(w, err)
@@ -456,6 +457,10 @@ func (h *handlers) transcript(w http.ResponseWriter, r *http.Request) {
 func renderTranscriptMarkdown(msgs []query.TranscriptMessage) {
 	var indices []int
 	for i := range msgs {
+		t := msgs[i].Timeline
+		if t != nil && t.Type != "prompt" && t.Type != "reply" {
+			continue
+		}
 		if msgs[i].Kind == "message" && msgs[i].Text != "" {
 			indices = append(indices, i)
 		}

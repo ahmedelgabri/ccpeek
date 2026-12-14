@@ -763,7 +763,8 @@ type TranscriptMessage struct {
 	Thinking string `json:"thinking,omitempty"`
 	// Images lists the entry's images; fetch one's bytes with MessageImage
 	// (HTTP: .../transcript/{seq}/images/{index}).
-	Images []TranscriptImage `json:"images,omitempty"`
+	Images   []TranscriptImage `json:"images,omitempty"`
+	Timeline *TimelineEntry    `json:"timeline,omitempty"`
 }
 
 // TranscriptImage describes one image of a transcript entry.
@@ -780,6 +781,7 @@ type TranscriptOptions struct {
 	// Thinking includes reasoning text. Off by default for the same reason
 	// raw payloads are: token budget.
 	Thinking bool
+	Timeline bool
 }
 
 // Transcript returns a session's entries in seq order.
@@ -803,6 +805,9 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 	contentExpr := "''"
 	if opts.Full {
 		contentExpr = "m.content"
+	} else if opts.Timeline {
+		// Avoid reading large embedded images just to identify their origin.
+		contentExpr = `CASE WHEN length(CAST(m.content AS BLOB))<=524288 THEN m.content ELSE '' END`
 	}
 	thinkingExpr := "''"
 	if opts.Thinking {
@@ -811,7 +816,7 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT m.seq, m.external_id, m.parent_external_id,
 		       m.role, m.kind, COALESCE(m.created_at, ''), m.provider, m.model,
-		       m.is_sidechain, m.text_content, `+contentExpr+`, `+thinkingExpr+`, m.images_json
+		       m.is_sidechain, m.text_content, `+contentExpr+`, `+thinkingExpr+`, m.images_json,m.effort
 		FROM messages m
 		WHERE m.session_id = ? AND m.seq >= ?
 		ORDER BY m.seq LIMIT ?`, rowID, opts.FromSeq, opts.Limit)
@@ -824,10 +829,10 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 		var tm TranscriptMessage
 		var sidechain int
 		var text sql.NullString
-		var content, images string
+		var content, images, effort string
 		if err := rows.Scan(&tm.Seq, &tm.ExternalID, &tm.ParentID,
 			&tm.Role, &tm.Kind, &tm.CreatedAt, &tm.Provider,
-			&tm.Model, &sidechain, &text, &content, &tm.Thinking, &images); err != nil {
+			&tm.Model, &sidechain, &text, &content, &tm.Thinking, &images, &effort); err != nil {
 			return nil, err
 		}
 		for i, ref := range imageRefs(images) {
@@ -835,12 +840,25 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 		}
 		tm.IsSidechain = sidechain != 0
 		tm.Text = text.String
+		if opts.Timeline {
+			tm.projectTimeline(agentSlug, content, images)
+			tm.Timeline.Effort = effort
+		}
 		if opts.Full {
 			tm.Content = content
 		}
 		out = append(out, tm)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if opts.Timeline {
+		if err := s.timelineDetails(ctx, rowID, out); err != nil {
+			return nil, err
+		}
+		groupTimeline(out)
+	}
+	return out, nil
 }
 
 func (s *Service) sessionRowID(ctx context.Context, agentSlug, externalID string) (int64, error) {
