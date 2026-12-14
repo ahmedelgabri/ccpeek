@@ -247,6 +247,14 @@ func TestLibraryInspectors(t *testing.T) {
 	if !strings.Contains(art.View(), "Preview") || art.view != viewArtifacts {
 		t.Fatal("missing inline preview")
 	}
+	// A stacked preview has the full row, not the width of a side panel.
+	art.width, art.height = 60, 16
+	const line = "Check permissions before updating a project"
+	art.artifact = &query.ArtifactDetail{Content: line}
+	art.artVer++
+	if !strings.Contains(art.View(), line) {
+		t.Fatalf("short preview line wrapped on a narrow terminal:\n%s", art.View())
+	}
 }
 
 func TestPromptAndContextJumps(t *testing.T) {

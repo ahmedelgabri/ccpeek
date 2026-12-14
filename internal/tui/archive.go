@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
@@ -81,7 +80,7 @@ func markedSnippet(s string) string {
 
 func (m Model) selectArchive(mo motion) (Model, tea.Cmd) {
 	a := &m.archive
-	a.list.move(mo, len(a.hits), m.archivePage())
+	a.list.move(mo, len(a.hits), m.previewPage())
 	i := a.list.cursor
 	a.preview = nil
 	a.request = nil
@@ -117,7 +116,7 @@ func (m Model) selectArchive(mo motion) (Model, tea.Cmd) {
 				if err != nil {
 					return errMsg{err}
 				}
-				lines = append(lines, ui.ChangeLines(d.Old, d.New, max(1, m.bodyWidth()/2-2), 8)...)
+				lines = append(lines, ui.ChangeLines(d.Old, d.New, ui.Preview(m.bodyWidth()).DetailWidth, 8)...)
 				if d.ResultExcerpt != "" {
 					lines = append(lines, ui.Faint("Result"), ui.Truncate(ui.OneLine(d.ResultExcerpt), 240))
 				}
@@ -173,27 +172,9 @@ func (m Model) keyArchive(key string, mo motion) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) archivePage() int {
-	if m.width < 90 {
-		return max(1, (m.bodyHeight()-4)/2)
-	}
-	return max(1, m.bodyHeight()-4)
-}
-
-func splitPreview(width int, rows, preview []string) string {
-	if width < 90 {
-		return strings.Join(rows, "\n") + "\n" + ui.Fg("edge").Render(strings.Repeat("─", width)) + "\n" + strings.Join(preview, "\n")
-	}
-	left := width / 2
-	return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(left).Render(strings.Join(rows, "\n")), "  ", lipgloss.NewStyle().Width(max(1, width-left-2)).Render(strings.Join(preview, "\n")))
-}
-
 func (m Model) viewArchive(width int) string {
 	a := m.archive
-	w := width
-	if width >= 90 {
-		w = width / 2
-	}
+	layout := ui.Preview(width)
 	var rows [][]string
 	q, project := a.query, a.project
 	if m.input.active {
@@ -221,11 +202,11 @@ func (m Model) viewArchive(width int) string {
 	}
 	for _, hit := range a.hits {
 		label := ui.AgentDot(hit.Agent) + " " + ui.Faint(ui.Fit(ui.OneLine(hit.DocType), 10)) + " " + markedSnippet(hit.Snippet)
-		rows = append(rows, []string{ui.Fit(label, w-1)})
+		rows = append(rows, []string{ui.Fit(label, layout.ListWidth-1)})
 	}
-	visible := a.list.window(rows, m.archivePage())
+	visible := a.list.window(rows, m.previewPage())
 	if len(rows) == 0 {
 		visible = []string{ui.Faint("No results.")}
 	}
-	return ui.PageHeader("Search archive", ui.Count(len(rows)), width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n" + ui.Fit(strings.Join(scopes, "   "), width) + "\n" + splitPreview(width, visible, a.preview)
+	return ui.PageHeader("Search archive", ui.Count(len(rows)), width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n" + ui.Fit(strings.Join(scopes, "   "), width) + "\n" + layout.Render(visible, a.preview)
 }

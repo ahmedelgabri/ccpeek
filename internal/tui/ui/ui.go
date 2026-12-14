@@ -27,7 +27,30 @@ var (
 	edge     = Fg("edge")
 )
 
-// Faint, Dim and Ink are the web UI's ink ramp.
+// PreviewLayout keeps row measurement and text wrapping in sync when
+// the inspector moves below its list.
+type PreviewLayout struct {
+	ListWidth, DetailWidth int
+	Stacked                bool
+}
+
+func Preview(width int) PreviewLayout {
+	if width < 90 {
+		return PreviewLayout{ListWidth: width, DetailWidth: width, Stacked: true}
+	}
+	return PreviewLayout{ListWidth: width / 2, DetailWidth: width - width/2 - 2}
+}
+
+func (p PreviewLayout) Render(rows, preview []string) string {
+	list, detail := strings.Join(rows, "\n"), strings.Join(preview, "\n")
+	if p.Stacked {
+		return list + "\n" + edge.Render(strings.Repeat("─", p.ListWidth)) + "\n" + detail
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top,
+		lipgloss.NewStyle().Width(p.ListWidth).Render(list), "  ",
+		lipgloss.NewStyle().Width(p.DetailWidth).Render(detail))
+}
+
 // Axis puts both endpoints on the same columns as the marks above them.
 func Axis(first, last string, width int) string {
 	if Width(first)+Width(last)+1 > width {

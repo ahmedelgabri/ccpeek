@@ -147,9 +147,10 @@ func (m Model) viewCommands(width int) string {
 		return strings.Join(append(header, ui.Faint("No commands match.")), "\n")
 	}
 	split := width >= commandPreviewWidth && f.grouped && f.sameAs == 0
+	layout := ui.Preview(width)
 	inner := max(1, width-1)
 	if split {
-		inner = width/2 - 1
+		inner = layout.ListWidth - 1
 	}
 	var rows [][]string
 	for _, c := range commands {
@@ -181,7 +182,7 @@ func (m Model) viewCommands(width int) string {
 		return strings.Join(append(header, lines...), "\n")
 	}
 	c := commands[m.cmdList.cursor]
-	w := width - width/2 - 2
+	w := layout.DetailWidth
 	preview := []string{ui.Dim("Run history · " + ui.Plural(c.Runs, "run")), ui.Fit(ui.Ink("$ "+ui.OneLine(c.Command)), w), ""}
 	runs := m.cmdPreview
 	if len(runs) == 0 {
@@ -199,5 +200,5 @@ func (m Model) viewCommands(width int) string {
 			ui.Fit(ui.Dim(strings.Join(nonEmpty(ui.When(run.At), run.Agent, statusText(run.Status)), " · ")), w),
 			ui.Fit(ui.Faint(ui.ShortPath(run.CWD)), w))
 	}
-	return strings.Join(header, "\n") + "\n" + splitPreview(width, lines, preview)
+	return strings.Join(header, "\n") + "\n" + layout.Render(lines, preview)
 }

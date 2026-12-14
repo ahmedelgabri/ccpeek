@@ -148,7 +148,7 @@ func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 
 func (m Model) artifactsPage() int {
 	if m.artPreview {
-		return m.archivePage()
+		return m.previewPage()
 	}
 	return max(1, m.bodyHeight()-6)
 }
@@ -188,9 +188,9 @@ func (m Model) viewArtifacts(width int) string {
 	if len(m.artifacts) == 0 {
 		return strings.Join(append(header, ui.Faint("No artifacts.")), "\n")
 	}
-	full := width
-	if m.artPreview && full >= 90 {
-		width /= 2
+	layout := ui.Preview(width)
+	if m.artPreview {
+		width = layout.ListWidth
 	}
 	var rows [][]string
 	for _, a := range m.artifacts {
@@ -210,9 +210,9 @@ func (m Model) viewArtifacts(width int) string {
 	if m.artPreview {
 		preview := []string{ui.Fg("accent").Render("Preview")}
 		if m.artifact != nil {
-			preview = append(preview, m.artifactBodyAll(max(1, full-full/2-2))...)
+			preview = append(preview, m.artifactBodyAll(layout.DetailWidth)...)
 		}
-		return strings.Join(header, "\n") + "\n" + splitPreview(full, visible, preview)
+		return strings.Join(header, "\n") + "\n" + layout.Render(visible, preview)
 	}
 	return strings.Join(append(header, visible...), "\n")
 }

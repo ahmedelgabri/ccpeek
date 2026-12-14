@@ -38,6 +38,14 @@ func (r dateRange) label() string {
 	return fmt.Sprintf("last %d days", r)
 }
 
+func (m Model) previewPage() int {
+	rows := m.bodyHeight() - 4
+	if ui.Preview(m.bodyWidth()).Stacked {
+		rows /= 2
+	}
+	return max(1, rows)
+}
+
 // cursorList is a list with a cursor and a window of rows on screen.
 type cursorList struct {
 	cursor, scroll int

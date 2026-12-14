@@ -122,7 +122,7 @@ func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.inspectEvents && len(events) > 0 {
-		m.eventList.move(mo, len(events), m.archivePage())
+		m.eventList.move(mo, len(events), m.previewPage())
 		if key == "enter" {
 			e := events[m.eventList.cursor]
 			return m.openAt(sessionRef{e.Agent, e.SessionID}, &e.MessageSeq)
@@ -229,13 +229,10 @@ func (m Model) viewInsights(width int) string {
 	}
 	if m.inspectEvents && len(d.events) > 0 {
 		var rows [][]string
-		w := width
-		if width >= 90 {
-			w /= 2
-		}
+		layout := ui.Preview(width)
 		for _, e := range d.events {
 			label := strings.Join(nonEmpty(e.Kind, e.Label, e.Status), " · ")
-			rows = append(rows, []string{ui.Fit(ui.AgentDot(e.Agent)+" "+ui.OneLine(label)+" "+ui.Dim(ui.When(e.At)), w-1)})
+			rows = append(rows, []string{ui.Fit(ui.AgentDot(e.Agent)+" "+ui.OneLine(label)+" "+ui.Dim(ui.When(e.At)), layout.ListWidth-1)})
 		}
 		i := min(m.eventList.cursor, len(d.events)-1)
 		e := d.events[i]
@@ -243,7 +240,7 @@ func (m Model) viewInsights(width int) string {
 		if e.DurationMs > 0 {
 			preview = append(preview, ui.Duration(float64(e.DurationMs)))
 		}
-		return strings.Join(append(sections, splitPreview(width, m.eventList.window(rows, m.archivePage()), preview)), "\n")
+		return strings.Join(append(sections, layout.Render(m.eventList.window(rows, m.previewPage()), preview)), "\n")
 	}
 	inner := max(1, width-4)
 	switch f.tab {
