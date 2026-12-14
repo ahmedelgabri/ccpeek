@@ -134,14 +134,14 @@ func (m Model) viewFooter() string {
 			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
 		}
 	case viewTail:
-		help = "h/l tabs · t trace · p replay · j/k scroll · [ ] prompt · f follow · esc back"
+		help = "n/N call · i inspect · [ ] prompt · j/k scroll · h/l tabs · t trace · p replay · f follow · esc back"
 		switch m.sessTab {
 		case "context":
-			help = "j/k request · enter transcript · h/l tabs · esc back"
+			help = "j/k request · [ ] compaction · enter transcript · h/l tabs · esc back"
 		case "subagents":
-			help = "j/k branch · enter session · h/l tabs · esc back"
+			help = "j/k branch · z fold · enter session · h/l tabs · esc back"
 		case "files":
-			help = "j/k file · enter inspect · c change history · h/l tabs · esc back"
+			help = "j/k file · enter inspect · z file history · c all changes · h/l tabs · esc back"
 		}
 		if m.tracing() {
 			play := "play"
@@ -149,6 +149,9 @@ func (m Model) viewFooter() string {
 				play = "pause"
 			}
 			help = fmt.Sprintf("space %s · + speed %d× · j/k step · n failure · enter inspect · o transcript · h/l tabs · esc back", play, max(1, m.replaySpeed))
+			if m.sessTab == "trace" {
+				help = "[ ] track · " + help
+			}
 			if m.sessTab == "replay" {
 				help = "space " + play + " · [ ] step · 0 rewind · + speed · enter inspect · o transcript · h/l tabs"
 			}

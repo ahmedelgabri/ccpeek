@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/charts"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/theme"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
@@ -58,13 +60,14 @@ func (m Model) openCall(ref sessionRef, seq int) (Model, tea.Cmd) {
 func (m Model) openTrace(ref sessionRef) (Model, tea.Cmd) {
 	m, cmd := m.openSession(ref)
 	m.sessTab = "trace"
-	return m, cmd
+	return m, tea.Batch(cmd, m.loadReplay())
 }
 
 func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 	if m.view != viewTail {
 		m.returnView = m.view
 		m.branches = nil
+		m.folded = map[string]bool{}
 	}
 	m.tail, m.anchor, m.steps = ref, anchor, nil
 	m.transcript, m.scroll, m.follow = nil, 0, true
@@ -74,6 +77,7 @@ func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 	m.traceDetail = nil
 	m.pendingCall = nil
 	m.changesOnly = false
+	m.changePath, m.fromReading, m.readingCall = "", false, 0
 	m.view = viewTail
 	return m, m.reloadSession(-1)
 }
@@ -83,7 +87,7 @@ func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 func (m Model) reloadSession(from int) tea.Cmd {
 	ref := m.tail
 	cmds := []tea.Cmd{m.loadTail(ref, from), m.loadDetail(ref), m.loadTools(ref), m.loadEvents(ref), m.loadContext(ref)}
-	if m.sessTab == "replay" {
+	if m.sessTab == "replay" || m.sessTab == "trace" {
 		cmds = append(cmds, m.loadReplay())
 	}
 	return tea.Batch(cmds...)
@@ -163,7 +167,7 @@ func (m Model) tabCount(tab string) int {
 		}
 	case "subagents":
 		if d != nil {
-			return d.SubagentCount
+			return len(m.branchTree().rows)
 		}
 	case "events":
 		return len(m.events)
@@ -201,7 +205,45 @@ func (m Model) movePrompt(forward bool) tea.Cmd {
 	}
 }
 
+func (m Model) visibleCalls() ([]int, int) {
+	end := len(m.tailLines()) - m.scroll
+	var calls []int
+	for line := max(0, end-m.sessionBodyHeight()); line < end; line++ {
+		if i, ok := m.cache.toolLines[line]; ok && i < len(m.tools) {
+			calls = append(calls, i)
+		}
+	}
+	return calls, max(0, slices.Index(calls, m.readingCall))
+}
+
 func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
+	if m.fromReading {
+		if key == "esc" && m.sessTab == "trace" {
+			m.sessTab, m.tabScroll, m.fromReading = "transcript", 0, false
+			return m, nil
+		}
+		if key == "h" || key == "l" || key == "p" || key == "o" {
+			m.fromReading = false
+		}
+	}
+	if m.sessTab == "transcript" && (key == "n" || key == "N" || key == "i") {
+		visible, idx := m.visibleCalls()
+		if len(visible) == 0 {
+			return m, nil
+		}
+		switch key {
+		case "n":
+			idx = (idx + 1) % len(visible)
+		case "N":
+			idx = (idx + len(visible) - 1) % len(visible)
+		}
+		m.readingCall = visible[idx]
+		if key == "i" {
+			m.sessTab, m.tabScroll, m.fromReading = "trace", m.readingCall, true
+			return m, tea.Batch(m.loadReplay(), m.inspectCall(m.tools[m.readingCall].Seq))
+		}
+		return m, nil
+	}
 	if m.sessTab == "replay" {
 		switch key {
 		case "[":
@@ -212,14 +254,94 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 			mo = toTop
 		}
 	}
+	if m.sessTab == "context" && m.context != nil && (key == "[" || key == "]") {
+		points := m.context.Points
+		step := 1
+		if key == "[" {
+			step = -1
+		}
+		for i := len(points) - 1 - m.tabScroll + step; i >= 0 && i < len(points); i += step {
+			if points[i].AfterCompaction {
+				m.tabScroll = len(points) - 1 - i
+				break
+			}
+		}
+		return m, nil
+	}
+	if m.sessTab == "subagents" && key == "z" {
+		rows := m.branchTree().rows
+		if m.tabScroll < len(rows) && len(rows[m.tabScroll].session.Children) > 0 {
+			if m.folded == nil {
+				m.folded = map[string]bool{}
+			}
+			id := rows[m.tabScroll].session.ID
+			m.folded[id] = !m.folded[id]
+		}
+		return m, nil
+	}
+	if m.sessTab == "trace" && (key == "[" || key == "]") && m.tabScroll < len(m.tools) {
+		var kinds []string
+		seen := map[string]bool{}
+		for _, t := range m.tools {
+			if !seen[t.Kind] {
+				kinds = append(kinds, t.Kind)
+				seen[t.Kind] = true
+			}
+		}
+		kind := stepIn(kinds, m.tools[m.tabScroll].Kind, key == "]")
+		nearest := -1
+		for i, t := range m.tools {
+			if t.Kind != kind {
+				continue
+			}
+			if nearest < 0 || max(i-m.tabScroll, m.tabScroll-i) < max(nearest-m.tabScroll, m.tabScroll-nearest) {
+				nearest = i
+			}
+		}
+		if nearest >= 0 {
+			m.tabScroll = nearest
+		}
+		return m, nil
+	}
 	if m.sessTab == "transcript" && (key == "[" || key == "]") {
 		return m, m.movePrompt(key == "]")
 	}
 	switch key {
-	case "c":
+	case "=":
+		if d := m.traceDetail; m.sessTab == "trace" && m.tabScroll < len(m.tools) && d != nil && d.Seq == m.tools[m.tabScroll].Seq && d.NextSameSeq != nil {
+			for i, t := range m.tools {
+				if t.Seq == *d.NextSameSeq {
+					m.tabScroll = i
+					return m, m.inspectCall(t.Seq)
+				}
+			}
+		}
+		return m, nil
+	case "c", "z":
 		if m.sessTab == "files" {
-			m.changesOnly = !m.changesOnly
-			m.tabScroll = 0
+			files := m.fileGroups()
+			if m.changesOnly {
+				rows := m.traceRows()
+				if m.tabScroll < len(rows) {
+					m.changePath = rows[m.tabScroll].Detail
+				}
+				m.tabScroll = 0
+				for i, f := range files {
+					if f.path == m.changePath {
+						m.tabScroll = i
+						break
+					}
+				}
+				m.changesOnly, m.changePath = false, ""
+			} else {
+				if key == "z" && m.tabScroll < len(files) {
+					m.changePath = files[m.tabScroll].path
+				}
+				m.changesOnly, m.tabScroll = true, 0
+				if rows := m.traceRows(); len(rows) > 0 {
+					return m, m.inspectCall(rows[0].Seq)
+				}
+			}
 		}
 		return m, nil
 	case "n":
@@ -271,19 +393,39 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 				for i, t := range m.tools {
 					if t.Detail == f.path && (t.Kind == "file_edit" || t.Kind == "file_write" || t.Kind == "file_read" && f.edits+f.writes == 0) {
 						m.sessTab, m.tabScroll = "trace", i
-						return m, m.inspectCall(t.Seq)
+						return m, tea.Batch(m.inspectCall(t.Seq), m.loadReplay())
 					}
 				}
 			}
 		}
-		if m.sessTab == "subagents" && m.detail != nil && m.tabScroll < len(m.detail.Subagents) {
-			child := m.detail.Subagents[m.tabScroll]
+		if m.sessTab == "subagents" {
+			rows := m.branchTree().rows
+			if m.tabScroll >= len(rows) {
+				return m, nil
+			}
+			child := rows[m.tabScroll].session
 			m.branches = append(m.branches, branch{m.tail, m.tabScroll})
 			return m.openSession(sessionRef{child.Agent, child.ID})
 		}
 	case "t":
-		m.sessTab, m.tabScroll = "trace", 0
-		return m, nil
+		pos := 0
+		if rows := m.traceRows(); m.tracing() && m.tabScroll < len(rows) && !isTurn(rows[m.tabScroll]) {
+			for i, t := range m.tools {
+				if t.Seq == rows[m.tabScroll].Seq {
+					pos = i
+					break
+				}
+			}
+		} else if m.sessTab == "transcript" && m.anchor != nil {
+			for i, t := range m.tools {
+				if t.MessageSeq >= *m.anchor {
+					pos = i
+					break
+				}
+			}
+		}
+		m.sessTab, m.tabScroll = "trace", pos
+		return m, m.loadReplay()
 	case "h", "[", "l", "]":
 		tabs := m.visibleTabs()
 		at := 0
@@ -298,7 +440,10 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 			at = (at + 1) % len(tabs)
 		}
 		m.sessTab, m.tabScroll = tabs[at], 0
-		if m.sessTab == "replay" {
+		if m.sessTab == "subagents" {
+			return m.previewBranch()
+		}
+		if m.sessTab == "replay" || m.sessTab == "trace" {
 			return m, m.loadReplay()
 		}
 		return m, nil
@@ -330,6 +475,14 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 			m.tabScroll = bottom
 		default:
 			m.tabScroll = max(0, min(bottom, m.tabScroll+mo.step(page)))
+		}
+		if mo != noMotion && m.sessTab == "subagents" {
+			return m.previewBranch()
+		}
+		if mo != noMotion && m.sessTab == "files" && m.changesOnly {
+			if rows := m.traceRows(); m.tabScroll < len(rows) {
+				return m, m.inspectCall(rows[m.tabScroll].Seq)
+			}
 		}
 		return m, nil
 	}
@@ -510,25 +663,52 @@ func (m Model) viewSession(width int) string {
 	if m.sessTab == "transcript" {
 		lines := m.tailLines()
 		end := max(0, len(lines)-m.scroll)
-		body = lines[max(0, end-h):end]
+		start := max(0, end-h)
+		body = append([]string(nil), lines[start:end]...)
+		calls, idx := m.visibleCalls()
+		if len(calls) > 0 {
+			selected := calls[idx]
+			for j, line := range body {
+				if i, ok := m.cache.toolLines[start+j]; ok && i == selected {
+					body[j] = ui.Fg("accent").Render("▸ ") + strings.TrimPrefix(line, "  ")
+				}
+			}
+		}
+		if width >= 110 && len(m.cache.prompts) > 0 {
+			rail := m.readingRail(start, h)
+			body = []string{lipgloss.JoinHorizontal(lipgloss.Top, rail, strings.Join(body, "\n"))}
+		}
 		state := ui.Fg("ok").Render("● following")
 		if !m.follow {
 			state = ui.Faint(fmt.Sprintf("paused · %d lines up · G to follow", m.scroll))
 		}
 		header += "\n" + ui.Fit(state, width)
 	} else if m.tracing() {
+		if rows := m.traceRows(); m.sessTab == "files" && width >= 96 && m.tabScroll < len(rows) {
+			call := rows[m.tabScroll]
+			left := width / 3
+			list := m.tabLines(left)
+			selected := 0
+			for i, f := range m.fileGroups() {
+				if f.path == call.Detail {
+					selected = i
+					list[i] = ui.Fg("accent").Render("▸ ") + list[i]
+					break
+				}
+			}
+			start := max(0, min(selected-h/2, len(list)-h))
+			detail := m.traceLines(width-left-2, h)
+			return header + "\n" + lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(left).Render(strings.Join(list[start:min(len(list), start+h)], "\n")), "  ", strings.Join(detail, "\n"))
+		}
 		body = m.traceLines(width, h)
 	} else {
 		lines := m.tabLines(width)
 		start := min(m.tabScroll, max(0, len(lines)-h))
-		if m.sessTab == "context" {
+		if m.sessTab == "context" || m.sessTab == "subagents" {
 			start = 0
 		}
-		if m.sessTab == "files" || m.sessTab == "subagents" {
+		if m.sessTab == "files" {
 			i := m.tabScroll
-			if m.sessTab == "subagents" && m.detail != nil && m.detail.SubagentTotal != nil {
-				i += 2
-			}
 			if i < len(lines) && m.tabCount(m.sessTab) > 0 {
 				lines[i] = ui.Fit(ui.Fg("accent").Render("▸ ")+lines[i], width)
 				start = max(0, min(i-h/2, len(lines)-h))
@@ -542,17 +722,55 @@ func (m Model) viewSession(width int) string {
 // measure caps prose width, like the web UI's reading measure.
 const measure = 100
 
+type readingPrompt struct {
+	line, seq, calls, failed int
+	title                    string
+}
+
+const railWidth = 30
+
+func (m Model) readingRail(start, h int) string {
+	items := m.cache.prompts
+	at := 0
+	for i, p := range items {
+		if p.line <= start {
+			at = i
+		}
+	}
+	size := max(1, (h-1)/2)
+	from := max(0, min(at-size/2, len(items)-size))
+	rows := []string{ui.Microlabel("Loaded prompts")}
+	for j, p := range items[from:min(len(items), from+size)] {
+		name := ui.Fit(fmt.Sprintf("#%d  %s", p.seq, p.title), railWidth-3)
+		if from+j == at {
+			name = ui.Fg("accent").Bold(true).Render(name)
+		}
+		meta := ui.Faint("  " + ui.Plural(p.calls, "call"))
+		if p.failed > 0 {
+			meta += ui.Fg("warn").Render(fmt.Sprintf(" · %d failed", p.failed))
+		}
+		rows = append(rows, name, meta)
+	}
+	return lipgloss.NewStyle().Width(railWidth).Render(strings.Join(rows, "\n"))
+}
+
 // tailLines renders prompts in violet, replies in mint, meta entries as faint one-liners, and
 // each message's tool calls as chips beneath it.
 func (m Model) tailLines() []string {
-	width := min(measure, max(20, m.bodyWidth()-4))
+	width := m.bodyWidth() - 4
+	if m.bodyWidth() >= 110 {
+		width -= railWidth
+	}
+	width = min(measure, max(20, width))
 	if m.cache != nil && m.cache.tailLines != nil && m.cache.tailVer == m.tailVer && m.cache.tailWidth == width {
 		return m.cache.tailLines
 	}
 	wrap := lipgloss.NewStyle().Width(width)
-	byMsg := map[int][]query.ToolCallRow{}
-	for _, t := range m.tools {
-		byMsg[t.MessageSeq] = append(byMsg[t.MessageSeq], t)
+	var prompts []readingPrompt
+	toolLines := map[int]int{}
+	byMsg := map[int][]int{}
+	for i, t := range m.tools {
+		byMsg[t.MessageSeq] = append(byMsg[t.MessageSeq], i)
 	}
 	var lines []string
 	for _, msg := range m.transcript {
@@ -564,21 +782,38 @@ func (m Model) tailLines() []string {
 		switch {
 		case text == "":
 		case msg.Role == "user" && msg.Kind == "message":
+			prompts = append(prompts, readingPrompt{line: len(lines), seq: msg.Seq, title: ui.OneLine(text)})
+			lines = append(lines, ui.Fg("assistant").Render("You")+"  "+ui.Faint(clock(msg.CreatedAt)))
 			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), ui.Fg("assistant").Bold(true).Render("› "), ui.Fg("ink"))
 		case msg.Role == "assistant":
+			lines = append(lines, ui.Fg("accent").Render(ui.OneLine(m.tail.agent))+"  "+ui.Faint(clock(msg.CreatedAt)))
 			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), ui.Fg("accent").Bold(true).Render("‹ "), ui.Fg("ink"))
 		default:
 			// Meta entries (tool results, system notes) as one dim line.
 			lines = append(lines, ui.Faint("· "+ui.Truncate(ui.OneLine(text), width)))
 		}
-		for _, t := range chips {
+		for _, i := range chips {
+			toolLines[len(lines)] = i
+			t := m.tools[i]
+			if len(prompts) > 0 {
+				p := &prompts[len(prompts)-1]
+				p.calls++
+				if t.Status == "error" {
+					p.failed++
+				}
+			}
 			name := ui.Fg(theme.Tool(t.Kind)).Render("⏵ " + ui.Sanitize(t.Name))
+			if t.Status == "error" {
+				name = ui.Fg("warn").Render("× Failed " + ui.Sanitize(t.Name))
+			}
 			detail := ui.Faint(ui.Truncate(ui.OneLine(t.Detail), max(0, width-lipgloss.Width(name)-4)))
 			lines = append(lines, "  "+name+"  "+detail)
 		}
 		lines = append(lines, "")
 	}
 	if m.cache != nil {
+		m.cache.prompts = prompts
+		m.cache.toolLines = toolLines
 		m.cache.tailVer, m.cache.tailWidth, m.cache.tailLines = m.tailVer, width, lines
 	}
 	return lines
@@ -717,7 +952,8 @@ func (m Model) tabLines(width int) []string {
 			if g.reads > 0 {
 				counts += ui.Fg("tool-read").Render(fmt.Sprintf("%d read", g.reads))
 			}
-			lines = append(lines, ui.Fit(ui.Ink(ui.ClipPath(g.path, width-22)), width-22)+" "+counts)
+			pathWidth := max(width/2, width-ui.Width(counts)-3)
+			lines = append(lines, ui.Fit(ui.Ink(ui.ClipPath(g.path, pathWidth)), pathWidth)+" "+counts)
 		}
 	case "artifacts":
 		if m.detail == nil || len(m.detail.Artifacts) == 0 {
@@ -727,26 +963,7 @@ func (m Model) tabLines(width int) []string {
 			lines = append(lines, ui.Dim(ui.Fit(ui.Sanitize(a.Kind), 14))+" "+ui.Fit(ui.Ink(ui.Sanitize(a.Name)), width-30)+" "+ui.Faint(ui.Sanitize(a.Relation)))
 		}
 	case "subagents":
-		if m.detail == nil || len(m.detail.Subagents) == 0 {
-			return none("No subagents.")
-		}
-		if t := m.detail.SubagentTotal; t != nil {
-			lines = append(lines, ui.Faint(fmt.Sprintf("%s · %s · %s across all descendants",
-				ui.Plural(t.Sessions, "session"), ui.Plural(t.Messages, "message"), ui.Cost(t.CostUSD, t.UnpricedTokens > 0))), "")
-		}
-		for _, s := range m.detail.Subagents {
-			kind := ui.Sanitize(s.SubagentType)
-			if kind == "" {
-				kind = "subagent"
-			}
-			if width < 78 {
-				lines = append(lines, ui.Fit(ui.Fg("accent").Render("↳ ")+ui.OneLine(s.Title), width-2))
-				continue
-			}
-			cost := ui.Cost(s.CostUSD, s.UnpricedTokens > 0)
-			lines = append(lines, ui.Faint(localTime(s.CreatedAt))+"  "+ui.Dim(ui.Fit("↳ "+kind, 18))+" "+
-				ui.Fit(ui.Ink(ui.OneLine(s.Title)), width-54-ui.Width(cost))+"  "+ui.Dim(ui.Plural(s.ToolCalls, "call")+" · "+ui.Tokens(tokens(s.Tokens)))+"  "+ui.Ink(cost))
-		}
+		return m.branchLines(width)
 	case "events":
 		if len(m.events) == 0 {
 			return none("No events.")
@@ -766,33 +983,32 @@ func (m Model) tabLines(width int) []string {
 			return none("No model requests with usage in this session.")
 		}
 		values := make([]float64, len(c.Points))
-		bySeq := map[int]int{}
+		var marks []int
 		peak := int64(0)
 		for i, p := range c.Points {
 			values[i] = float64(p.PromptTokens)
-			bySeq[p.Seq] = i
 			peak = max(peak, p.PromptTokens)
-		}
-		var marks []int
-		for _, e := range c.Compactions {
-			// The compaction lands before the first request at or after it.
-			for i, p := range c.Points {
-				if p.Seq >= e.MessageSeq {
-					marks = append(marks, i)
-					break
-				}
+			if p.AfterCompaction {
+				marks = append(marks, i)
 			}
 		}
 		last := c.Points[len(c.Points)-1].PromptTokens
-		lines = append(lines, ui.Faint(fmt.Sprintf("context fill per model request · peak %s · last %s · %s",
+		lines = append(lines, ui.Faint(fmt.Sprintf("Prompt · peak %s · last %s · %s",
 			ui.Tokens(peak), ui.Tokens(last), ui.Plural(len(c.Compactions), "compaction"))), "")
 		index := max(0, len(c.Points)-1-m.tabScroll)
 		point := c.Points[index]
 		lines[1] = ui.Fit(ui.Fg("accent").Render(fmt.Sprintf("Request %d/%d", index+1, len(c.Points)))+ui.Ink(fmt.Sprintf(" · #%d · %s prompt · %s output", point.Seq, ui.Tokens(point.PromptTokens), ui.Tokens(point.OutputTokens))), width)
-		chartH := max(4, min(16, m.sessionBodyHeight()-4))
+		if point.AfterCompaction && index > 0 {
+			before := c.Points[index-1].PromptTokens
+			lines = append(lines, ui.Fit(ui.Fg("warn").Render(fmt.Sprintf("Compaction · %s → %s (%+d)", ui.Tokens(before), ui.Tokens(point.PromptTokens), point.PromptTokens-before)), width))
+		}
+		if point.Preview != "" {
+			lines = append(lines, ui.Fit(ui.Dim(ui.OneLine(point.Preview)), width))
+		}
+		chartH := max(1, min(14, m.sessionBodyHeight()-len(lines)-2))
 		lines = append(lines, strings.Split(m.canvas.Area(imgContext, values, marks, width, chartH), "\n")...)
-		lines = append(lines, strings.Repeat(" ", index*(width-1)/max(1, len(c.Points)-1))+ui.Fg("accent").Render("▲"))
-		lines = append(lines, ui.Faint(ui.Fit("first request", width-12)+"last request"))
+		lines = append(lines, strings.Repeat(" ", charts.Column(index, len(c.Points), width))+ui.Fg("accent").Render("▲"))
+		lines = append(lines, ui.Axis("first request", "last request", width))
 	}
 	return lines
 }

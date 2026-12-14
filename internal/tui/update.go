@@ -42,8 +42,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg != m.replay {
 			return m, nil
 		}
-		m.tabScroll = min(msg.next, max(0, len(m.traceRows())-1))
-		return m.scheduleReplay()
+		rows := m.traceRows()
+		m.tabScroll = min(msg.next, max(0, len(rows)-1))
+		m, cmd := m.scheduleReplay()
+		if m.sessTab == "files" && len(rows) > 0 {
+			cmd = tea.Batch(cmd, m.inspectCall(rows[m.tabScroll].Seq))
+		}
+		return m, cmd
 	case StatusMsg:
 		m.status = string(msg)
 		return m, nil
@@ -118,6 +123,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.ref == m.tail {
 			m.err = nil
 			m.detail = msg.detail
+			if m.view == viewTail && m.sessTab == "subagents" {
+				return m.previewBranch()
+			}
 		}
 		return m, nil
 	case toolsMsg:

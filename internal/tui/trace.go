@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/charts"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/theme"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
@@ -56,7 +57,7 @@ func (m Model) traceRows() []query.ToolCallRow {
 	if m.sessTab == "files" && m.changesOnly {
 		var changes []query.ToolCallRow
 		for _, call := range m.tools {
-			if call.Kind == "file_edit" || call.Kind == "file_write" {
+			if (m.changePath == "" || m.changePath == call.Detail) && (call.Kind == "file_edit" || call.Kind == "file_write") {
 				changes = append(changes, call)
 			}
 		}
@@ -111,6 +112,54 @@ func (m Model) traceLines(width, height int) []string {
 		ui.Fit(ui.OneLine(call.Detail), width),
 	}
 
+	if m.sessTab == "files" {
+		var before, after *query.ToolCallRow
+		for i, t := range m.tools {
+			if t.Kind != "shell" {
+				continue
+			}
+			if t.Seq < call.Seq {
+				before = &m.tools[i]
+			} else {
+				after = &m.tools[i]
+				break
+			}
+		}
+		for i, t := range []*query.ToolCallRow{before, after} {
+			if t != nil {
+				lines = append(lines, ui.Fit(ui.Faint([]string{"Before ", "After  "}[i])+statusText(t.Status)+" "+ui.OneLine(t.Detail), width))
+			}
+		}
+	}
+	if m.sessTab == "trace" {
+		for i := len(m.steps) - 1; i >= 0; i-- {
+			step := m.steps[i]
+			if step.Kind == "prompt" && step.MessageSeq <= call.MessageSeq {
+				lines = append(lines, ui.Fit(ui.Fg("assistant").Render(fmt.Sprintf("Prompt #%d · %s", step.MessageSeq, ui.OneLine(step.Detail))), width))
+				break
+			}
+		}
+		if call.Kind == "shell" || call.Kind == "file_edit" || call.Kind == "file_write" {
+			var same *int
+			if d := m.traceDetail; d != nil && d.Seq == call.Seq {
+				same = d.NextSameSeq
+			}
+			edits := 0
+			for _, next := range rows[at+1:] {
+				if next.Kind == "file_edit" || next.Kind == "file_write" {
+					edits++
+				}
+				if next.Kind == "shell" && (same == nil || next.Seq == *same) {
+					label := "next command"
+					if same != nil {
+						label = "= same command"
+					}
+					lines = append(lines, ui.Fit(fmt.Sprintf("%s · %s #%d · %s %s", ui.Plural(edits, "edit attempt"), label, next.Seq, statusText(next.Status), ui.OneLine(next.Detail)), width))
+					break
+				}
+			}
+		}
+	}
 	if d := m.traceDetail; !isTurn(call) && d != nil && d.Seq == call.Seq {
 		label := "Result excerpt"
 		if d.At != "" {
@@ -123,32 +172,26 @@ func (m Model) traceLines(width, height int) []string {
 		if result == "" {
 			result = "No result excerpt recorded."
 		}
-		lines = append(lines, ui.Fit(ui.Faint(label), width))
-		lines = append(lines, strings.Split(lipgloss.NewStyle().Width(width).Render(result), "\n")...)
-		for _, part := range []struct{ prefix, text, tone string }{{"− ", d.Old, "warn"}, {"+ ", d.New, "ok"}} {
-			if part.text != "" {
-				for _, line := range strings.Split(ui.SanitizeMultiline(part.text), "\n") {
-					lines = append(lines, ui.Fit(ui.Fg(part.tone).Render(part.prefix+line), width))
-					if len(lines) >= height {
-						break
-					}
-				}
-			}
+		changes := ui.ChangeLines(d.Old, d.New, width, height-len(lines))
+		output := append([]string{ui.Fit(ui.Faint(label), width)}, strings.Split(lipgloss.NewStyle().Width(width).Render(result), "\n")...)
+		if m.sessTab == "files" {
+			output, changes = changes, output
 		}
+		lines = append(append(lines, output...), changes...)
 	}
 
 	if m.sessTab == "replay" {
 		return m.replayLines(rows, at, width, height, lines)
 	}
-	if len(lines) >= height {
-		return lines[:height]
+	if m.sessTab == "files" {
+		return lines[:min(len(lines), height)]
 	}
 	const label = 14
 	cols := width - label
 	if cols < 2 || height < 4 {
-		return lines
+		return lines[:min(height, len(lines))]
 	}
-	column := func(i int) int { return i * (cols - 1) / max(1, n-1) }
+	column := func(i int) int { return charts.Column(i, n, cols) }
 	lanes := make(map[string][]rune)
 	failures := []rune(strings.Repeat("·", cols))
 	failed := 0
@@ -167,17 +210,40 @@ func (m Model) traceLines(width, height int) []string {
 	}
 	lanes[call.Kind][column(at)] = '◆'
 	var tracks []string
-	for _, kind := range order {
+	if height > len(lines)+len(order)+2 {
+		tracks = append(tracks, ui.Fit(ui.Faint("call order"), label)+ui.Axis("#1", fmt.Sprintf("#%d", n), cols))
+	}
+	prompts := []rune(strings.Repeat("·", cols))
+	next := 0
+	for _, step := range m.steps {
+		if step.Kind != "prompt" {
+			continue
+		}
+		for next < n && rows[next].MessageSeq < step.MessageSeq {
+			next++
+		}
+		if next < n {
+			prompts[column(next)] = '◆'
+		}
+	}
+	if strings.ContainsRune(string(prompts), '◆') {
+		tracks = append(tracks, ui.Fg("assistant").Render(ui.Fit("prompts", label)+string(prompts)))
+	}
+	selected := len(tracks)
+	for i, kind := range order {
+		if kind == call.Kind {
+			selected += i
+		}
 		name := strings.ReplaceAll(ui.OneLine(kind), "_", " ")
 		tracks = append(tracks, ui.Fg(theme.Tool(kind)).Render(ui.Fit(name, label)+string(lanes[kind])))
 	}
 	if failed > 0 {
 		tracks = append(tracks, ui.Fg("warn").Render(ui.Fit("failures", label)+string(failures)))
 	}
-	if len(tracks)+len(lines) <= height {
-		return append(tracks, lines...)
-	}
-	return append(lines, tracks[:height-len(lines)]...)
+	// A long excerpt must not push the selected lane off screen.
+	count := min(len(tracks), max(1, height-len(lines)))
+	start := max(0, selected-count+1)
+	return append(tracks[start:start+count], lines[:min(len(lines), height-count)]...)
 }
 
 // Replay keeps adjacent events visible so stepping from a prompt to its
@@ -189,7 +255,7 @@ func (m Model) replayLines(rows []query.ToolCallRow, at, width, height int, deta
 	}
 	label := fmt.Sprintf("%s %d×  ", state, max(1, m.replaySpeed))
 	cols := max(1, width-ui.Width(label))
-	cursor := at * (cols - 1) / max(1, len(rows)-1)
+	cursor := charts.Column(at, len(rows), cols)
 	bar := ui.Fg("accent").Render(strings.Repeat("━", cursor)+"◆") + ui.Faint(strings.Repeat("─", cols-cursor-1))
 	lines := []string{ui.Fit(label+bar, width)}
 	if isTurn(rows[at]) && width > 0 {

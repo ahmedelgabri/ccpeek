@@ -28,6 +28,14 @@ func TestStackedBarsTextStacksInOrder(t *testing.T) {
 // TestImagesFitTheirCells: a chart drawn as an image is placeholder
 // cells of exactly the requested size, and its upload goes to Uploads,
 // where Bubble Tea's per-line truncation keeps it intact.
+func TestAreaSamplesUseFullAxis(t *testing.T) {
+	area := New(false, 0, 0).Area(1, []float64{2, 1}, []int{1}, 7, 2)
+	lines := strings.Split(ansi.Strip(area), "\n")
+	if !strings.HasSuffix(lines[0], "┊") || !strings.HasSuffix(lines[1], "█") {
+		t.Fatalf("last request not at end of axis: %q", area)
+	}
+}
+
 func TestImagesFitTheirCells(t *testing.T) {
 	c := New(true, 8, 16)
 	area := c.Area(7, []float64{1, 4, 2, 8}, []int{2}, 30, 5)

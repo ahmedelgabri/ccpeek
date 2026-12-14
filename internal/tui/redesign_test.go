@@ -236,6 +236,16 @@ func TestSubagentBranchNavigation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "agent-child.jsonl"), []byte(turn), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	nested := filepath.Join(dir, "workflows", "wf_1")
+	if err := os.MkdirAll(nested, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "agent-leaf.jsonl"), []byte(strings.ReplaceAll(turn, "Audit login logs", "Nested audit")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "agent-leaf.meta.json"), []byte(`{"parentAgentId":"child","agentType":"workflow-subagent"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
 	fx.run()
 	m := press(t, start(t, fx.svc).m, "2")
 	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})
@@ -246,6 +256,19 @@ func TestSubagentBranchNavigation(t *testing.T) {
 		}
 		m = press(t, m, "l")
 	}
+	if !strings.Contains(m.View(), "Nested audit") {
+		t.Fatalf("missing nested branch: %s", m.View())
+	}
+	m = press(t, m, "j")
+	if !strings.Contains(m.View(), "user · Nested audit") {
+		t.Fatalf("missing selected activity:\n%s", m.View())
+	}
+	m = press(t, m, "k")
+	m = press(t, m, "z")
+	if strings.Contains(m.View(), "Nested audit") {
+		t.Fatal("folded branch still visible")
+	}
+	m = press(t, m, "z")
 	if m.sessTab != "subagents" || !strings.Contains(m.View(), "Audit login logs") {
 		t.Fatal("missing child branch")
 	}
@@ -267,6 +290,85 @@ func TestNarrowSessionNavigation(t *testing.T) {
 	m = press(t, m, "h")
 	if !strings.Contains(m.View(), "▸ context") || !strings.Contains(m.View(), "Request ") {
 		t.Fatalf("missing active tab or request:\n%s", m.View())
+	}
+}
+
+func TestInspectFromTranscriptAndFiles(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})
+	m = drive(t, m, cmd)
+	scroll := m.scroll
+	m = press(t, m, "i")
+	if m.traceDetail == nil || m.sessTab != "trace" {
+		t.Fatalf("missing inspector: %s", m.View())
+	}
+	m = press(t, m, "esc")
+	if m.sessTab != "transcript" || m.scroll != scroll {
+		t.Fatal("lost reading position")
+	}
+	first := m.traceDetail.Seq
+	m = press(t, press(t, m, "n"), "i")
+	if m.traceDetail == nil || m.traceDetail.Seq == first || m.traceDetail.Kind != "file_edit" {
+		t.Fatal("could not select second visible tool")
+	}
+	m = press(t, m, "esc")
+	if m.scroll != scroll || m.sessTab != "transcript" {
+		t.Fatal("lost reading position on selected tool")
+	}
+	m.sessTab = "files"
+	m = press(t, m, "z")
+	if !m.changesOnly || len(m.traceRows()) != 1 || m.traceDetail == nil || m.traceDetail.Kind != "file_edit" {
+		t.Fatal("missing selected file diff")
+	}
+	if !strings.Contains(m.View(), "▸ ") || !strings.Contains(m.View(), "login.go") {
+		t.Fatalf("file selection missing beside diff:\n%s", m.View())
+	}
+	m = press(t, m, "c")
+	if m.changesOnly || m.tabScroll != 0 {
+		t.Fatal("lost grouped file")
+	}
+}
+func TestTraceRepeatsExactCommand(t *testing.T) {
+	fx := newFixture(t)
+	f, err := os.OpenFile(fx.source, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"sessionId":"` + tailSession + `","type":"assistant","uuid":"repeat","timestamp":"2026-07-01T15:00:00Z","message":{"role":"assistant","id":"repeat","content":[{"type":"tool_use","id":"first","name":"Bash","input":{"command":"go test"}},{"type":"tool_use","id":"other","name":"Bash","input":{"command":"go vet"}},{"type":"tool_use","id":"again","name":"Bash","input":{"command":"go test"}}]}}` + "\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.run()
+	m := start(t, fx.svc).m
+	m, cmd := m.openTrace(sessionRef{"claude-code", tailSession})
+	m = drive(t, m, cmd)
+	m = press(t, press(t, press(t, m, "j"), "j"), "enter")
+	if m.traceDetail == nil || m.traceDetail.NextSameSeq == nil {
+		t.Fatalf("missing repetition: %s", m.View())
+	}
+	m = press(t, m, "=")
+	if m.tabScroll != 4 || m.traceDetail.Seq != m.tools[4].Seq {
+		t.Fatal("did not inspect the next exact command")
+	}
+}
+
+func TestTraceTrackJump(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	m, cmd := m.openTrace(sessionRef{"claude-code", tailSession})
+	m = drive(t, m, cmd)
+	if !strings.Contains(m.View(), "prompts") {
+		t.Fatal("missing prompt track")
+	}
+	m = press(t, m, "]")
+	if m.tabScroll == 0 || !strings.Contains(m.View(), "Prompt #") {
+		t.Fatalf("missing prompt or next track: %s", m.View())
+	}
+	m.width, m.height = 60, 16
+	m = press(t, m, "enter")
+	m.traceDetail.ResultExcerpt = strings.Repeat("output\n", 20)
+	if !strings.Contains(m.View(), "◆") || !strings.Contains(m.View(), "output") {
+		t.Fatalf("lost selected track or result:\n%s", m.View())
 	}
 }
 

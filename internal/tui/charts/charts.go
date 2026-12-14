@@ -341,6 +341,14 @@ func (c *Canvas) Heatmap(id uint32, days []Day, width, year int, today time.Time
 func sqrt(v float64) float64 { return math.Sqrt(v) }
 func ceil(v float64) float64 { return math.Ceil(v) }
 
+// Column maps the first and last samples to the endpoints shared by plot and cursor.
+func Column(i, count, width int) int {
+	if count <= 1 {
+		return width / 2
+	}
+	return i * (width - 1) / (count - 1)
+}
+
 // Area draws values as a filled area chart cols×rows cells, scaled to the
 // largest value, with marks (indexes into values) drawn as vertical lines
 // in the warn colour — the context chart's compactions.
@@ -356,12 +364,12 @@ func (c *Canvas) Area(id uint32, values []float64, marks []int, cols, rows int) 
 	col := make([]float64, cols)
 	marked := make([]bool, cols)
 	for i, v := range values {
-		x := min(cols-1, i*cols/len(values))
+		x := Column(i, len(values), cols)
 		col[x] = max(col[x], v)
 	}
 	for _, i := range marks {
 		if i >= 0 && i < len(values) {
-			marked[min(cols-1, i*cols/len(values))] = true
+			marked[Column(i, len(values), cols)] = true
 		}
 	}
 	if c.kitty {
@@ -377,12 +385,12 @@ func (c *Canvas) Area(id uint32, values []float64, marks []int, cols, rows int) 
 				return int((1 - v/top) * float64(h-2))
 			}
 			for x := range w {
-				i := min(len(values)-1, x*len(values)/w)
+				i := Column(x, w, len(values))
 				for yy := y(values[i]); yy < h; yy++ {
 					img.SetRGBA(x, yy, fill)
 				}
 				if x > 0 {
-					p := min(len(values)-1, (x-1)*len(values)/w)
+					p := Column(x-1, w, len(values))
 					line(img, x-1, y(values[p]), x, y(values[i]), accent)
 				}
 			}
@@ -390,7 +398,7 @@ func (c *Canvas) Area(id uint32, values []float64, marks []int, cols, rows int) 
 				if i < 0 || i >= len(values) {
 					continue
 				}
-				x := i * w / len(values)
+				x := Column(i, len(values), w)
 				for yy := 0; yy < h; yy += 3 { // dashed, as on the web chart
 					img.SetRGBA(x, yy, warn)
 					img.SetRGBA(x, yy+1, warn)

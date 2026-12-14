@@ -105,8 +105,12 @@ type Model struct {
 	replay      *replayTick
 	replaySpeed int
 	changesOnly bool
+	changePath  string
+	fromReading bool
+	readingCall int
 	pendingCall *int
 	branches    []branch
+	folded      map[string]bool
 	events      []query.EventRow
 	context     *query.SessionContext
 	sessTab     string
@@ -165,6 +169,8 @@ type sessionRef struct{ agent, id string }
 type renderCache struct {
 	tailVer, tailWidth int
 	tailLines          []string
+	toolLines          map[int]int
+	prompts            []readingPrompt
 	artVer, artWidth   int
 	artLines           []string
 }
