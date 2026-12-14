@@ -257,6 +257,8 @@ export interface ToolCallRow {
 export interface ToolCallDetail extends ToolCallRow {
   old?: string;
   new?: string;
+  resultExcerpt?: string;
+  durationMs?: number;
 }
 
 export interface UsageRow {
@@ -412,6 +414,11 @@ export const api = {
     limit?: string;
     offset?: string;
   }) => get<CommandRow[]>("/commands", filters),
+
+  replay: (agent: string, id: string) =>
+    get<ToolCallRow[]>(
+      `/sessions/${encodeURIComponent(agent)}/${encodeURIComponent(id)}/replay`,
+    ),
 
   sessionTools: (
     agent: string,

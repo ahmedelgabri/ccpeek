@@ -436,6 +436,18 @@ func Registry() []Op {
 			},
 		},
 		{
+			Name: "replay",
+			Desc: "Replay prompt and reply previews and tool calls in message order. Seq is the message number for prompts and replies, or the tool call number otherwise.",
+			Params: []Param{
+				{Name: "agent", Type: "string", Desc: "Agent slug", Required: true, Positional: true},
+				{Name: "id", Type: "string", Desc: "Session id", Required: true, Positional: true},
+			},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				out, err := svc.Replay(ctx, a.Str["agent"], a.Str["id"])
+				return out, len(out) == 0, err
+			},
+		},
+		{
 			Name: "context",
 			Desc: "One session's context fill: prompt tokens (input plus cache reads and writes) per model request in order, with the compactions that emptied it.",
 			Params: []Param{
@@ -518,7 +530,7 @@ func Registry() []Op {
 		},
 		{
 			Name: "tool",
-			Desc: "Get one tool call of a session with its full payload, including diff excerpts (old/new for edits, written content for writes).",
+			Desc: "Get one tool call with its recorded duration, result excerpt and file change excerpts when available.",
 			Params: []Param{
 				{Name: "agent", Type: "string", Desc: "Agent slug", Required: true, Positional: true},
 				{Name: "id", Type: "string", Desc: "Session id", Required: true, Positional: true},

@@ -528,8 +528,10 @@ type ToolCallRow struct {
 // the written content as New for file_write (an all-addition diff).
 type ToolCallDetail struct {
 	ToolCallRow
-	Old string `json:"old,omitempty"`
-	New string `json:"new,omitempty"`
+	Old           string `json:"old,omitempty"`
+	New           string `json:"new,omitempty"`
+	ResultExcerpt string `json:"resultExcerpt,omitempty"`
+	DurationMs    *int64 `json:"durationMs,omitempty"`
 }
 
 // ToolsFilter pages a session's tool calls. Limit <= 0 returns
@@ -609,6 +611,10 @@ func (s *Service) SessionTools(ctx context.Context, agentSlug, externalID string
 	}
 	defer rows.Close()
 
+	return scanToolRows(rows)
+}
+
+func scanToolRows(rows *sql.Rows) ([]ToolCallRow, error) {
 	var out []ToolCallRow
 	for rows.Next() {
 		var t ToolCallRow
@@ -619,6 +625,34 @@ func (s *Service) SessionTools(ctx context.Context, agentSlug, externalID string
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// Replay interleaves short turn previews with calls in transcript order.
+// For prompts and replies Seq identifies the message; only tool rows can
+// address SessionToolDetail. Never load raw payloads to draw the timeline.
+func (s *Service) Replay(ctx context.Context, agent, id string) ([]ToolCallRow, error) {
+	rowID, err := s.sessionRowID(ctx, agent, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
+		SELECT seq, message_seq, name, kind, detail, status, at FROM (
+			SELECT seq, seq AS message_seq, 0 AS phase,
+				CASE role WHEN 'user' THEN 'Prompt' ELSE 'Reply' END AS name,
+				CASE role WHEN 'user' THEN 'prompt' ELSE 'reply' END AS kind,
+				substr(text_content, 1, 320) AS detail, '' AS status, COALESCE(created_at,'') AS at
+			FROM messages WHERE session_id = ? AND kind = 'message'
+				AND role IN ('user','assistant') AND text_content <> ''
+			UNION ALL
+			SELECT seq, message_seq, 1, name, kind, substr(COALESCE(NULLIF(command,''), file_path,''),1,120),
+				result_status, COALESCE(started_at,'')
+			FROM tool_calls WHERE session_id = ?
+		) ORDER BY message_seq, phase, seq`, rowID, rowID)
+	if err != nil {
+		return nil, fmt.Errorf("session replay: %w", err)
+	}
+	defer rows.Close()
+	return scanToolRows(rows)
 }
 
 // SessionToolDetail fetches one call with its change excerpts — the
@@ -633,11 +667,11 @@ func (s *Service) SessionToolDetail(ctx context.Context, agentSlug, externalID s
 		SELECT tc.seq, tc.message_seq, tc.name, tc.kind,
 		       COALESCE(NULLIF(tc.command, ''), tc.file_path, ''),
 		       tc.result_status, COALESCE(tc.started_at, ''),
-		       tc.old_text, tc.new_text
+		       tc.old_text, tc.new_text, tc.result_excerpt, tc.duration_ms
 		FROM tool_calls tc WHERE tc.session_id = ? AND tc.seq = ?`,
 		rowID, seq).
 		Scan(&d.Seq, &d.MessageSeq, &d.Name, &d.Kind,
-			&d.Detail, &d.Status, &d.At, &d.Old, &d.New)
+			&d.Detail, &d.Status, &d.At, &d.Old, &d.New, &d.ResultExcerpt, &d.DurationMs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: tool call %d of %s/%s", ErrNotFound, seq, agentSlug, externalID)
 	}

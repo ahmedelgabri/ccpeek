@@ -92,6 +92,7 @@ func Routes() []Route {
 		{"GET /api/v1/sessions/{agent}/{id}/tools", "tools", "op", nil},
 		{"GET /api/v1/sessions/{agent}/{id}/tools/{seq}", "tool", "op", nil},
 		{"GET /api/v1/sessions/{agent}/{id}/context", "context", "op", nil},
+		{"GET /api/v1/sessions/{agent}/{id}/replay", "replay", "op", nil},
 		{"GET /api/v1/commands", "commands", "op", []string{"format"}}, // shell-history download
 		{"GET /api/v1/history", "history", "op", nil},
 		{"GET /api/v1/usage", "usage", "op", nil},
@@ -158,6 +159,7 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 		"GET /api/v1/sessions/{agent}/{id}/transcript/{seq}/images/{index}": h.messageImage,
 		"GET /api/v1/sessions/{agent}/{id}/tools":                           h.sessionTools,
 		"GET /api/v1/sessions/{agent}/{id}/tools/{seq}":                     h.sessionTool,
+		"GET /api/v1/sessions/{agent}/{id}/replay":                          h.replay,
 		"GET /api/v1/sessions/{agent}/{id}/context":                         h.sessionContext,
 		"GET /api/v1/commands":                                              h.commands,
 		"GET /api/v1/history":                                               h.history,
@@ -472,6 +474,15 @@ func renderTranscriptMarkdown(msgs []query.TranscriptMessage) {
 		}()
 	}
 	wg.Wait()
+}
+
+func (h *handlers) replay(w http.ResponseWriter, r *http.Request) {
+	steps, err := h.svc.Replay(r.Context(), r.PathValue("agent"), r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, steps)
 }
 
 func (h *handlers) sessionTools(w http.ResponseWriter, r *http.Request) {

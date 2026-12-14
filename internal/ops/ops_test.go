@@ -94,7 +94,7 @@ func TestRegistryShape(t *testing.T) {
 	want := []string{
 		"archive-status", "feed", "sessions", "session", "transcript", "usage", "pricing", "search",
 		"commands", "history", "stats", "blocks", "scan", "scan-rules",
-		"artifacts", "artifact-kinds", "artifact", "tools", "tool",
+		"artifacts", "artifact-kinds", "artifact", "tools", "tool", "replay",
 		"session-events", "event-stats", "tool-stats", "context", "changes", "effort",
 	}
 	for _, name := range want {
