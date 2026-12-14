@@ -10,6 +10,28 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
+// stepIn moves to the next (or previous) entry of a list, wrapping.
+func stepIn(list []string, current string, forward bool) string {
+	at := 0
+	for i, s := range list {
+		if s == current {
+			at = i
+		}
+	}
+	if forward {
+		return list[(at+1)%len(list)]
+	}
+	return list[(at+len(list)-1)%len(list)]
+}
+
+func reportTabs(tabs []ui.Tab, width int) string {
+	const hint = "  (h/l)"
+	if width <= len(hint) {
+		return ui.Tabs(tabs, width)
+	}
+	return ui.Tabs(tabs, width-len(hint)) + ui.Faint(hint)
+}
+
 // dateRange is a date-range preset in days, 0 for all time. The web
 // pages' date picker has no keyboard equivalent, so d cycles presets.
 type dateRange int

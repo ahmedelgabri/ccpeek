@@ -160,19 +160,14 @@ func (m Model) viewArtifacts(width int) string {
 		agent = ui.Ink(f.agent)
 	}
 	total := 0
-	var kinds []string
+	kinds := []ui.Tab{{Label: "all kinds", Active: f.kind == ""}}
 	for _, k := range m.artKinds {
 		total += k.Count
-		label := kindLabel(k.Kind) + " " + ui.Faint(ui.Count(k.Count))
-		if k.Kind == f.kind {
-			label = ui.Fg("accent").Bold(true).Render("▸ "+kindLabel(k.Kind)) + " " + ui.Faint(ui.Count(k.Count))
-		}
-		kinds = append(kinds, label)
+		kinds = append(kinds, ui.Tab{Label: kindLabel(k.Kind), Count: ui.Count(k.Count), Active: k.Kind == f.kind})
 	}
-	all := "all kinds " + ui.Faint(ui.Count(total))
-	if f.kind == "" {
-		all = ui.Fg("accent").Bold(true).Render("▸ all kinds") + " " + ui.Faint(ui.Count(total))
-	}
+	kinds[0].Count = ui.Count(total)
+	prefix := ui.Dim("a:") + agent + "   " + ui.Dim("k:") + " "
+	suffix := "   " + ui.Dim("x:") + ui.Faint("clear")
 	lede := ui.Count(len(m.artifacts)) + " shown"
 	if m.artMore {
 		lede = ui.Count(len(m.artifacts)) + "+ shown"
@@ -182,7 +177,7 @@ func (m Model) viewArtifacts(width int) string {
 	}
 	header := []string{
 		ui.PageHeader("Artifacts", lede, width),
-		ui.Fit(ui.Dim("a:")+agent+"   "+ui.Dim("k:")+ui.Dim(" ")+strings.Join(append([]string{all}, kinds...), "   ")+"   "+ui.Dim("x:")+ui.Faint("clear"), width),
+		ui.Fit(prefix+ui.Tabs(kinds, width-ui.Width(prefix)-ui.Width(suffix))+suffix, width),
 		"",
 	}
 	if len(m.artifacts) == 0 {

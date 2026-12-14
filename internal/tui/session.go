@@ -606,44 +606,16 @@ func (m Model) tokenMix(t query.TokenTotals, width int) string {
 	return bar.String() + "  " + ui.Faint(leg)
 }
 
-// tabBar lists the tabs with their counts, dropping the counts when the
-// names alone are all that fit.
 func (m Model) tabBar(width int) string {
-	render := func(counts bool) string {
-		var parts []string
-		for _, t := range m.visibleTabs() {
-			label := t
-			if n := m.tabCount(t); counts && n >= 0 {
-				label += " " + ui.Faint(ui.Count(n))
-			}
-			if t == m.sessTab {
-				parts = append(parts, ui.Fg("accent").Bold(true).Render("▸ ")+ui.Fg("accent").Bold(true).Render(t)+strings.TrimPrefix(label, t))
-			} else {
-				parts = append(parts, "  "+ui.Dim(t)+strings.TrimPrefix(label, t))
-			}
+	var tabs []ui.Tab
+	for _, t := range m.visibleTabs() {
+		tab := ui.Tab{Label: t, Active: t == m.sessTab}
+		if n := m.tabCount(t); n >= 0 {
+			tab.Count = ui.Count(n)
 		}
-		return strings.Join(parts, " ")
+		tabs = append(tabs, tab)
 	}
-	bar := render(true)
-	if lipgloss.Width(bar) > width {
-		bar = render(false)
-	}
-	if lipgloss.Width(bar) > width {
-		tabs := m.visibleTabs()
-		for i, t := range tabs {
-			if t != m.sessTab {
-				continue
-			}
-			bar = ui.Fg("accent").Bold(true).Render("▸ " + t)
-			prev, next := tabs[(i+len(tabs)-1)%len(tabs)], tabs[(i+1)%len(tabs)]
-			neighbors := ui.Dim("‹ "+prev+"   ") + bar + ui.Dim("   "+next+" ›")
-			if lipgloss.Width(neighbors) <= width {
-				bar = neighbors
-			}
-			break
-		}
-	}
-	return ui.Fit(bar, width) + "\n" + ui.Fg("edge").Render(strings.Repeat("─", width))
+	return ui.Tabs(tabs, width) + "\n" + ui.Fg("edge").Render(strings.Repeat("─", width))
 }
 
 // sessionBodyHeight is the rows left for the tab body under the header

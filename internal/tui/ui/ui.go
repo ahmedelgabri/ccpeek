@@ -27,6 +27,50 @@ var (
 	edge     = Fg("edge")
 )
 
+type Tab struct {
+	Label, Count string
+	Active       bool
+}
+
+// Tabs keeps the selected label visible when the full row won't fit.
+// Counts on inactive tabs give way first, then all but the adjacent labels.
+func Tabs(tabs []Tab, width int) string {
+	active := -1
+	parts := make([]string, len(tabs))
+	for i, t := range tabs {
+		parts[i] = "  " + Dim(t.Label)
+		if t.Active {
+			active = i
+			parts[i] = Fg("accent").Bold(true).Render("▸ " + t.Label)
+		}
+		if t.Count != "" {
+			parts[i] += " " + Faint(t.Count)
+		}
+	}
+	row := strings.Join(parts, " ")
+	if Width(row) <= width || active < 0 {
+		return Fit(row, width)
+	}
+	for i, t := range tabs {
+		if !t.Active && t.Count != "" {
+			parts[i] = "  " + Dim(t.Label)
+		}
+	}
+	row = strings.Join(parts, " ")
+	if Width(row) <= width {
+		return Fit(row, width)
+	}
+	current := parts[active]
+	if len(tabs) > 2 {
+		prev, next := tabs[(active+len(tabs)-1)%len(tabs)], tabs[(active+1)%len(tabs)]
+		neighbors := Dim("‹ "+prev.Label+"   ") + current + Dim("   "+next.Label+" ›")
+		if Width(neighbors) <= width {
+			return Fit(neighbors, width)
+		}
+	}
+	return Fit(current, width)
+}
+
 // PreviewLayout keeps row measurement and text wrapping in sync when
 // the inspector moves below its list.
 type PreviewLayout struct {

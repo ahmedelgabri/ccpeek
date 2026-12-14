@@ -126,18 +126,7 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 	var reload bool
 	switch key {
 	case "h", "[", "l", "]":
-		at := 0
-		for i, g := range usageGroups {
-			if g == m.usage.group {
-				at = i
-			}
-		}
-		if key == "h" || key == "[" {
-			at = (at + len(usageGroups) - 1) % len(usageGroups)
-		} else {
-			at = (at + 1) % len(usageGroups)
-		}
-		m.usage.group, reload = usageGroups[at], true
+		m.usage.group, reload = stepIn(usageGroups, m.usage.group, key == "l" || key == "]"), true
 	case "a":
 		m.usage.agent, reload = cycle(m.agentNames(), m.usage.agent), true
 	case "m":
@@ -218,7 +207,7 @@ func (m Model) viewUsage(width int) string {
 	if f.group == "blocks" {
 		table = m.blocksTable(inner)
 	}
-	sections = append(sections, ui.Panel(label, m.groupBar()+"\n"+table, width))
+	sections = append(sections, ui.Panel(label, m.groupBar(inner)+"\n"+table, width))
 	return strings.Join(sections, "\n")
 }
 
@@ -239,16 +228,12 @@ func (m Model) usageFilterBar(width int) string {
 	return ui.Fit(strings.Join(parts, "   "), width)
 }
 
-func (m Model) groupBar() string {
-	var parts []string
+func (m Model) groupBar(width int) string {
+	var tabs []ui.Tab
 	for _, g := range usageGroups {
-		if g == m.usage.group {
-			parts = append(parts, ui.Fg("accent").Bold(true).Render("▸ "+g))
-		} else {
-			parts = append(parts, "  "+ui.Dim(g))
-		}
+		tabs = append(tabs, ui.Tab{Label: g, Active: g == m.usage.group})
 	}
-	return strings.Join(parts, " ") + "  " + ui.Faint("(h/l)")
+	return reportTabs(tabs, width)
 }
 
 // timeline is the daily cost stacked by agent, oldest day first.

@@ -107,10 +107,11 @@ func (m Model) viewScan(width int) string {
 			rulesWithActive++
 		}
 	}
-	mode := ui.Fg("accent").Bold(true).Render("▸ active") + " " + ui.Faint(ui.Count(active)) + "   " + ui.Dim("all") + " " + ui.Faint(ui.Count(len(m.scan.findings)))
-	if m.scanAll {
-		mode = ui.Dim("active") + " " + ui.Faint(ui.Count(active)) + "   " + ui.Fg("accent").Bold(true).Render("▸ all") + " " + ui.Faint(ui.Count(len(m.scan.findings)))
+	mode := []ui.Tab{
+		{Label: "active", Count: ui.Count(active), Active: !m.scanAll},
+		{Label: "all", Count: ui.Count(len(m.scan.findings)), Active: m.scanAll},
 	}
+	filters := ui.Dim("t:") + " " + strings.TrimRight(ui.Tabs(mode, width-3), " ")
 	summary := ui.Faint("No active findings.")
 	if active > 0 {
 		summary = ui.Fg("warn").Render(ui.Plural(active, "active finding")) + ui.Faint(" across "+ui.Plural(rulesWithActive, "rule")+". Ignoring one survives re-scans.")
@@ -128,7 +129,7 @@ func (m Model) viewScan(width int) string {
 	}
 	header := []string{
 		ui.PageHeader("Secret scan", "", width),
-		ui.Fit(ui.Dim("t:")+" "+mode+"   "+ui.Dim("i:")+ui.Faint("ignore/restore")+"   "+ui.Dim("enter:")+ui.Faint("open session"), width),
+		ui.Fit(filters+"   "+ui.Dim("i:")+ui.Faint("ignore/restore")+"   "+ui.Dim("enter:")+ui.Faint("open session"), width),
 		ui.Fit(summary, width),
 		ui.Fit(ui.Dim("Last completed scan · "+completed), width),
 		ui.Fit(ui.Faint(m.scan.status.Scan.Scope), width),

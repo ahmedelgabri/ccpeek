@@ -176,29 +176,11 @@ func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// stepIn moves to the next (or previous) entry of a list, wrapping.
-func stepIn(list []string, current string, forward bool) string {
-	at := 0
-	for i, s := range list {
-		if s == current {
-			at = i
-		}
-	}
-	if forward {
-		return list[(at+1)%len(list)]
-	}
-	return list[(at+len(list)-1)%len(list)]
-}
-
 func (m Model) viewInsights(width int) string {
 	f := m.insights
-	var tabs []string
+	var tabs []ui.Tab
 	for _, t := range insightTabs {
-		if t == f.tab {
-			tabs = append(tabs, ui.Fg("accent").Bold(true).Render("▸"+insightTabLabel[t]))
-		} else {
-			tabs = append(tabs, " "+ui.Dim(insightTabLabel[t]))
-		}
+		tabs = append(tabs, ui.Tab{Label: insightTabLabel[t], Active: t == f.tab})
 	}
 	agent := ui.Faint("agents")
 	if f.agent != "" {
@@ -207,7 +189,7 @@ func (m Model) viewInsights(width int) string {
 	sections := []string{
 		ui.PageHeader("Insights", "", width),
 		ui.Fit(ui.Dim("a:")+agent+"   "+ui.Dim("d:")+ui.Ink(f.days.label())+"   "+ui.Dim("x:")+ui.Faint("clear"), width),
-		ui.Fit(strings.Join(tabs, " ")+"  "+ui.Faint("(h/l)"), width),
+		reportTabs(tabs, width),
 		ui.Fg("edge").Render(strings.Repeat("─", width)),
 	}
 	d := m.insightsData
