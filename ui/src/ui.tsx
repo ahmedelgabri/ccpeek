@@ -153,9 +153,9 @@ export function Panel({
   return (
     <section className={`trace-card overflow-hidden ${className}`}>
       {(label || action) && (
-        <header className="flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2.5">
+        <header className="@container/panel flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2.5">
           {label && <h2 className="microlabel">{label}</h2>}
-          {action && <div className="ml-auto">{action}</div>}
+          {action && <div className="ml-auto min-w-0">{action}</div>}
         </header>
       )}
       {children}

@@ -63,6 +63,21 @@ test.describe("layout", () => {
   }
 });
 
+test("all usage grouping controls fit inside the panel on a small phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/usage");
+  const groups = page.getByRole("radiogroup", { name: "Group usage by" });
+  await groups.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  await expect(groups.getByRole("radio", { name: "day" })).toBeInViewport({
+    ratio: 0.99,
+  });
+  await expect(groups.getByRole("radio", { name: "blocks" })).toBeInViewport({
+    ratio: 0.99,
+  });
+});
+
 test.describe("figures tell the truth", () => {
   // fmtCost printed four decimals below $1, so a zero-cost session — the
   // overwhelming majority in any corpus — rendered "$0.0000": false

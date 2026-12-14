@@ -112,7 +112,7 @@ body {
     @apply inline-flex overflow-x-auto;
   }
   .trace-segments > button {
-    @apply px-2.5 py-1.5 whitespace-nowrap text-ink-dim transition-colors hover:bg-surface-2/40 hover:text-ink aria-checked:bg-surface-2 aria-checked:text-ink;
+    @apply px-2.5 py-1.5 @max-xs/panel:px-1 whitespace-nowrap text-ink-dim transition-colors hover:bg-surface-2/40 hover:text-ink aria-checked:bg-surface-2 aria-checked:text-ink;
   }
   .trace-field,
   .trace-input {
