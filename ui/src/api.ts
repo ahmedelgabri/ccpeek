@@ -19,6 +19,7 @@ export interface SessionSummary {
   messages: number;
   toolCalls: number;
   recentTools?: string[];
+  recentToolPositions?: number[];
   tokens: TokenTotals;
   costUSD: number;
   costUSDExact: string;
@@ -418,7 +419,17 @@ export const api = {
     get<SearchHit[]>("/search", { query: q, agent, limit, scope, project }),
 
   stats: () => get<Stats>("/stats"),
-  projects: () => get<(WorkspaceStat & { usage?: UsageRow })[]>("/projects"),
+  hourly: (until: string) => get<ActivityWeek>("/hourly", { until }),
+  projects: () =>
+    get<
+      (WorkspaceStat & {
+        usage?: UsageRow;
+        agents: Record<string, number>;
+        daily: number[];
+      })[]
+    >("/projects"),
+  recentFiles: (project: string) =>
+    get<FileTouch[]>("/recent-files", { project }),
 
   commands: (filters: {
     agent?: string;
@@ -682,15 +693,22 @@ export interface ArchiveStatus {
 
 export const parityApi = {
   archiveStatus: () => get<ArchiveStatus>("/archive-status"),
-  artifacts: (kind?: string, agent?: string, limit = 100, offset = 0) =>
+  artifacts: (
+    kind?: string,
+    agent?: string,
+    limit = 100,
+    offset = 0,
+    project = "",
+  ) =>
     get<ArtifactSummary[]>("/artifacts", {
+      project,
       kind: kind ?? "",
       agent: agent ?? "",
       limit: String(limit),
       offset: String(offset),
     }),
-  artifactKinds: (agent?: string) =>
-    get<KindCount[]>("/artifacts/kinds", { agent: agent ?? "" }),
+  artifactKinds: (agent?: string, project = "") =>
+    get<KindCount[]>("/artifacts/kinds", { agent: agent ?? "", project }),
   artifact: (agent: string, kind: string, name: string) =>
     get<ArtifactDetail>(
       `/artifacts/${encodeURIComponent(agent)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`,

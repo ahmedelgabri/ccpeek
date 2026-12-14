@@ -300,6 +300,13 @@ func Registry() []Op {
 			},
 		},
 		{
+			Name: "recent-files", Desc: "Recent edit and write paths, optionally within a workspace.", Params: []Param{{Name: "project", Type: "string", Desc: "Canonical workspace path"}},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				rows, err := svc.RecentFiles(ctx, a.Str["project"])
+				return rows, len(rows) == 0, err
+			},
+		},
+		{
 			Name: "projects",
 			Desc: "List workspaces by latest activity, with session counts including subagents and usage when recorded.",
 			Run: func(ctx context.Context, svc *query.Service, _ Args) (any, bool, error) {
@@ -358,12 +365,13 @@ func Registry() []Op {
 			Desc: "List sidecar artifacts (plans, todos, tasks, snapshots, pastes, memories, file history, usage data) across agents, filterable by agent and kind.",
 			Params: []Param{
 				agentParam,
+				{Name: "project", Type: "string", Desc: "Artifacts linked to a session in this workspace"},
 				{Name: "kind", Type: "string", Desc: "Artifact kind (plan, todo_list, memory, …)"},
 				limitParam("Maximum results", query.ArtifactsLimit),
 				{Name: "offset", Type: "integer", Desc: "Pagination offset"},
 			},
 			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
-				out, err := svc.Artifacts(ctx, query.ArtifactsFilter{
+				out, err := svc.Artifacts(ctx, query.ArtifactsFilter{Project: a.Str["project"],
 					Agent: a.Str["agent"], Kind: a.Str["kind"],
 					Limit: a.Int["limit"], Offset: a.Int["offset"],
 				})
@@ -372,10 +380,10 @@ func Registry() []Op {
 		},
 		{
 			Name:   "artifact-kinds",
-			Desc:   "Count artifacts by kind — which kinds a corpus actually holds, and how many of each. Honors the same agent filter as `artifacts`.",
-			Params: []Param{agentParam},
+			Desc:   "Count artifacts by kind — which kinds a corpus actually holds, and how many of each. Honors the same agent and workspace filters as `artifacts`.",
+			Params: []Param{agentParam, {Name: "project", Type: "string", Desc: "Canonical workspace path"}},
 			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
-				out, err := svc.ArtifactKinds(ctx, a.Str["agent"])
+				out, err := svc.ArtifactKinds(ctx, a.Str["agent"], a.Str["project"])
 				return out, len(out) == 0, err
 			},
 		},

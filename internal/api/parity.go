@@ -90,7 +90,7 @@ func isLoopbackHost(host string) bool {
 
 func (h *handlers) artifacts(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
-	f := query.ArtifactsFilter{
+	f := query.ArtifactsFilter{Project: p.Str("project"),
 		Agent:  p.Str("agent"),
 		Kind:   p.Str("kind"),
 		Limit:  p.Int("limit"),
@@ -112,12 +112,13 @@ func (h *handlers) artifacts(w http.ResponseWriter, r *http.Request) {
 // list beside it.
 func (h *handlers) artifactKinds(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
+	project := p.Str("project")
 	agent := p.Str("agent")
 	if err := p.Err(); err != nil {
 		writeBadRequest(w, err)
 		return
 	}
-	out, err := h.svc.ArtifactKinds(r.Context(), agent)
+	out, err := h.svc.ArtifactKinds(r.Context(), agent, project)
 	if err != nil {
 		writeError(w, err)
 		return

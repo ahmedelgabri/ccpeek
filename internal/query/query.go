@@ -83,6 +83,8 @@ type SessionSummary struct {
 	Messages    int      `json:"messages"`
 	ToolCalls   int      `json:"toolCalls"`
 	RecentTools []string `json:"recentTools,omitempty"`
+	// Fractions of the recorded session span, omitted if any clock is missing or out of bounds.
+	RecentToolPositions []float64 `json:"recentToolPositions,omitempty"`
 	CostTotals
 	// ParentID is set on a subagent's session: the session (or parent
 	// subagent) that spawned it. SubagentType is the spawning agent type
@@ -212,6 +214,9 @@ type SessionsFilter struct {
 	Offset    int
 }
 
+const workspaceSessions = `SELECT sw.session_id FROM session_workspaces sw
+ JOIN workspaces w ON w.id = sw.workspace_id WHERE w.canonical_path = ?`
+
 // Sessions lists sessions newest-first — the primary op of the
 // session-centric model.
 func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSummary, error) {
@@ -234,10 +239,7 @@ func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSumm
 		// The column holds a canonical path, so the caller's must be
 		// canonicalized to match it — otherwise ?project=/home/u/proj/
 		// finds nothing while ?project=/home/u/proj finds everything.
-		where = append(where, `se.id IN (
-			SELECT sw.session_id FROM session_workspaces sw
-			JOIN workspaces w ON w.id = sw.workspace_id
-			WHERE w.canonical_path = ?)`)
+		where = append(where, "se.id IN ("+workspaceSessions+")")
 		args = append(args, db.CanonicalWorkspace(f.Project))
 	}
 	if f.Model != "" {
@@ -385,8 +387,8 @@ func (s *Service) withActivity(ctx context.Context, ids []int64, page []SessionS
 	}
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT se.id, (
-			SELECT json_group_array(kind) FROM (
-				SELECT kind FROM tool_calls WHERE session_id = se.id ORDER BY seq DESC LIMIT 20
+			SELECT json_group_array(json_array(kind,coalesce(started_at,''))) FROM (
+				SELECT kind,started_at FROM tool_calls WHERE session_id = se.id ORDER BY seq DESC LIMIT 20
 			)
 		)
 		FROM sessions se WHERE se.id IN (`+placeholders(len(ids))+`)`, args...)
@@ -401,10 +403,26 @@ func (s *Service) withActivity(ctx context.Context, ids []int64, page []SessionS
 			return nil, err
 		}
 		session := &page[byID[id]]
-		if err := json.Unmarshal(kinds, &session.RecentTools); err != nil {
+		var calls [][2]string
+		if err := json.Unmarshal(kinds, &calls); err != nil {
 			return nil, err
 		}
-		slices.Reverse(session.RecentTools)
+		slices.Reverse(calls)
+		start, e1 := time.Parse(time.RFC3339, session.CreatedAt)
+		end, e2 := time.Parse(time.RFC3339, session.ModifiedAt)
+		timed := e1 == nil && e2 == nil && end.After(start)
+		for _, call := range calls {
+			session.RecentTools = append(session.RecentTools, call[0])
+			if timed {
+				at, err := time.Parse(time.RFC3339, call[1])
+				if err != nil || at.Before(start) || at.After(end) {
+					timed = false
+					session.RecentToolPositions = nil
+					continue
+				}
+				session.RecentToolPositions = append(session.RecentToolPositions, float64(at.Sub(start))/float64(end.Sub(start)))
+			}
+		}
 	}
 	return page, rows.Err()
 }

@@ -20,7 +20,7 @@ import (
 // markdown, and HTML reports open safely only in the browser.
 
 type (
-	artifactsFilter struct{ agent, kind string }
+	artifactsFilter struct{ agent, kind, project string }
 	artifactKey     struct{ agent, kind, name string }
 )
 
@@ -42,11 +42,11 @@ const artifactsPage = 500
 func (m Model) loadArtifacts(limit int) tea.Cmd {
 	f := m.artFilter
 	return func() tea.Msg {
-		rows, err := m.svc.Artifacts(m.ctx, query.ArtifactsFilter{Agent: f.agent, Kind: f.kind, Limit: limit})
+		rows, err := m.svc.Artifacts(m.ctx, query.ArtifactsFilter{Agent: f.agent, Kind: f.kind, Project: f.project, Limit: limit})
 		if err != nil {
 			return errMsg{err}
 		}
-		kinds, err := m.svc.ArtifactKinds(m.ctx, f.agent)
+		kinds, err := m.svc.ArtifactKinds(m.ctx, f.agent, f.project)
 		if err != nil {
 			return errMsg{err}
 		}

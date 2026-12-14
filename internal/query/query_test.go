@@ -121,6 +121,39 @@ func TestSessionsList(t *testing.T) {
 	}
 }
 
+func TestProjectActivity(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	projects, err := s.Projects(ctx)
+	if err != nil || len(projects) != 1 {
+		t.Fatalf("projects=%v %v", projects, err)
+	}
+	p := projects[0]
+	if p.Agents["claude-code"] != 3 || p.Agents["pi"] != 2 || p.Daily[6] != 1 || p.Daily[5] != 2 || p.Daily[4] != 2 {
+		t.Fatalf("membership: %+v", p)
+	}
+	files, err := s.RecentFiles(ctx, p.Path+"/")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("edits: %+v, %v", files, err)
+	}
+	for _, path := range []string{p.Path, "/not-the-project"} {
+		artifacts, err := s.Artifacts(ctx, ArtifactsFilter{Project: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds, err := s.ArtifactKinds(ctx, "", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, k := range kinds {
+			count += k.Count
+		}
+		if len(artifacts) != count || (path == p.Path) != (count > 0) {
+			t.Fatalf("%s: %d artifacts vs %+v", path, len(artifacts), kinds)
+		}
+	}
+}
 func TestOverviewArchiveYears(t *testing.T) {
 	ctx := context.Background()
 	store, table := newStore(t)
@@ -173,7 +206,8 @@ func TestRecentToolActivity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := w.UpsertSession(canon.Session{Agent: "claude-code", ExternalID: "activity"}, "hash")
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	id, err := w.UpsertSession(canon.Session{Agent: "claude-code", ExternalID: "activity", CreatedAt: start, ModifiedAt: start.Add(40 * time.Second)}, "hash")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +218,7 @@ func TestRecentToolActivity(t *testing.T) {
 		} else if i == 20 {
 			kind = canon.ToolFileEdit
 		}
-		if err := w.InsertToolCall(id, canon.ToolCall{Seq: i, Name: string(kind), Kind: kind}); err != nil {
+		if err := w.InsertToolCall(id, canon.ToolCall{Seq: i, Name: string(kind), Kind: kind, StartedAt: start.Add(time.Duration(i) * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -197,6 +231,12 @@ func TestRecentToolActivity(t *testing.T) {
 		rows, err := svc.Sessions(ctx, SessionsFilter{Activity: activity})
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("sessions: %d rows, err %v", len(rows), err)
+		}
+		if activity {
+			positions := rows[0].RecentToolPositions
+			if len(positions) != 20 || positions[19] != 0.5 {
+				t.Fatalf("expected last call halfway through session: %v", positions)
+			}
 		}
 		if got := strings.Join(rows[0].RecentTools, ","); got != want || rows[0].ToolCalls != 21 {
 			t.Fatalf("got %d calls with activity %q, want 21 and %q", rows[0].ToolCalls, got, want)

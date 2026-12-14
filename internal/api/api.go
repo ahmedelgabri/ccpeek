@@ -86,6 +86,7 @@ func Routes() []Route {
 		{"GET /api/v1/stats", "stats", "op", nil},
 		{"GET /api/v1/hourly", "hourly", "op", nil},
 		{"GET /api/v1/projects", "projects", "op", nil},
+		{"GET /api/v1/recent-files", "recent-files", "op", nil},
 		{"GET /api/v1/archive-status", "archive-status", "op", nil},
 		{"GET /api/v1/feed", "feed", "op", nil},
 		{"GET /api/v1/sessions", "sessions", "op", nil},
@@ -152,6 +153,7 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 	byPattern := map[string]http.HandlerFunc{
 		"GET /api/v1/health":                           h.health,
 		"GET /api/v1/ready":                            h.readiness,
+		"GET /api/v1/recent-files":                     h.recentFiles,
 		"GET /api/v1/projects":                         h.projects,
 		"GET /api/v1/stats":                            h.stats,
 		"GET /api/v1/hourly":                           h.hourly,
@@ -523,6 +525,21 @@ func (h *handlers) sessionTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (h *handlers) recentFiles(w http.ResponseWriter, r *http.Request) {
+	p := newParams(r)
+	project := p.Str("project")
+	if err := p.Err(); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	rows, err := h.svc.RecentFiles(r.Context(), project)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 func (h *handlers) projects(w http.ResponseWriter, r *http.Request) {

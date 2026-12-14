@@ -46,7 +46,9 @@ type WorkspaceStat struct {
 
 type Project struct {
 	WorkspaceStat
-	Usage *UsageRow `json:"usage,omitempty"`
+	Usage  *UsageRow      `json:"usage,omitempty"`
+	Agents map[string]int `json:"agents"`
+	Daily  [7]int         `json:"daily"` // sessions by UTC update date, ending on LastActive
 }
 
 // Projects counts membership, not billed requests. Some adapters supply
@@ -61,23 +63,42 @@ func (s *Service) Projects(ctx context.Context) ([]Project, error) {
 		byPath[usage[i].Group] = &usage[i]
 	}
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
-  SELECT w.canonical_path,COUNT(*),COALESCE(MAX(se.modified_at),'')
+  SELECT w.canonical_path,a.slug,COALESCE(MAX(se.modified_at),''),COUNT(*)
   FROM workspaces w JOIN session_workspaces sw ON sw.workspace_id=w.id
   JOIN sessions se ON se.id=sw.session_id
+ JOIN agents a ON a.id=se.agent_id
   WHERE w.canonical_path<>''
-  GROUP BY w.canonical_path ORDER BY 3 DESC,1`)
+  GROUP BY w.canonical_path,a.slug,substr(se.modified_at,1,10) ORDER BY 3 DESC,1`)
 	if err != nil {
 		return nil, fmt.Errorf("listing projects: %w", err)
 	}
 	defer rows.Close()
 	var out []Project
+	// The first row for a workspace is its latest update, including on inactive archives.
+	positions := map[string]int{}
 	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.Path, &p.Sessions, &p.LastActive); err != nil {
+		var path, agent, stamp string
+		var count int
+		if err := rows.Scan(&path, &agent, &stamp, &count); err != nil {
 			return nil, err
 		}
-		p.Usage = byPath[p.Path]
-		out = append(out, p)
+		i, seen := positions[path]
+		if !seen {
+			i = len(out)
+			positions[path] = i
+			out = append(out, Project{WorkspaceStat: WorkspaceStat{Path: path, LastActive: stamp}, Usage: byPath[path], Agents: map[string]int{}})
+		}
+		p := &out[i]
+		p.Sessions += count
+		p.Agents[agent] += count
+		when, err := time.Parse(time.RFC3339, stamp)
+		end, endErr := time.Parse(time.RFC3339, p.LastActive)
+		if err == nil && endErr == nil {
+			days := int(end.Truncate(24*time.Hour).Sub(when.Truncate(24*time.Hour)) / (24 * time.Hour))
+			if days >= 0 && days < len(p.Daily) {
+				p.Daily[len(p.Daily)-1-days] += count
+			}
+		}
 	}
 	return out, rows.Err()
 }
@@ -311,6 +332,20 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	}
 	rows.Close()
 
+	st.RecentFiles, err = s.RecentFiles(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+func (s *Service) RecentFiles(ctx context.Context, project string) ([]FileTouch, error) {
+	var args []any
+	scope := ""
+	if project != "" {
+		scope = " AND tc.session_id IN (" + workspaceSessions + ") AND tc.result_status <> 'error'"
+		args = append(args, db.CanonicalWorkspace(project))
+	}
 	// Recent file edits: latest write/edit per path (agentsview-style feed).
 	// Ordered on tc.started_at alone, and PINNED to
 	// idx_tool_calls_recent_files, whose partial WHERE is exactly this
@@ -320,18 +355,19 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	// /stats call. The pin makes the index serve both the filter and the
 	// order, so the LIMIT stops the scan; like the memory resolver's pin,
 	// it also fails loudly if the index is ever renamed away.
-	rows, err = rdb.QueryContext(ctx, `
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT tc.file_path, tc.kind, a.slug, se.external_id,
 		       COALESCE(tc.started_at, '')
 		FROM tool_calls tc INDEXED BY `+db.IdxToolCallsRecentFiles+`
 		JOIN sessions se ON se.id = tc.session_id
 		JOIN agents a ON a.id = se.agent_id
-		WHERE tc.kind IN ('file_write', 'file_edit') AND tc.file_path <> ''
-		ORDER BY tc.started_at DESC LIMIT 120`)
+		WHERE tc.kind IN ('file_write', 'file_edit') AND tc.file_path <> ''`+scope+`
+		ORDER BY tc.started_at DESC LIMIT 120`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("recent files: %w", err)
 	}
 	defer rows.Close()
+	var files []FileTouch
 	seen := map[string]bool{}
 	for rows.Next() {
 		var f FileTouch
@@ -342,8 +378,8 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 			continue
 		}
 		seen[f.Path] = true
-		st.RecentFiles = append(st.RecentFiles, f)
-		if len(st.RecentFiles) >= 20 {
+		files = append(files, f)
+		if len(files) >= 20 {
 			break
 		}
 	}
@@ -351,7 +387,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		return nil, err
 	}
 
-	return st, nil
+	return files, nil
 }
 
 // CommandRow is one shell command with its session context.

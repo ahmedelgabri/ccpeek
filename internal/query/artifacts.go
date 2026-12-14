@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/ahmedelgabri/ccpeek/internal/db"
 	"strings"
 )
 
@@ -22,10 +23,33 @@ type ArtifactSummary struct {
 
 // ArtifactsFilter narrows the artifacts op.
 type ArtifactsFilter struct {
-	Agent  string
-	Kind   string
-	Limit  int
-	Offset int
+	Project string
+	Agent   string
+	Kind    string
+	Limit   int
+	Offset  int
+}
+
+func (f ArtifactsFilter) where() (string, []any) {
+	var where []string
+	var args []any
+	if f.Agent != "" {
+		where = append(where, `a.slug = ?`)
+		args = append(args, f.Agent)
+	}
+	if f.Kind != "" {
+		where = append(where, `ar.kind = ?`)
+		args = append(args, f.Kind)
+	}
+	if f.Project != "" {
+		where = append(where, "ar.id IN (SELECT artifact_id FROM artifact_sessions WHERE session_id IN ("+workspaceSessions+"))")
+		args = append(args, db.CanonicalWorkspace(f.Project))
+	}
+	clause := ""
+	if len(where) > 0 {
+		clause = "WHERE " + strings.Join(where, " AND ")
+	}
+	return clause, args
 }
 
 // Artifacts lists artifacts, optionally by kind, newest natural order.
@@ -39,20 +63,7 @@ func (s *Service) Artifacts(ctx context.Context, f ArtifactsFilter) ([]ArtifactS
 	if err := ArtifactsLimit.apply(&f.Limit); err != nil {
 		return nil, err
 	}
-	var where []string
-	var args []any
-	if f.Agent != "" {
-		where = append(where, `a.slug = ?`)
-		args = append(args, f.Agent)
-	}
-	if f.Kind != "" {
-		where = append(where, `ar.kind = ?`)
-		args = append(args, f.Kind)
-	}
-	clause := ""
-	if len(where) > 0 {
-		clause = "WHERE " + strings.Join(where, " AND ")
-	}
+	clause, args := f.where()
 	args = append(args, f.Limit, f.Offset)
 
 	rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
@@ -85,12 +96,8 @@ func (s *Service) Artifacts(ctx context.Context, f ArtifactsFilter) ([]ArtifactS
 // is corpus-wide: filtering to one agent left the rail claiming counts
 // for every agent, so a kind could show "12" and then list nothing. The
 // counts belong beside the list they describe.
-func (s *Service) ArtifactKinds(ctx context.Context, agent string) ([]KindCount, error) {
-	clause, args := "", []any(nil)
-	if agent != "" {
-		clause = "WHERE a.slug = ?"
-		args = append(args, agent)
-	}
+func (s *Service) ArtifactKinds(ctx context.Context, agent, project string) ([]KindCount, error) {
+	clause, args := (ArtifactsFilter{Agent: agent, Project: project}).where()
 	rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
 		SELECT ar.kind, COUNT(*)
 		FROM artifacts ar
