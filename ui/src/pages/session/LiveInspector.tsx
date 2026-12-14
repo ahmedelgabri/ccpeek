@@ -12,7 +12,13 @@ import {
 import { callTarget } from "../../nav";
 import { sessionKey } from "../../live";
 import { fmtWhen, localClock } from "../../time";
-import { EmptyNote, LoadError, SkeletonRows, toolColor } from "../../ui";
+import {
+  Inspector,
+  EmptyNote,
+  LoadError,
+  SkeletonRows,
+  toolColor,
+} from "../../ui";
 
 export function LiveInspector({ session: s }: { session: SessionSummary }) {
   const params = { agent: s.agent, sessionId: s.id };
@@ -34,12 +40,16 @@ export function LiveInspector({ session: s }: { session: SessionSummary }) {
   const [limit, setLimit] = useState(5);
   const calls = recent.data ?? [];
   return (
-    <section className="trace-inspector" aria-label="Recent activity">
-      <div className="microlabel flex justify-between">
-        {s.agent}
-        <span>Updated {fmtWhen(s.modifiedAt)}</span>
-      </div>
-      <h2 className="text-xl font-semibold">{s.title || "(untitled)"}</h2>
+    <Inspector
+      label="Recent activity"
+      title={s.title || "(untitled)"}
+      meta={
+        <>
+          <span className="microlabel">{s.agent}</span>
+          <span className="microlabel">Updated {fmtWhen(s.modifiedAt)}</span>
+        </>
+      }
+    >
       <div className="trace-meta">
         {plural(s.messages, "message")} · {plural(s.toolCalls, "tool call")} ·{" "}
         {fmtTokens(totalTokens(s.tokens))} tokens ·{" "}
@@ -137,6 +147,6 @@ export function LiveInspector({ session: s }: { session: SessionSummary }) {
           Replay →
         </Link>
       </div>
-    </section>
+    </Inspector>
   );
 }

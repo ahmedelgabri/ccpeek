@@ -8,6 +8,8 @@ import { callTarget } from "../nav";
 import { useRowWindow } from "../windowed";
 import {
   AgentDot,
+  Inspector,
+  InspectorRow,
   CopyButton,
   EmptyNote,
   FilterBar,
@@ -258,12 +260,12 @@ function CommandGroups({
             </div>
           </div>
           {rows.map(({ command: cmd, runs, at }) => (
-            <button
+            <InspectorRow
               key={cmd}
-              className="trace-row font-mono"
+              className="font-mono"
               title={cmd}
-              aria-pressed={command === cmd}
-              onClick={() => select(cmd)}
+              selected={command === cmd}
+              onSelect={() => select(cmd)}
             >
               <span className="flex items-center gap-2">
                 <span className="truncate flex-1">{cmd}</span>
@@ -286,22 +288,23 @@ function CommandGroups({
                   {fmtWhen(at ?? "") || "—"}
                 </span>
               </span>
-            </button>
+            </InspectorRow>
           ))}
         </>
       }
     >
-      <section
-        className="trace-inspector"
-        aria-label="Run history"
+      <Inspector
         key={command}
+        label="Run history"
+        meta={
+          <>
+            <h2 className="microlabel">
+              Run history · {plural(group.runs ?? 0, "run")}
+            </h2>
+            <CopyButton text={command} />
+          </>
+        }
       >
-        <div className="flex items-center justify-between">
-          <h2 className="microlabel">
-            Run history · {plural(group.runs ?? 0, "run")}
-          </h2>
-          <CopyButton text={command} />
-        </div>
         <pre className="whitespace-pre-wrap wrap-anywhere text-sm text-accent">
           {command}
         </pre>
@@ -310,7 +313,7 @@ function CommandGroups({
           group={group}
           filters={filters}
         />
-      </section>
+      </Inspector>
     </PageSplit>
   );
 }
@@ -378,7 +381,7 @@ function CommandRuns({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
               <span
                 className={c.status === "error" ? "text-warn" : "text-ink-dim"}
               >

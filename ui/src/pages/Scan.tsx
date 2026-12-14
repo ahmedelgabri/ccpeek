@@ -18,6 +18,8 @@ import {
   Loading,
   PageHeader,
   PageSplit,
+  Inspector,
+  InspectorRow,
   Panel,
   Segmented,
   SkeletonRows,
@@ -302,31 +304,31 @@ function ScanReview({
                   <span>{fmtCount(g.items.length)}</span>
                 </h3>
                 {g.items.map((row) => (
-                  <button
-                    type="button"
-                    className="trace-row"
+                  <InspectorRow
                     key={row.id}
-                    aria-pressed={f === row}
-                    onClick={() => select(row.id)}
+                    selected={f === row}
+                    onSelect={() => select(row.id)}
+                    meta={`${row.entityType} · ${row.ignored ? "ignored" : "active"}`}
                   >
-                    <span className="trace-meta">
-                      {row.entityType} · {row.ignored ? "ignored" : "active"}
-                    </span>
                     <span className="block truncate font-mono">
                       {row.matchRedacted}
                     </span>
-                  </button>
+                  </InspectorRow>
                 ))}
               </div>
             ))}
         </>
       }
     >
-      <div className="trace-inspector">
-        <div className="microlabel">
-          Redacted · {index + 1} / {rows.length}
-        </div>
-        <h2 className="text-lg font-semibold">{f.ruleId}</h2>
+      <Inspector
+        label="Selected finding"
+        title={f.ruleId}
+        meta={
+          <span className="microlabel">
+            Redacted · {index + 1} / {rows.length}
+          </span>
+        }
+      >
         <p className="text-sm">{f.description}</p>
         <code className="block rounded border border-edge bg-surface-2 px-3 py-2 text-warn">
           {f.matchRedacted}
@@ -344,7 +346,7 @@ function ScanReview({
             {f.ignored ? "Restore finding" : "Ignore finding"}
           </GhostButton>
         </div>
-      </div>
+      </Inspector>
     </PageSplit>
   );
 }

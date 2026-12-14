@@ -13,6 +13,8 @@ import { callTarget } from "../nav";
 import { stripMarkers } from "../snippet";
 import {
   AgentChip,
+  Inspector,
+  InspectorRow,
   EmptyNote,
   FilterBar,
   kindLabel,
@@ -119,21 +121,18 @@ export function FindPage() {
         ) : (
           <PageSplit
             list={hits.map((h, i) => (
-              <button
+              <InspectorRow
                 key={i}
-                className="trace-row"
-                aria-pressed={h === active}
-                onClick={() => select(i)}
+                selected={h === active}
+                onSelect={() => select(i)}
+                meta={`${kindLabel(h.docType)} · ${h.agent}`}
               >
-                <span className="trace-meta">
-                  {kindLabel(h.docType)} · {h.agent}
-                </span>
                 <span className="mt-1 block truncate">
                   {h.toolSeq != null
                     ? stripMarkers(h.snippet)
                     : h.title || h.artifact || stripMarkers(h.snippet)}
                 </span>
-              </button>
+              </InspectorRow>
             ))}
           >
             <MatchPreview
@@ -172,16 +171,18 @@ function MatchPreview({
     (m) => m.seq < seq && m.kind === "message" && m.role === "user" && m.text,
   );
   return (
-    <section aria-label="Match preview" className="trace-inspector">
-      <div className="flex items-center justify-between">
-        <AgentChip agent={h.agent} />
-        <span className="microlabel">
-          {kindLabel(h.docType)} · Match {index} / {count}
-        </span>
-      </div>
-      <h2 className="text-xl font-semibold">
-        {h.title || h.artifact || h.sessionId}
-      </h2>
+    <Inspector
+      label="Match preview"
+      meta={
+        <>
+          <AgentChip agent={h.agent} />
+          <span className="microlabel">
+            {kindLabel(h.docType)} · Match {index} / {count}
+          </span>
+        </>
+      }
+      title={h.title || h.artifact || h.sessionId}
+    >
       <MatchSnippet text={h.snippet} />
       {source.error ? (
         <LoadError error={source.error} />
@@ -238,6 +239,6 @@ function MatchPreview({
           </Link>
         )
       )}
-    </section>
+    </Inspector>
   );
 }

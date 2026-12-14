@@ -437,6 +437,24 @@ test("Find hides old matches while the query or project changes", async ({
   await expect(page.getByText("No matches in this scope.")).toBeVisible();
 });
 
+test("keyboard selection follows a stacked inspector and returns to the row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/find?q=middleware&kind=file");
+  const row = page.getByRole("button", { name: /file · .*middleware/i }).nth(1);
+  await row.press("Enter");
+  const preview = page.getByRole("region", { name: "Match preview" });
+  await expect(preview).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    preview.getByRole("link", { name: "Open in Trace" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute("aria-pressed", "true");
+});
+
 test("archive finder previews a match and opens its source", async ({
   page,
 }) => {

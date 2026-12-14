@@ -392,7 +392,7 @@ export function FilesTab({
       </div>
       {history ? (
         <PageSplit layout="library" embedded list={list}>
-          <section aria-label="Change history">
+          <section aria-label="Change history" tabIndex={-1}>
             <Trace
               key={path}
               history

@@ -13,6 +13,7 @@ import {
   LoadError,
   Loading,
   PageHeader,
+  Inspector,
   PageSplit,
   pinPagePanel,
   Panel,
@@ -281,7 +282,7 @@ export function ArtifactsPage() {
             </div>
           }
         >
-          <section aria-label="Artifact preview" className="instrument-readout">
+          <Inspector label="Artifact preview">
             {active ? (
               <div key={preview}>
                 <div className="mb-4 flex justify-between">
@@ -312,7 +313,7 @@ export function ArtifactsPage() {
                 Choose Preview to inspect a document and its sources.
               </EmptyNote>
             )}
-          </section>
+          </Inspector>
         </PageSplit>
       </div>
     </div>

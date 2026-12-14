@@ -19,6 +19,7 @@ import {
   KindBars,
   LoadError,
   PageHeader,
+  Inspector,
   PageSplit,
   PeriodNav,
   Panel,
@@ -316,7 +317,7 @@ function ErrorsTab({ f }: { f: InsightFilters }) {
             />
           }
         >
-          <div className="trace-inspector">
+          <Inspector label="Error occurrences">
             {current && (
               <div>
                 <p className="microlabel">
@@ -357,7 +358,7 @@ function ErrorsTab({ f }: { f: InsightFilters }) {
                 {(visible) => <EventList events={visible} compact />}
               </InspectorPages>
             )}
-          </div>
+          </Inspector>
         </PageSplit>
       ) : (
         <EmptyNote>

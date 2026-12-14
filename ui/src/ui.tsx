@@ -150,6 +150,59 @@ export function pinWhenFits(fraction: number) {
 
 export const pinPagePanel = pinWhenFits(1);
 
+export function Inspector({
+  label,
+  meta,
+  title,
+  children,
+}: {
+  label: string;
+  meta?: ReactNode;
+  title?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={label} tabIndex={-1} className="trace-inspector">
+      {meta && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {meta}
+        </div>
+      )}
+      {title && <h2 className="text-xl font-semibold">{title}</h2>}
+      {children}
+    </section>
+  );
+}
+
+export function InspectorRow({
+  selected,
+  onSelect,
+  meta,
+  children,
+  className = "",
+  title,
+}: {
+  selected: boolean;
+  onSelect: () => void;
+  meta?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`trace-row ${className}`}
+      aria-pressed={selected}
+      title={title}
+      onClick={onSelect}
+    >
+      {meta && <span className="trace-meta">{meta}</span>}
+      {children}
+    </button>
+  );
+}
+
 export function PageSplit({
   label,
   layout = "detail",
@@ -164,12 +217,13 @@ export function PageSplit({
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const source = useRef<HTMLButtonElement | null>(null);
   function reveal(e: MouseEvent) {
-    if (
-      !(e.target instanceof Element) ||
-      !e.target.closest("button[aria-pressed]")
-    )
-      return;
+    if (!(e.target instanceof Element)) return;
+    const row = e.target.closest<HTMLButtonElement>("button[aria-pressed]");
+    if (!row) return;
+    const keyboard = e.detail === 0;
+    source.current = row;
     // The new selection can be too tall to pin, even on a wide screen.
     requestAnimationFrame(() => {
       const detail = panel.current?.firstElementChild;
@@ -178,6 +232,10 @@ export function PageSplit({
         window.matchMedia("(width < 64rem)").matches ||
         detail.getBoundingClientRect().top < 0
       ) {
+        if (keyboard)
+          detail
+            .querySelector<HTMLElement>('section[tabindex="-1"]')
+            ?.focus({ preventScroll: true });
         detail.scrollIntoView({ block: "start" });
       }
     });
@@ -191,7 +249,18 @@ export function PageSplit({
       <div className="trace-list" onClick={reveal}>
         {list}
       </div>
-      <div ref={panel} className="min-w-0 bg-surface-1">
+      <div
+        ref={panel}
+        className="min-w-0 bg-surface-1"
+        onKeyDown={(e) => {
+          if (
+            e.key === "Escape" &&
+            !e.defaultPrevented &&
+            !inTypingContext(e.nativeEvent)
+          )
+            source.current?.focus();
+        }}
+      >
         <div ref={pinPagePanel} className="page-inspector">
           {children}
         </div>
