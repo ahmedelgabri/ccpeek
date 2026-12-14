@@ -1,5 +1,13 @@
 # Trace redesign
 
+## Dialogs, search and terminal tabs
+
+- Committed the preceding report and navigation work in five local changes (`aff457e6` through `e576455b`). The pricing snapshot remains separate.
+- Cmd+K, the Projects drawer and transcript images share a native `Modal`. Closing restores focus to the opener. Escape still steps from search back to page selection before closing Cmd+K. A dialog blocks shortcuts on the page behind it, including Replay controls. The palette fits short landscape screens.
+- Cmd+K and Find share project filtering, search hints, match counts and highlighted excerpts. Find no longer offers matches from a previous query or project while the next search is pending. Terminal Find also discards late errors from earlier filters and avoids repeated artifact headings.
+- Session tabs, Insights, Usage, Artifacts, Find and Scan use `ui.Tabs` in the terminal. Narrow layouts keep the selection visible by dropping inactive counts first, then showing nearby labels when space permits.
+- Verified 123 browser tests, Go tests, embedded UI tests, vet, TypeScript, production build and formatting. Checked 96 web layouts in both themes, including short landscape screens, and inspected terminal selections at 48 and 60 columns. Oxlint reports the existing loop warning in `useSessionData.ts`.
+
 ## Report tables and navigation
 
 - Committed the preceding controls, preview layouts and daily charts in five local changes (`a23c3518` through `edd8fc75`). The pricing snapshot is separate.
