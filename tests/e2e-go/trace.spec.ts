@@ -201,10 +201,11 @@ test("preview an indexed artifact without leaving the library", async ({
   page,
 }) => {
   await page.goto("/artifacts");
-  await page
-    .getByRole("button", { name: /Preview / })
-    .first()
-    .click();
+  const previews = page.getByRole("button", { name: /^Preview / });
+  const before = await previews.nth(1).boundingBox();
+  await previews.first().click();
+  await expect(previews.first()).toHaveAttribute("aria-pressed", "true");
+  expect(await previews.nth(1).boundingBox()).toEqual(before);
   const preview = page.getByRole("region", { name: "Artifact preview" });
   await expect(preview.getByRole("link", { name: "raw" })).toBeVisible();
   await expect(page).toHaveURL(/\/artifacts$/);

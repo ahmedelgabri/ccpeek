@@ -546,7 +546,7 @@ const routeTree = rootRoute.addChildren([
     path: "/artifacts",
     component: ArtifactsPage,
     validateSearch: (s: Record<string, unknown>) =>
-      pickStrings(s, ["agent", "kind"]),
+      pickStrings(s, ["agent", "kind", "project"]),
   }),
   createRoute({
     getParentRoute: () => rootRoute,
