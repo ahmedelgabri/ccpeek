@@ -132,19 +132,34 @@ func TestFollowPricingReloadsARunningProcess(t *testing.T) {
 	}
 	src := pricing.NewSource(mustLoad(t, stores[0]))
 	running := New(stores[0], src)
-	go func() { _ = running.FollowPricing(ctx, t.Logf) }()
-
+	// A writer can commit after the initial load but before the follower subscribes.
 	newer, at := builtinShifted(t, time.Hour)
 	if err := stores[1].SetPricingSnapshot(ctx, newer, at); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for src.Current().Origin != pricing.OriginArchive {
-		if time.Now().After(deadline) {
-			t.Fatal("the running process never switched to the archive's prices")
+	done := make(chan error, 1)
+	go func() { done <- running.FollowPricing(ctx, t.Logf) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
 		}
-		time.Sleep(20 * time.Millisecond)
+	}()
+	waitFor := func(origin string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for src.Current().Origin != origin {
+			if time.Now().After(deadline) {
+				t.Fatalf("prices stayed on %q, want %q", src.Current().Origin, origin)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
+	waitFor(pricing.OriginArchive)
+	if err := stores[1].SetPricingSnapshot(ctx, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(pricing.OriginBuiltin)
 }
 
 // upstreamFrom turns a snapshot's models back into LiteLLM's field names,

@@ -88,14 +88,15 @@ func (r *Runner) FollowPricing(ctx context.Context, logf func(string, ...any)) e
 		return err
 	}
 	defer stop()
+	// Catch up after subscribing: earlier commits are part of the watcher's baseline.
 	for {
+		if _, err := r.SyncPricing(ctx); err != nil && ctx.Err() == nil {
+			logf("WARNING: reloading prices: %v\n", err)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-commits:
-			if _, err := r.SyncPricing(ctx); err != nil && ctx.Err() == nil {
-				logf("WARNING: reloading prices: %v\n", err)
-			}
 		}
 	}
 }
