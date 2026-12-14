@@ -33,6 +33,7 @@ export interface SessionSummary {
   parentId?: string;
   subagentType?: string;
   subagentCount?: number;
+  children?: SessionSummary[];
 }
 
 export interface SubagentTotal {
@@ -131,6 +132,8 @@ export interface ToolStat {
 }
 
 export interface ContextPoint {
+  preview?: string;
+  afterCompaction?: boolean;
   seq: number;
   at?: string;
   promptTokens: number;
@@ -274,6 +277,7 @@ export interface ToolCallDetail extends ToolCallRow {
   new?: string;
   resultExcerpt?: string;
   durationMs?: number;
+  nextSameSeq?: number;
 }
 
 export interface UsageRow {

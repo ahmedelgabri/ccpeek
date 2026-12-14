@@ -610,6 +610,7 @@ type ToolCallDetail struct {
 	New           string `json:"new,omitempty"`
 	ResultExcerpt string `json:"resultExcerpt,omitempty"`
 	DurationMs    *int64 `json:"durationMs,omitempty"`
+	NextSameSeq   *int   `json:"nextSameSeq,omitempty"`
 }
 
 // ToolsFilter pages a session's tool calls. Limit <= 0 returns
@@ -745,11 +746,17 @@ func (s *Service) SessionToolDetail(ctx context.Context, agentSlug, externalID s
 		SELECT tc.seq, tc.message_seq, tc.name, tc.kind,
 		       COALESCE(NULLIF(tc.command, ''), tc.file_path, ''),
 		       tc.result_status, COALESCE(tc.started_at, ''),
-		       tc.old_text, tc.new_text, tc.result_excerpt, tc.duration_ms
+		       tc.old_text, tc.new_text, tc.result_excerpt, tc.duration_ms,
+           CASE WHEN tc.kind='shell' AND tc.command<>'' THEN (
+             SELECT n.seq FROM tool_calls n
+             WHERE n.session_id=tc.session_id AND n.seq>tc.seq
+               AND n.kind='shell' AND n.command=tc.command
+             ORDER BY n.seq LIMIT 1
+           ) END
 		FROM tool_calls tc WHERE tc.session_id = ? AND tc.seq = ?`,
 		rowID, seq).
 		Scan(&d.Seq, &d.MessageSeq, &d.Name, &d.Kind,
-			&d.Detail, &d.Status, &d.At, &d.Old, &d.New, &d.ResultExcerpt, &d.DurationMs)
+			&d.Detail, &d.Status, &d.At, &d.Old, &d.New, &d.ResultExcerpt, &d.DurationMs, &d.NextSameSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: tool call %d of %s/%s", ErrNotFound, seq, agentSlug, externalID)
 	}

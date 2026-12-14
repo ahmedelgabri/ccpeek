@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/ahmedelgabri/ccpeek/internal/canon"
@@ -383,10 +384,12 @@ func (s *Service) attachEventCounts(ctx context.Context, rowID int64, detail *Se
 // ContextPoint is one model request: how much context it sent (input plus
 // cache reads and writes — the whole prompt) and how much it produced.
 type ContextPoint struct {
-	Seq          int    `json:"seq"`
-	At           string `json:"at,omitempty"`
-	PromptTokens int64  `json:"promptTokens"`
-	OutputTokens int64  `json:"outputTokens"`
+	Preview         string `json:"preview,omitempty"`
+	AfterCompaction bool   `json:"afterCompaction,omitempty"`
+	Seq             int    `json:"seq"`
+	At              string `json:"at,omitempty"`
+	PromptTokens    int64  `json:"promptTokens"`
+	OutputTokens    int64  `json:"outputTokens"`
 }
 
 // SessionContext is a session's context fill over its requests, with the
@@ -406,7 +409,7 @@ func (s *Service) Context(ctx context.Context, agentSlug, externalID string) (*S
 	}
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT m.seq, COALESCE(m.created_at, ''),
-		       u.input_tokens + u.cache_read_tokens + u.cache_write_tokens, u.output_tokens
+		       u.input_tokens + u.cache_read_tokens + u.cache_write_tokens, u.output_tokens,substr(m.text_content,1,240)
 		FROM message_usage u JOIN messages m ON m.id = u.message_id
 		WHERE m.session_id = ? AND m.role = 'assistant'
 		ORDER BY m.seq`, rowID)
@@ -417,7 +420,7 @@ func (s *Service) Context(ctx context.Context, agentSlug, externalID string) (*S
 	out := &SessionContext{Points: []ContextPoint{}}
 	for rows.Next() {
 		var p ContextPoint
-		if err := rows.Scan(&p.Seq, &p.At, &p.PromptTokens, &p.OutputTokens); err != nil {
+		if err := rows.Scan(&p.Seq, &p.At, &p.PromptTokens, &p.OutputTokens, &p.Preview); err != nil {
 			return nil, err
 		}
 		out.Points = append(out.Points, p)
@@ -429,6 +432,12 @@ func (s *Service) Context(ctx context.Context, agentSlug, externalID string) (*S
 		Kind: string(canon.EventCompaction), Agent: agentSlug, Session: externalID,
 		Limit: EventsLimit.Max,
 	})
+	for _, event := range out.Compactions {
+		i := sort.Search(len(out.Points), func(i int) bool { return out.Points[i].Seq > event.MessageSeq })
+		if i < len(out.Points) {
+			out.Points[i].AfterCompaction = true
+		}
+	}
 	if out.Compactions == nil {
 		out.Compactions = []EventRow{}
 	}

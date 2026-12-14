@@ -89,9 +89,10 @@ type SessionSummary struct {
 	// ParentID is set on a subagent's session: the session (or parent
 	// subagent) that spawned it. SubagentType is the spawning agent type
 	// (Explore, general-purpose, …). SubagentCount counts direct children.
-	ParentID      string `json:"parentId,omitempty"`
-	SubagentType  string `json:"subagentType,omitempty"`
-	SubagentCount int    `json:"subagentCount,omitempty"`
+	ParentID      string           `json:"parentId,omitempty"`
+	SubagentType  string           `json:"subagentType,omitempty"`
+	SubagentCount int              `json:"subagentCount,omitempty"`
+	Children      []SessionSummary `json:"children,omitempty"` // only within a session's subagent tree
 }
 
 // CostTotals is priced usage: tokens by type and the automatic cost with
@@ -652,6 +653,13 @@ func (s *Service) Session(ctx context.Context, agentSlug, externalID string) (*S
 			return nil, err
 		}
 	}
+	if detail.ToolCalls > 0 {
+		page, err := s.withActivity(ctx, []int64{rowID}, []SessionSummary{detail.SessionSummary})
+		if err != nil {
+			return nil, err
+		}
+		detail.SessionSummary = page[0]
+	}
 	if detail.SubagentCount > 0 {
 		if err := s.attachSubagents(ctx, rowID, detail); err != nil {
 			return nil, err
@@ -850,20 +858,6 @@ func (s *Service) sessionRowID(ctx context.Context, agentSlug, externalID string
 // attachSubagents lists a session's direct subagents and totals all of
 // its descendants.
 func (s *Service) attachSubagents(ctx context.Context, rowID int64, detail *SessionDetail) error {
-	rows, err := s.store.ReadDB().QueryContext(ctx, `
-		SELECT `+summaryColumns+`
-		FROM session_relations rel
-		JOIN sessions se ON se.id = rel.from_session_id
-		JOIN agents a ON a.id = se.agent_id
-		WHERE rel.to_session_id = ? AND rel.kind = 'subagent_of'
-		ORDER BY se.created_at, se.id`, rowID)
-	if err != nil {
-		return err
-	}
-	if detail.Subagents, err = s.summaries(ctx, rows, false); err != nil {
-		return err
-	}
-
 	descendants, err := s.store.ReadDB().QueryContext(ctx, `
 		WITH RECURSIVE d(id) AS (
 			SELECT from_session_id FROM session_relations
@@ -872,26 +866,47 @@ func (s *Service) attachSubagents(ctx context.Context, rowID int64, detail *Sess
 			SELECT r.from_session_id FROM session_relations r JOIN d ON r.to_session_id = d.id
 			WHERE r.kind = 'subagent_of'
 		)
-		SELECT d.id, (SELECT COUNT(*) FROM messages m WHERE m.session_id = d.id) FROM d`, rowID)
+		SELECT `+summaryColumns+` FROM d JOIN sessions se ON se.id=d.id JOIN agents a ON a.id=se.agent_id
+ WHERE se.id<>? ORDER BY se.created_at,se.id`, rowID, rowID)
 	if err != nil {
 		return err
 	}
 	defer descendants.Close()
 	total := &SubagentTotal{}
 	var ids []int64
+	var all []SessionSummary
 	for descendants.Next() {
 		var id int64
-		var messages int
-		if err := descendants.Scan(&id, &messages); err != nil {
+		var child SessionSummary
+		if err := scanSummary(descendants, &child, &id); err != nil {
 			return err
 		}
 		ids = append(ids, id)
+		all = append(all, child)
 		total.Sessions++
-		total.Messages += messages
+		total.Messages += child.Messages
 	}
 	if err := descendants.Err(); err != nil {
 		return err
 	}
+	if err := s.attachCosts(ctx, ids, all); err != nil {
+		return err
+	}
+	// Group after scanning: a child may have an earlier clock than its parent.
+	byParent := make(map[string][]SessionSummary)
+	for _, child := range all {
+		byParent[child.ParentID] = append(byParent[child.ParentID], child)
+	}
+	var tree func(string) []SessionSummary
+	tree = func(parent string) []SessionSummary {
+		children := byParent[parent]
+		delete(byParent, parent)
+		for i := range children {
+			children[i].Children = tree(children[i].ID)
+		}
+		return children
+	}
+	detail.Subagents = tree(detail.ID)
 	var acc costAcc
 	if err := s.priceSessions(ctx, ids, func(string) *costAcc { return &acc }); err != nil {
 		return err

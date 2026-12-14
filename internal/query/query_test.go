@@ -862,6 +862,8 @@ func TestToolChipsAndLazyDetail(t *testing.T) {
 			Seq: 2, MessageSeq: 9, Name: "Read", Kind: canon.ToolFileRead,
 			Input: json.RawMessage(`{"file_path":"b.go"}`), FilePath: "b.go",
 		},
+		{Seq: 3, MessageSeq: 10, Name: "Bash", Kind: canon.ToolShell, Command: longCmd + "x"},
+		{Seq: 4, MessageSeq: 11, Name: "Bash", Kind: canon.ToolShell, Command: longCmd},
 	}
 	for _, c := range calls {
 		if err := w.InsertToolCall(sessionID, c); err != nil {
@@ -899,10 +901,14 @@ func TestToolChipsAndLazyDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(full) != 3 || len(full[0].Detail) <= 120 {
+	if len(full) != 5 || len(full[0].Detail) <= 120 {
 		t.Fatalf("full list = %d rows, first detail %d bytes", len(full), len(full[0].Detail))
 	}
 
+	run, err := svc.SessionToolDetail(ctx, "claude-code", "chips-session", 0)
+	if err != nil || run.NextSameSeq == nil || *run.NextSameSeq != 4 {
+		t.Fatalf("expected exact repetition after common chip prefix: %+v, %v", run, err)
+	}
 	detail, err := svc.SessionToolDetail(ctx, "claude-code", "chips-session", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -1563,6 +1569,10 @@ func TestSubagentSessionsRollUpUnderTheirParent(t *testing.T) {
 		detail.Subagents[0].SubagentType != "Explore" || detail.Subagents[0].Title != "Map it" {
 		t.Fatalf("direct subagents = %+v", detail.Subagents)
 	}
+	children := detail.Subagents[0].Children
+	if len(children) != 1 || children[0].ID != "agent-b2" || children[0].Tokens.Input != 1000 {
+		t.Fatalf("nested branch: %+v", children)
+	}
 	total := detail.SubagentTotal
 	if total == nil || total.Sessions != 2 || total.Tokens.Input != 2000 ||
 		total.CostUSD <= 0 || total.CostUSD != 2*detail.CostUSD {
@@ -1704,6 +1714,9 @@ func TestContextFillAndCompactions(t *testing.T) {
 	}
 	if len(got.Points) != 2 || got.Points[0].PromptTokens != 150100 || got.Points[1].PromptTokens != 9100 {
 		t.Errorf("points = %+v", got.Points)
+	}
+	if got.Points[1].Preview != "ok" || !got.Points[1].AfterCompaction || got.Points[0].AfterCompaction {
+		t.Fatalf("compaction marker: %+v", got.Points)
 	}
 	if len(got.Compactions) != 1 || got.Compactions[0].Label != "auto" || got.Compactions[0].MessageSeq != 1 {
 		t.Errorf("compactions = %+v", got.Compactions)
