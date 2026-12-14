@@ -28,6 +28,17 @@ import {
   useUrlText,
 } from "../ui";
 
+function hitKey(h: SearchHit) {
+  return JSON.stringify([
+    h.docType,
+    h.agent,
+    h.sessionId,
+    h.artifact,
+    h.seq,
+    h.toolSeq,
+  ]);
+}
+
 export function FindPage() {
   const {
     q = "",
@@ -42,7 +53,7 @@ export function FindPage() {
   );
   const box = useRef<HTMLInputElement>(null);
   useSlashFocus(box);
-  const [index, select] = useState(0);
+  const [selected, select] = useState<string>();
   const results = useArchiveSearch(
     input,
     agent,
@@ -51,19 +62,19 @@ export function FindPage() {
     input !== q || path !== project,
   );
   const { counts, total, count, hits } = results;
-  const active = hits[Math.min(index, hits.length - 1)];
+  const active = hits.find((h) => hitKey(h) === selected) ?? hits[0];
   return (
     <>
       <PageHeader title="Search archive">
         <FilterBar
           agent={agent}
           onAgent={(value) => {
-            select(0);
+            select(undefined);
             set({ agent: value });
           }}
           project={path}
           onProject={(value) => {
-            select(0);
+            select(undefined);
             setPath(value);
           }}
         />
@@ -75,7 +86,7 @@ export function FindPage() {
         placeholder={searchPlaceholder(kind)}
         value={input}
         onChange={(e) => {
-          select(0);
+          select(undefined);
           update(e.target.value);
         }}
         className="trace-input mb-3 w-full px-4 py-3 font-mono text-base"
@@ -89,7 +100,7 @@ export function FindPage() {
               className="rounded border border-edge px-3 py-1 text-sm aria-pressed:border-accent aria-pressed:text-accent lg:flex lg:justify-between lg:py-2.5 lg:aria-pressed:bg-accent/10"
               aria-pressed={kind === k}
               onClick={() => {
-                select(0);
+                select(undefined);
                 set({ kind: k });
               }}
             >
@@ -120,11 +131,11 @@ export function FindPage() {
           <EmptyNote>No matches in this scope.</EmptyNote>
         ) : (
           <PageSplit
-            list={hits.map((h, i) => (
+            list={hits.map((h) => (
               <InspectorRow
-                key={i}
+                key={hitKey(h)}
                 selected={h === active}
-                onSelect={() => select(i)}
+                onSelect={() => select(hitKey(h))}
                 meta={`${kindLabel(h.docType)} · ${h.agent}`}
               >
                 <span className="mt-1 block truncate">

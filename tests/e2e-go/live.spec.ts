@@ -209,6 +209,40 @@ async function withArchive(
   }
 }
 
+test("Find keeps the inspected call when a newer match arrives", async ({
+  page,
+}) =>
+  withArchive(async (origin, sessionFile) => {
+    await page.goto(`${origin}/find?q=middleware&kind=file`);
+    const rows = page.getByRole("button", { name: /^file ·/i });
+    await rows.nth(1).click();
+    const before = await rows.count();
+    const source = page.getByRole("link", { name: "Open in Trace" });
+    const href = await source.getAttribute("href");
+    appendFileSync(
+      sessionFile,
+      JSON.stringify({
+        type: "assistant",
+        uuid: "newer-read",
+        sessionId: SESSION,
+        timestamp: "2026-10-10T12:00:00Z",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "read-new",
+              name: "Read",
+              input: { file_path: "middleware/new.go" },
+            },
+          ],
+        },
+      }) + "\n",
+    );
+    await expect(rows).toHaveCount(before + 1, { timeout: 30000 });
+    await expect(source).toHaveAttribute("href", href!);
+  }));
+
 test("Subagents shows nested timing, folds a branch and inspects a child", async ({
   page,
 }) =>

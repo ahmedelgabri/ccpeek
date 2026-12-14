@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +191,26 @@ func TestNarrowFilterBars(t *testing.T) {
 	}
 	if strings.Count(finder.View(), "deadbeef01.txt") != 1 || strings.Contains(finder.View(), "project:") {
 		t.Errorf("duplicate preview heading or empty project filter:\n%s", finder.View())
+	}
+}
+
+func TestFindSelectionAfterRefresh(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "F")
+	m = press(t, typeKeys(t, m, "login"), "enter")
+	m = press(t, press(t, press(t, m, "l"), "l"), "l")
+	m = press(t, m, "j")
+	before := m.archive.hits[m.archive.list.cursor]
+	if before.ToolSeq == nil {
+		t.Fatal("need a file call")
+	}
+	// The same file path can occur in more than one call.
+	result := m.archive.result
+	result.Hits = slices.Clone(result.Hits)
+	slices.Reverse(result.Hits)
+	next, _ := m.Update(hitsMsg{text: "login", result: result})
+	a := next.(Model).archive
+	if got := a.hits[a.list.cursor]; got.ToolSeq == nil || *got.ToolSeq != *before.ToolSeq || got.SessionID != before.SessionID {
+		t.Fatalf("changed selected call on refresh: %v instead of %v", got, before)
 	}
 }
 

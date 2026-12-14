@@ -29,8 +29,22 @@ type hitsMsg struct {
 
 var findScopes = []string{"", "message", "command", "file", "artifact"}
 
+func sameHit(a, b query.SearchHit) bool {
+	if a.DocType != b.DocType || a.Agent != b.Agent || a.SessionID != b.SessionID || a.Artifact != b.Artifact || a.Seq != b.Seq {
+		return false
+	}
+	if a.ToolSeq == nil || b.ToolSeq == nil {
+		return a.ToolSeq == b.ToolSeq
+	}
+	return *a.ToolSeq == *b.ToolSeq
+}
+
 func (m Model) filterHits() (Model, tea.Cmd) {
 	a := &m.archive
+	var selected *query.SearchHit
+	if a.list.cursor < len(a.hits) {
+		selected = &a.hits[a.list.cursor]
+	}
 	a.hits = nil
 	for _, h := range a.result.Hits {
 		scope := h.DocType
@@ -38,6 +52,9 @@ func (m Model) filterHits() (Model, tea.Cmd) {
 			scope = "artifact"
 		}
 		if a.scope == "" || a.scope == scope {
+			if selected != nil && sameHit(*selected, h) {
+				a.list.cursor = len(a.hits)
+			}
 			a.hits = append(a.hits, h)
 		}
 	}
@@ -155,6 +172,7 @@ func (m Model) keyArchive(key string, mo motion) (Model, tea.Cmd) {
 		} else {
 			a.scope = stepIn(findScopes, a.scope, key == "l")
 			a.list = cursorList{}
+			a.hits = nil
 			return m.filterHits()
 		}
 		return m.refilterArchive()
