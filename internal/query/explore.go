@@ -142,7 +142,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		SELECT (SELECT COUNT(*) FROM sessions),
 		       (SELECT COUNT(*) FROM messages),
 		       (SELECT COUNT(*) FROM tool_calls),
-		       (SELECT COUNT(*) FROM tool_calls WHERE kind = 'shell' AND command <> ''),
+		       (SELECT COUNT(*) FROM tool_calls INDEXED BY `+db.IdxToolCallsShellCmd+` WHERE kind = 'shell' AND command <> ''),
 		       (SELECT COUNT(*) FROM artifacts),
 		       (SELECT COUNT(*) FROM scan_findings f WHERE NOT `+db.ScanIgnoredSQL("f")+`)`).
 		Scan(&st.Sessions, &st.Messages, &st.ToolCalls, &st.Commands,

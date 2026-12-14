@@ -203,8 +203,8 @@ func TestV28IndexesEngageOnHotQueries(t *testing.T) {
 		},
 		{
 			name:  "overview commands count uses partial shell command index",
-			query: `SELECT COUNT(*) FROM tool_calls WHERE kind = 'shell' AND command <> ''`,
-			want:  "idx_tool_calls_shell_cmd",
+			query: `SELECT COUNT(*) FROM tool_calls INDEXED BY ` + IdxToolCallsShellCmd + ` WHERE kind = 'shell' AND command <> ''`,
+			want:  IdxToolCallsShellCmd,
 		},
 		{
 			name:  "changes aggregate uses partial lines index",

@@ -30,13 +30,14 @@ const schemaVersion = 29
 // instructions.
 const baseVersion = 13
 
-// Two partial indexes are PINNED with INDEXED BY by the queries they
-// exist for — the planner will not choose either on its own. Their names
+// These partial indexes are pinned with INDEXED BY because the planner
+// does not reliably choose them on populated archives. Their names
 // are constants rather than literals so those pins are compile-checked:
 // internal/query is a different package, and a rename there would
 // otherwise fail only at runtime, with "no such index", and only if a
 // test happened to exercise that query.
 const (
+	IdxToolCallsShellCmd    = "idx_tool_calls_shell_cmd"
 	IdxToolCallsRecentFiles = "idx_tool_calls_recent_files"
 	IdxToolCallsFileWrites  = "idx_tool_calls_file_writes"
 )
@@ -191,7 +192,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_external ON tool_calls(session_id, ext
 CREATE INDEX IF NOT EXISTS idx_tool_calls_msg_seq ON tool_calls(session_id, message_seq, seq);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_name ON tool_calls(name);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_file ON tool_calls(file_path) WHERE file_path <> '';
-CREATE INDEX IF NOT EXISTS idx_tool_calls_shell_cmd ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> '';
+CREATE INDEX IF NOT EXISTS ` + IdxToolCallsShellCmd + ` ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> '';
 CREATE INDEX IF NOT EXISTS idx_tool_calls_lines ON tool_calls(started_at, session_id, file_path, lines_added, lines_removed) WHERE lines_added IS NOT NULL;
 -- The Overview's recent-file-edits feed: newest write/edit first, capped
 -- at 120. Its predicate is spelled here literally so the planner uses the
@@ -857,7 +858,7 @@ var migrations = []migration{
 				unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
 				PRIMARY KEY (day, agent_id, effort)
 			)`,
-			`CREATE INDEX IF NOT EXISTS idx_tool_calls_shell_cmd ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> ''`,
+			`CREATE INDEX IF NOT EXISTS ` + IdxToolCallsShellCmd + ` ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> ''`,
 			`CREATE INDEX IF NOT EXISTS idx_tool_calls_lines ON tool_calls(started_at, session_id, file_path, lines_added, lines_removed) WHERE lines_added IS NOT NULL`,
 			`INSERT OR REPLACE INTO meta(key,value) VALUES ('rollups_full','1')`,
 		} {
