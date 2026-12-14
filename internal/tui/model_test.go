@@ -530,6 +530,14 @@ func TestCommandsPageFiltersAndOpens(t *testing.T) {
 	if len(m.commands) == 0 {
 		t.Fatal("no commands loaded")
 	}
+	if m.commands[0].Runs == 0 {
+		t.Fatal("expected frequency groups by default")
+	}
+	m = press(t, m, "b")
+	if m.commands[0].Runs != 0 {
+		t.Fatal("expected chronological runs")
+	}
+	m = press(t, m, "b")
 	fitsScreen(t, m, "commands")
 	needle := strings.Fields(m.commands[0].Command)[0]
 	m = typeKeys(t, press(t, m, "/"), needle)

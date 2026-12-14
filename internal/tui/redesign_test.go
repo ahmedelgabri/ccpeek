@@ -341,6 +341,16 @@ func TestTraceRepeatsExactCommand(t *testing.T) {
 	}
 	fx.run()
 	m := start(t, fx.svc).m
+	m.width = 124
+	groups := press(t, m, "5")
+	if len(groups.cmdPreview) != 2 || !strings.Contains(groups.View(), "Run history · 2 runs") {
+		t.Fatalf("expected the two exact runs in the preview: %s", groups.View())
+	}
+	fitsScreen(t, groups, "command history")
+	groups.width = 60
+	if groups.previewCommands() != nil {
+		t.Fatal("narrow list should not fetch an invisible preview")
+	}
 	m, cmd := m.openTrace(sessionRef{"claude-code", tailSession})
 	m = drive(t, m, cmd)
 	m = press(t, press(t, press(t, m, "j"), "j"), "enter")

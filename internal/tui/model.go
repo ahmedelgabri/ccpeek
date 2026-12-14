@@ -128,7 +128,7 @@ type Model struct {
 	cmdFilter  commandsFilter
 	cmdList    cursorList
 	cmdMore    bool
-	cmdExact   string
+	cmdPreview []query.CommandRow
 	returnView view
 
 	artifacts    []query.ArtifactSummary
@@ -178,14 +178,15 @@ type renderCache struct {
 // New builds the model. ctx bounds the feed subscription.
 func New(ctx context.Context, svc *query.Service) Model {
 	return Model{
-		ctx:      ctx,
-		svc:      svc,
-		follow:   true,
-		usage:    usageFilter{group: "day"},
-		insights: insightsFilter{tab: "errors"},
-		canvas:   charts.New(false, 0, 0),
-		cache:    &renderCache{},
-		status:   "starting…",
+		ctx:       ctx,
+		svc:       svc,
+		follow:    true,
+		cmdFilter: commandsFilter{grouped: true},
+		usage:     usageFilter{group: "day"},
+		insights:  insightsFilter{tab: "errors"},
+		canvas:    charts.New(false, 0, 0),
+		cache:     &renderCache{},
+		status:    "starting…",
 	}
 }
 

@@ -13,7 +13,11 @@ import (
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		wasNarrow := m.bodyWidth() < commandPreviewWidth
 		m.width, m.height = msg.Width, msg.Height
+		if m.view == viewCommands && wasNarrow && m.bodyWidth() >= commandPreviewWidth {
+			return m, m.previewCommands()
+		}
 		return m, nil
 	case tea.KeyMsg:
 		if m.view == viewTail && m.tracing() && msg.String() == "+" {
@@ -227,11 +231,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case commandsMsg:
+		if msg.preview {
+			f := m.cmdFilter
+			if m.cmdList.cursor < len(m.commands) && f.sameAs == 0 {
+				f.sameAs = m.commands[m.cmdList.cursor].RunID
+				if f == msg.filter {
+					m.cmdPreview = msg.rows
+				}
+			}
+			return m, nil
+		}
 		if msg.filter == m.cmdFilter {
 			m.err = nil
 			m.commands = msg.rows
 			m.cmdMore = len(msg.rows) == msg.limit && msg.limit < query.CommandsLimit.Max
-			m.cmdList.move(noMotion, len(m.commandRows()), max(1, (m.bodyHeight()-4)/commandRowLines))
+			m.cmdList.move(noMotion, len(m.commands), max(1, (m.bodyHeight()-4)/commandRowLines))
+			m.cmdPreview = nil
+			return m, m.previewCommands()
 		}
 		return m, nil
 	case artifactsMsg:

@@ -202,7 +202,7 @@ func (m Model) keyInput(key string) (Model, tea.Cmd) {
 			return m, m.loadArchive()
 		}
 		if m.view == viewCommands {
-			m.cmdFilter.query, m.cmdList, m.cmdExact = value, cursorList{}, ""
+			m.cmdFilter.query, m.cmdList, m.cmdFilter.sameAs = value, cursorList{}, 0
 			return m, m.loadCommands(commandsPage)
 		}
 		m.sessFilter.query = value
