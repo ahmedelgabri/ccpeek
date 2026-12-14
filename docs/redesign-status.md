@@ -1,5 +1,13 @@
 # Trace redesign
 
+## Report tables and navigation
+
+- Committed the preceding controls, preview layouts and daily charts in five local changes (`a23c3518` through `edd8fc75`). The pricing snapshot is separate.
+- Overview, Insights, Usage, Compare and the Context request list use `ui/src/ReportTable.tsx`. The table can scroll horizontally within the card, so narrow screens can reach the last column. Usage sort indicators no longer move the columns. Shared panel headers leave room for the grouping controls at 320 pixels.
+- Overview and Insights share `PeriodNav` for moving between years, weeks and 14-day windows. Date presets and charts use the same UTC day length. Insights uses the same metric row on each tab that shows totals.
+- Terminal Overview, Usage, Insights and Compare share page scrolling. After `G`, resizing keeps the last row visible. The next movement starts at the displayed row rather than the old offset.
+- Verified 121 browser tests, Go tests, embedded UI tests, vet, TypeScript, production build and formatting. Checked 10 report states at five widths from 320 to 1366 pixels in both themes. Oxlint reports the existing loop warning in `useSessionData.ts`.
+
 ## Shared controls, previews and terminal charts
 
 - Split the preceding redesign follow-up into 28 local commits (`d2069c23` through `87b6767d`). Verified the committed tree separately with the original pricing snapshot and 116 browser tests. The consolidation below follows that stack.
