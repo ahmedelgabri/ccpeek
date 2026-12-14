@@ -16,7 +16,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 	case tea.KeyMsg:
+		if m.view == viewTail && m.tracing() && msg.String() == "+" {
+			m.replaySpeed = max(m.replaySpeed, 1) * 2
+			if m.replaySpeed > 4 {
+				m.replaySpeed = 1
+			}
+			if m.replay != nil {
+				return m.scheduleReplay()
+			}
+			return m, nil
+		}
+		if m.view == viewTail && m.tracing() && msg.String() == " " {
+			if m.replay != nil {
+				m.replay = nil
+				return m, nil
+			}
+			if m.tabScroll >= len(m.traceRows())-1 {
+				m.tabScroll = 0
+			}
+			return m.scheduleReplay()
+		}
+		m.replay = nil
 		return m.key(msg)
+	case *replayTick:
+		if msg != m.replay {
+			return m, nil
+		}
+		m.tabScroll = min(msg.next, max(0, len(m.traceRows())-1))
+		return m.scheduleReplay()
 	case StatusMsg:
 		m.status = string(msg)
 		return m, nil
@@ -37,10 +64,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.models = msg
 		return m, nil
 	case transcriptMsg:
-		if msg.ref != m.tail {
+		if msg.ref != m.tail || msg.anchor != m.anchor {
 			return m, nil // the reader moved on to another session
 		}
 		m.err = nil
+		if m.anchor != nil {
+			m.transcript, m.follow = msg.msgs, false
+			m.tailVer++
+			m.scroll = max(0, len(m.tailLines())-m.sessionBodyHeight())
+			return m, nil
+		}
 		if !m.follow {
 			before := len(m.tailLines())
 			m.transcript = mergeTail(m.transcript, msg.from, msg.msgs)
@@ -62,7 +95,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toolsMsg:
 		if msg.ref == m.tail {
 			m.tools = msg.rows
+			m.traceDetail = nil
 			m.tailVer++
+		}
+		return m, nil
+	case promptJump:
+		if m.view == viewTail && m.sessTab == "transcript" && msg.ref == m.tail && msg.anchor == m.anchor && msg.seq >= 0 {
+			return m.jumpTo(msg.seq)
+		}
+		return m, nil
+	case replayMsg:
+		if m.tail == msg.ref {
+			m.steps = msg.steps
+			if m.sessTab == "replay" {
+				m.tabScroll = min(m.tabScroll, max(0, len(m.steps)-1))
+			}
+		}
+		return m, nil
+	case traceDetailMsg:
+		rows := m.traceRows()
+		if m.tail == msg.ref && m.tracing() && m.tabScroll < len(rows) && rows[m.tabScroll].Seq == msg.seq {
+			m.traceDetail, m.err = msg.detail, msg.err
 		}
 		return m, nil
 	case eventsMsg:

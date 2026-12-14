@@ -79,17 +79,24 @@ type Model struct {
 	changedAt map[string]time.Time
 
 	// The open session's page.
-	tail       sessionRef
-	transcript []query.TranscriptMessage
-	tailVer    int
-	follow     bool
-	scroll     int // transcript lines up from its end
-	detail     *query.SessionDetail
-	tools      []query.ToolCallRow
-	events     []query.EventRow
-	context    *query.SessionContext
-	sessTab    string
-	tabScroll  int // lines down in a tab other than the transcript
+	tail        sessionRef
+	transcript  []query.TranscriptMessage
+	tailVer     int
+	follow      bool
+	scroll      int // transcript lines up from its end
+	detail      *query.SessionDetail
+	tools       []query.ToolCallRow
+	traceDetail *query.ToolCallDetail
+	steps       []query.ToolCallRow
+	anchor      *int
+	replay      *replayTick
+	replaySpeed int
+	changesOnly bool
+	branches    []branch
+	events      []query.EventRow
+	context     *query.SessionContext
+	sessTab     string
+	tabScroll   int // lines down in a tab other than the transcript
 
 	usage     usageFilter
 	usageData usageMsg
@@ -97,10 +104,11 @@ type Model struct {
 	insights     insightsFilter
 	insightsData insightsMsg
 
-	commands  []query.CommandRow
-	cmdFilter commandsFilter
-	cmdList   cursorList
-	cmdMore   bool
+	commands   []query.CommandRow
+	cmdFilter  commandsFilter
+	cmdList    cursorList
+	cmdMore    bool
+	returnView view
 
 	artifacts []query.ArtifactSummary
 	artKinds  []query.KindCount
@@ -171,9 +179,10 @@ type StatusMsg string
 type (
 	feedMsg       query.Feed
 	transcriptMsg struct {
-		ref  sessionRef
-		from int // first seq fetched; -1 = whole tail
-		msgs []query.TranscriptMessage
+		ref    sessionRef
+		from   int // first seq fetched; -1 = whole tail
+		anchor *int
+		msgs   []query.TranscriptMessage
 	}
 	errMsg struct{ err error }
 )
@@ -204,7 +213,9 @@ func Follow(ctx context.Context, svc *query.Service, send func(tea.Msg)) error {
 func (m Model) loadTail(ref sessionRef, from int) tea.Cmd {
 	return func() tea.Msg {
 		start := from
-		if start < 0 {
+		if m.anchor != nil {
+			start, from = *m.anchor, -1
+		} else if start < 0 {
 			detail, err := m.svc.Session(m.ctx, ref.agent, ref.id)
 			if err != nil {
 				return errMsg{err}
@@ -215,6 +226,6 @@ func (m Model) loadTail(ref sessionRef, from int) tea.Cmd {
 		if err != nil {
 			return errMsg{err}
 		}
-		return transcriptMsg{ref: ref, from: from, msgs: msgs}
+		return transcriptMsg{ref: ref, from: from, msgs: msgs, anchor: m.anchor}
 	}
 }

@@ -120,12 +120,33 @@ func (m Model) viewFooter() string {
 	case viewUsage:
 		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewSessions:
-		help = "j/k ^d/^u gg/G move · enter open · v compare · a/m/s/c/x filters · / title · q quit"
+		help = "j/k ^d/^u gg/G move · enter open · t trace · v compare · a/m/s/c/x filters · / title · q quit"
 		if m.input.active {
 			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
 		}
 	case viewTail:
-		help = "h/l tabs · j/k ^d/^u gg/G scroll · f follow · esc back · q quit"
+		help = "h/l tabs · t trace · p replay · j/k scroll · [ ] prompt · f follow · esc back"
+		switch m.sessTab {
+		case "context":
+			help = "j/k request · enter transcript · h/l tabs · esc back"
+		case "subagents":
+			help = "j/k branch · enter session · h/l tabs · esc back"
+		case "files":
+			help = "j/k file · enter inspect · c change history · h/l tabs · esc back"
+		}
+		if m.tracing() {
+			play := "play"
+			if m.replay != nil {
+				play = "pause"
+			}
+			help = fmt.Sprintf("space %s · + speed %d× · j/k step · n failure · enter inspect · o transcript · h/l tabs · esc back", play, max(1, m.replaySpeed))
+			if m.sessTab == "replay" {
+				help = "space " + play + " · [ ] step · 0 rewind · + speed · enter inspect · o transcript · h/l tabs"
+			}
+			if m.sessTab == "files" {
+				help = "c files · " + help
+			}
+		}
 	}
 	status := ui.Faint(m.status)
 	if m.err != nil {

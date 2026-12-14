@@ -364,6 +364,56 @@ func TestSessionsPageFiltersAndGroups(t *testing.T) {
 	}
 }
 
+func TestToolTrace(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	for i, s := range m.sessions {
+		if s.ID == tailSession {
+			m.cursor = i
+		}
+	}
+	m = press(t, m, "t")
+	if m.sessTab != "trace" || len(m.tools) < 2 {
+		t.Fatal("t should open the selected session's tool trace")
+	}
+	m = press(t, m, "j")
+	for _, width := range []int{120, 60} {
+		m.width = width
+		fitsScreen(t, m, "trace")
+		if !strings.Contains(m.View(), "2 / 2  Edit") || !strings.Contains(m.View(), "internal/auth/login.go") {
+			t.Fatalf("expected second call in trace:\n%s", m.View())
+		}
+	}
+	m = press(t, m, "enter")
+	if !strings.Contains(m.View(), "Applied edit to internal/auth/login.go") {
+		t.Fatalf("enter did not inspect the selected result:\n%s", m.View())
+	}
+	m = press(t, press(t, m, "g"), "g")
+	if strings.Contains(m.View(), "Applied edit") {
+		t.Fatal("stale edit result shown for the read")
+	}
+	if !strings.Contains(m.View(), "1 / 2  Read") {
+		t.Fatal("gg did not return to the first read")
+	}
+
+	next, tick := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if tick == nil {
+		t.Fatal("space did not start replay")
+	}
+	stale := next.(Model).replay
+	next, tick = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'+'}})
+	if tick == nil || next.(Model).replaySpeed != 2 {
+		t.Fatal("speed change stopped playback")
+	}
+	next, _ = next.Update(stale)
+	if next.(Model).tabScroll != 0 {
+		t.Fatal("stale timer advanced replay")
+	}
+	next, tick = next.Update(tick())
+	if tick != nil || !strings.Contains(next.View(), "2 / 2  Edit") {
+		t.Fatal("replay did not stop on the last tool call")
+	}
+}
+
 func TestSessionPageTabs(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "2")
 	for i, s := range m.sessions {

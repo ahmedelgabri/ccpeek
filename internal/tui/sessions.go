@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
+	"github.com/ahmedelgabri/ccpeek/internal/tui/theme"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
@@ -54,7 +55,7 @@ func (m Model) loadSessions() tea.Cmd {
 func (m Model) querySessions(f sessionFilter, limit int) tea.Cmd {
 	return func() tea.Msg {
 		rows, err := m.svc.Sessions(m.ctx, query.SessionsFilter{
-			Agent: f.agent, Model: f.model, Query: f.query, Subagents: f.subagents, Limit: limit,
+			Agent: f.agent, Model: f.model, Query: f.query, Subagents: f.subagents, Activity: true, Limit: limit,
 		})
 		if err != nil {
 			return errMsg{err}
@@ -93,10 +94,14 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	switch key {
-	case "enter":
+	case "enter", "t":
 		if m.cursor < len(m.sessions) {
 			s := m.sessions[m.cursor]
-			return m.openSession(sessionRef{s.Agent, s.ID})
+			ref := sessionRef{s.Agent, s.ID}
+			if key == "t" {
+				return m.openTrace(ref)
+			}
+			return m.openSession(ref)
 		}
 	case "v":
 		if m.cursor < len(m.sessions) {
@@ -345,6 +350,14 @@ func localDay(ts string) string {
 	return t.Local().Format("2006-01-02")
 }
 
+func activityStrip(kinds []string) string {
+	var strip strings.Builder
+	for _, kind := range kinds {
+		strip.WriteString(ui.Fg(theme.Tool(kind)).Render("▮"))
+	}
+	return strip.String()
+}
+
 func localTime(ts string) string {
 	t, err := time.Parse(time.RFC3339, ts)
 	if err != nil {
@@ -382,6 +395,9 @@ func (m Model) sessionRow(s query.SessionSummary, selected bool, inner int) []st
 	counts := fmt.Sprintf("%s msgs · %s tools · %s tok", ui.Count(s.Messages), ui.Count(s.ToolCalls), ui.Tokens(tokens(s.Tokens)))
 	if m.sessCompact {
 		right += ui.Faint(counts) + "  "
+	}
+	if inner >= 100 && len(s.RecentTools) > 0 {
+		right = ui.Fit(activityStrip(s.RecentTools), 20) + "  " + right
 	}
 	right += ui.Ink(cost) + " "
 	title := ui.OneLine(s.Title)
