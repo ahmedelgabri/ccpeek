@@ -503,6 +503,7 @@ func Registry() []Op {
 			Desc: "List session events newest first — API errors, aborted turns, refused tool calls, pull requests — each linked to its session and transcript seq. Filter by kind (comma-separated), agent, one session, or date range.",
 			Params: []Param{
 				{Name: "kind", Type: "string", Desc: "Comma-separated event kinds (" + query.EventKindList() + ")"},
+				{Name: "class", Type: "string", Desc: "Exact event label, or kind for unlabeled events"},
 				{Name: "status", Type: "string", Desc: "Comma-separated outcomes (e.g. error,blocked for failing hooks)"},
 				agentParam,
 				{Name: "session", Type: "string", Desc: "One session's external id (needs agent)"},
@@ -517,7 +518,7 @@ func Registry() []Op {
 			},
 			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
 				out, err := svc.Events(ctx, query.EventsFilter{
-					Kind: a.Str["kind"], Status: a.Str["status"], Agent: a.Str["agent"], Session: a.Str["session"],
+					Class: a.Str["class"], Kind: a.Str["kind"], Status: a.Str["status"], Agent: a.Str["agent"], Session: a.Str["session"],
 					Since: a.Str["since"], Until: a.Str["until"], Sort: a.Str["sort"],
 					Limit: a.Int["limit"], Offset: a.Int["offset"],
 				})
@@ -531,8 +532,8 @@ func Registry() []Op {
 				{Name: "kind", Type: "string", Desc: "Comma-separated event kinds to include"},
 				{
 					Name: "group", Type: "string", Default: "label",
-					Desc: "Second dimension: label | status | agent | day | detail (default label)",
-					Enum: []string{"label", "status", "agent", "day", "detail"},
+					Desc: "Second dimension: label | status | agent | day | class | class-day (label and UTC day, with project counts) | detail (default label)",
+					Enum: []string{"label", "status", "agent", "day", "class", "class-day", "detail"},
 				},
 				agentParam,
 				sinceParam, untilParam,

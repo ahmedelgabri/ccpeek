@@ -90,11 +90,14 @@ func whereClause(where []string) string {
 	return "WHERE " + strings.Join(where, " AND ")
 }
 
+const eventClass = "COALESCE(NULLIF(e.label,''),e.kind)"
+
 // EventsFilter narrows the session-events op. Kind is a comma-separated
 // list; Session (an external id) scopes to one session and needs Agent.
 // Sort is "time" (newest first, the default) or "duration" (longest
 // first).
 type EventsFilter struct {
+	Class   string
 	Kind    string
 	Status  string // comma-separated outcomes (ok, error, blocked, an HTTP status …)
 	Agent   string
@@ -113,6 +116,7 @@ var eventOrders = map[string]string{
 
 // EventRow is one session event with the session it belongs to.
 type EventRow struct {
+	CWD          string          `json:"cwd,omitempty"`
 	Agent        string          `json:"agent"`
 	SessionID    string          `json:"sessionId"`
 	SessionTitle string          `json:"sessionTitle"`
@@ -149,6 +153,10 @@ func (s *Service) Events(ctx context.Context, f EventsFilter) ([]EventRow, error
 		return nil, fmt.Errorf("%w: sort=%q (want time or duration)", ErrBadRequest, f.Sort)
 	}
 	where, args := eventWhere(kinds, f.Agent, f.Since, f.Until)
+	if f.Class != "" {
+		where = append(where, eventClass+" = ?")
+		args = append(args, f.Class)
+	}
 	if f.Status != "" {
 		statuses := strings.Split(f.Status, ",")
 		where = append(where, "e.status IN ("+placeholders(len(statuses))+")")
@@ -169,7 +177,7 @@ func (s *Service) Events(ctx context.Context, f EventsFilter) ([]EventRow, error
 	}
 	args = append(args, f.Limit, f.Offset)
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
-		SELECT a.slug, se.external_id, se.title, e.message_seq, e.kind,
+		SELECT a.slug, se.external_id, se.title, se.cwd, e.message_seq, e.kind,
 		       COALESCE(e.at, ''), e.label, e.status, e.duration_ms, e.detail, e.payload_json
 		FROM session_events e
 		JOIN sessions se ON se.id = e.session_id
@@ -185,7 +193,7 @@ func (s *Service) Events(ctx context.Context, f EventsFilter) ([]EventRow, error
 	for rows.Next() {
 		var r EventRow
 		var payload string
-		if err := rows.Scan(&r.Agent, &r.SessionID, &r.SessionTitle, &r.MessageSeq, &r.Kind,
+		if err := rows.Scan(&r.Agent, &r.SessionID, &r.SessionTitle, &r.CWD, &r.MessageSeq, &r.Kind,
 			&r.At, &r.Label, &r.Status, &r.DurationMs, &r.Detail, &payload); err != nil {
 			return nil, err
 		}
@@ -211,6 +219,9 @@ type EventStatsFilter struct {
 // EventStat is one (kind, group) aggregate. Failures counts events whose
 // status is error or blocked (hooks).
 type EventStat struct {
+	Status   string  `json:"status,omitempty"`
+	Day      string  `json:"day,omitempty"`
+	Projects int     `json:"projects,omitempty"`
 	Kind     string  `json:"kind"`
 	Group    string  `json:"group"`
 	Count    int     `json:"count"`
@@ -222,11 +233,13 @@ type EventStat struct {
 }
 
 var eventGroupExprs = map[string]string{
-	"label":  "e.label",
-	"status": "e.status",
-	"agent":  "a.slug",
-	"day":    "substr(COALESCE(e.at, ''), 1, 10)",
-	"detail": "e.detail",
+	"class":     eventClass,
+	"class-day": eventClass,
+	"label":     "e.label",
+	"status":    "e.status",
+	"agent":     "a.slug",
+	"day":       "substr(COALESCE(e.at, ''), 1, 10)",
+	"detail":    "e.detail",
 }
 
 // EventStats aggregates session events by kind and one more dimension,
@@ -243,7 +256,7 @@ func (s *Service) EventStats(ctx context.Context, f EventStatsFilter) ([]EventSt
 	}
 	groupExpr, ok := eventGroupExprs[f.GroupBy]
 	if !ok {
-		return nil, fmt.Errorf("%w: group=%q (want label, status, agent, day, or detail)", ErrBadRequest, f.GroupBy)
+		return nil, fmt.Errorf("%w: group=%q (want label, status, agent, day, class, class-day, or detail)", ErrBadRequest, f.GroupBy)
 	}
 	kinds, err := parseKinds(f.Kind)
 	if err != nil {
@@ -255,16 +268,39 @@ func (s *Service) EventStats(ctx context.Context, f EventStatsFilter) ([]EventSt
 		order = "g, e.kind"
 	}
 	limit, args := limitClause(f.Limit, args)
-	rows, err := s.store.ReadDB().QueryContext(ctx, `
-		SELECT e.kind, `+groupExpr+` AS g, COUNT(*), SUM(e.status IN ('error', 'blocked')),
+	sql := `
+		SELECT e.kind, ` + groupExpr + ` AS g, COUNT(*), SUM(e.status IN ('error', 'blocked')),
 		       COUNT(DISTINCT e.session_id),
 		       SUM(e.duration_ms), AVG(e.duration_ms), MAX(e.duration_ms)
 		FROM session_events e
 		JOIN sessions se ON se.id = e.session_id
 		JOIN agents a ON a.id = se.agent_id
-		`+whereClause(where)+`
+		` + whereClause(where) + `
 		GROUP BY e.kind, g
-		ORDER BY `+order+` `+limit, args...)
+		ORDER BY ` + order + ` ` + limit
+	byClass := f.GroupBy == "class" || f.GroupBy == "class-day"
+	if byClass {
+		day, sort := "''", "SUM(membership=1) DESC,kind,class"
+		if f.GroupBy == "class-day" {
+			day, sort = eventGroupExprs["day"], "day DESC,kind,class"
+		}
+		// A session can belong to several workspaces. Count its events and
+		// durations once, while retaining every membership for the project count.
+		sql = `WITH scoped AS (
+ SELECT e.kind, ` + eventClass + ` AS class, ` + day + ` AS day,
+ e.session_id, e.status,e.duration_ms,sw.workspace_id,
+ row_number() OVER (PARTITION BY e.id) AS membership
+ FROM session_events e JOIN sessions se ON se.id=e.session_id
+ JOIN agents a ON a.id=se.agent_id
+ LEFT JOIN session_workspaces sw ON sw.session_id=se.id
+ ` + whereClause(where) + `)
+ SELECT kind,class,SUM(membership=1),SUM(membership=1 AND status IN ('error','blocked')),
+ COUNT(DISTINCT session_id), SUM(duration_ms) FILTER(WHERE membership=1),
+ AVG(duration_ms) FILTER(WHERE membership=1),MAX(duration_ms),day,COUNT(DISTINCT workspace_id),
+ CASE WHEN MIN(status)=MAX(status) THEN MIN(status) ELSE '' END
+ FROM scoped GROUP BY kind,class,day ORDER BY ` + sort + " " + limit
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("aggregating session events: %w", err)
 	}
@@ -272,8 +308,11 @@ func (s *Service) EventStats(ctx context.Context, f EventStatsFilter) ([]EventSt
 	var out []EventStat
 	for rows.Next() {
 		var st EventStat
-		if err := rows.Scan(&st.Kind, &st.Group, &st.Count, &st.Failures, &st.Sessions,
-			&st.TotalMs, &st.AvgMs, &st.MaxMs); err != nil {
+		dest := []any{&st.Kind, &st.Group, &st.Count, &st.Failures, &st.Sessions, &st.TotalMs, &st.AvgMs, &st.MaxMs}
+		if byClass {
+			dest = append(dest, &st.Day, &st.Projects, &st.Status)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		out = append(out, st)

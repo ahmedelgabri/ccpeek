@@ -1670,6 +1670,18 @@ func TestErrorEventsAndToolFailuresAggregate(t *testing.T) {
 	if len(stats) != 2 || stats[0].Count != 1 || stats[0].Sessions != 1 {
 		t.Errorf("api_error by label = %+v, want rate_limit and server_error once each", stats)
 	}
+	classes, err := s.EventStats(ctx, EventStatsFilter{Kind: "api_error", GroupBy: "class"})
+	if err != nil || len(classes) != 2 || classes[0].Group != "rate_limit" || classes[0].Status != "429" || classes[0].Sessions != 1 || classes[1].Status != "" {
+		t.Fatalf("error class totals: %+v %v", classes, err)
+	}
+	cells, err := s.EventStats(ctx, EventStatsFilter{Kind: "api_error", GroupBy: "class-day"})
+	if err != nil || len(cells) != 2 || cells[0].Day != "2026-10-01" || cells[0].Count != 1 {
+		t.Fatalf("class by day: %+v %v", cells, err)
+	}
+	filtered, err := s.Events(ctx, EventsFilter{Kind: "api_error", Class: "rate_limit", Since: cells[0].Day, Until: cells[0].Day, Limit: 1})
+	if err != nil || len(filtered) != 1 || filtered[0].Label != "rate_limit" {
+		t.Fatalf("filter before limit: %+v %v", filtered, err)
+	}
 	events, err := s.Events(ctx, EventsFilter{Agent: string(claude.Slug), Session: id})
 	if err != nil {
 		t.Fatal(err)

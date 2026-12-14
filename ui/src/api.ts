@@ -93,6 +93,7 @@ export interface ChangeRow {
 }
 
 export interface EventRow {
+  cwd?: string;
   agent: string;
   sessionId: string;
   sessionTitle: string;
@@ -107,6 +108,9 @@ export interface EventRow {
 }
 
 export interface EventStat {
+  status?: string;
+  day?: string;
+  projects?: number;
   kind: string;
   group: string;
   count: number;
@@ -506,6 +510,7 @@ export const api = {
   sessionEvents: (
     f: InsightFilters & {
       kind?: string;
+      class?: string;
       status?: string;
       session?: string;
       sort?: "time" | "duration";
