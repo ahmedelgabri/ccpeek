@@ -127,6 +127,12 @@ test("overview links to activity, usage separates pricing sources and comparison
   await page.goto("/compare?" + new URLSearchParams({ a, b }));
   const trace = page.getByRole("link", { name: "Trace A" });
   await expect(trace).toHaveAttribute("href", session + "?tab=trace");
+  await expect(
+    trace.getByRole("img", { name: /Latest calls/ }).first(),
+  ).toBeVisible();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Change Session A" }).click();
+  await expect(page.getByRole("listbox", { name: "Session A" })).toBeVisible();
   await page.getByRole("button", { name: "Swap compared sessions" }).click();
   await expect(trace).toHaveAttribute("href", /22222222.*tab=trace/);
 });
