@@ -154,7 +154,7 @@ export function OverviewPage() {
                 </button>
                 <select
                   aria-label="Activity year"
-                  className="rounded-control bg-surface-2 px-2 py-1 font-mono text-sm"
+                  className="trace-field"
                   value={selected}
                   onChange={(e) => setFilter({ year: e.target.value })}
                 >
@@ -459,7 +459,7 @@ function Hourly({
             <label className="trace-meta">
               Week ending{" "}
               <input
-                className="rounded border border-edge px-2 py-1 text-ink"
+                className="trace-field"
                 type="date"
                 value={w.until}
                 onChange={(e) => e.target.value && onChange(e.target.value)}

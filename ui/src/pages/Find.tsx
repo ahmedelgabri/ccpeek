@@ -9,7 +9,6 @@ import {
   AgentChip,
   EmptyNote,
   FilterBar,
-  inputCls,
   kindLabel,
   LoadError,
   PageHeader,
@@ -51,7 +50,7 @@ export function FindPage() {
           <input
             type="search"
             aria-label="Project path"
-            className={inputCls}
+            className="trace-input"
             placeholder="Project path…"
             value={path}
             onChange={(e) => {
@@ -75,7 +74,7 @@ export function FindPage() {
           select(0);
           update(e.target.value);
         }}
-        className="mb-3 w-full rounded-card border border-edge bg-surface-1 px-4 py-3 font-mono"
+        className="trace-input mb-3 w-full px-4 py-3 font-mono text-base"
       />
       <div className="grid gap-3 lg:grid-cols-[11rem_minmax(0,1fr)]">
         <div className="flex flex-wrap gap-2 lg:flex-col lg:items-stretch">

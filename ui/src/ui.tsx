@@ -145,9 +145,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section
-      className={`overflow-hidden rounded-md border border-edge bg-surface-1 ${className}`}
-    >
+    <section className={`trace-card overflow-hidden ${className}`}>
       {(label || action) && (
         <header className="flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2.5">
           {label && <h2 className="microlabel">{label}</h2>}
@@ -424,11 +422,7 @@ export function GhostButton({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button
-      type="button"
-      {...props}
-      className="shrink-0 rounded-md border border-edge px-2 py-0.5 font-mono text-meta text-ink-dim transition-colors hover:border-edge-strong hover:text-ink disabled:opacity-40"
-    >
+    <button type="button" {...props} className="trace-action shrink-0 py-0.5">
       {children}
     </button>
   );
@@ -460,7 +454,7 @@ export function CopyButton({ text }: { text: string }) {
           })
           .catch(() => {});
       }}
-      className="shrink-0 rounded border border-edge px-1.5 py-0.5 font-mono text-micro text-ink-faint transition-colors hover:border-edge-strong hover:text-ink"
+      className="trace-action shrink-0 px-1.5 py-0.5 text-micro text-ink-faint"
       title="Copy to clipboard"
     >
       {done ? "copied" : "copy"}
@@ -598,10 +592,7 @@ export function SkeletonTiles({ n = 6 }: { n?: number }) {
       aria-hidden
     >
       {Array.from({ length: n }, (_, i) => (
-        <div
-          key={i}
-          className="animate-pulse rounded-md border border-edge bg-surface-1 px-3 py-2.5"
-        >
+        <div key={i} className="trace-card animate-pulse px-3 py-2.5">
           <div className="mb-2 h-2 w-1/2 rounded bg-surface-2" />
           <div className="h-5 w-2/3 rounded bg-surface-2/70" />
         </div>
@@ -1043,7 +1034,7 @@ export function Segmented<T extends string>({
   className = "",
 }: {
   value: T;
-  options: { value: T; label: string; badge?: ReactNode }[];
+  options: { value: T; label: string; badge?: ReactNode; title?: string }[];
   onChange: (v: T) => void;
   label: string;
   variant?: "radio" | "tab";
@@ -1067,13 +1058,14 @@ export function Segmented<T extends string>({
       role={isTab ? "tablist" : "radiogroup"}
       aria-label={label}
       // A deep link can select the last tab before the row ever receives focus.
-      className={`${isTab ? "flex flex-wrap border-b border-edge text-sm" : "inline-flex max-w-full overflow-x-auto rounded-md border border-edge font-mono text-xs"} ${className}`}
+      className={`${isTab ? "flex flex-wrap border-b border-edge text-sm" : "trace-segments"} ${className}`}
     >
       {options.map((o, i) => {
         const active = o.value === value;
         return (
           <button
             key={o.value}
+            title={o.title}
             ref={(el) => {
               buttons.current[i] = el;
             }}
@@ -1102,7 +1094,7 @@ export function Segmented<T extends string>({
             className={
               isTab
                 ? "border-b-2 border-transparent px-2 py-2 text-data whitespace-nowrap text-ink-dim hover:text-ink aria-selected:border-accent aria-selected:text-accent sm:px-3 sm:text-sm"
-                : `px-2.5 py-1.5 whitespace-nowrap first:rounded-l-md last:rounded-r-md transition-colors ${active ? "bg-surface-2 text-ink" : "text-ink-dim hover:bg-surface-2/40 hover:text-ink"}`
+                : undefined
             }
           >
             {o.label}
@@ -1139,11 +1131,6 @@ export const FILTER_AGENTS = [
 export function agentLabel(slug: string): string {
   return slug === "cursor" ? "cursor (experimental)" : slug;
 }
-
-export const selectCls =
-  "rounded-md border border-edge bg-surface-1 px-2 py-1.5 font-mono text-xs text-ink";
-export const inputCls =
-  "rounded-md border border-edge bg-surface-1 px-3 py-1.5 text-sm text-ink placeholder:text-ink-faint";
 
 // Date presets. Reaching for "the last 30 days" through two native date
 // pickers — which render as mm/dd/yyyy in US locale and match nothing
@@ -1194,60 +1181,28 @@ export function DateRange({
   const isCustomRange = Boolean(since || until) && active === null;
   const [customOpen, setCustomOpen] = useState(isCustomRange);
   const showCustom = customOpen || isCustomRange;
-  const dateCls =
-    "rounded-md border border-edge bg-surface-1 px-2 py-1.5 font-mono text-xs text-ink-dim focus:text-ink";
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <div
-        role="radiogroup"
-        aria-label="Date range preset"
-        className="inline-flex rounded-md border border-edge font-mono text-xs"
-      >
-        {PRESETS.map((p) => {
-          const on = !showCustom && active === p.label;
-          return (
-            <button
-              key={p.label}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => {
-                setCustomOpen(false);
-                const [s, u] = presetRange(p.days);
-                onRange(s, u);
-              }}
-              className={`px-2 py-1.5 first:rounded-l-md last:rounded-r-md transition-colors ${
-                on
-                  ? "bg-surface-2 text-ink"
-                  : "text-ink-dim hover:bg-surface-2/40 hover:text-ink"
-              }`}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={showCustom}
-          onClick={() => {
-            if (isCustomRange) {
-              setCustomOpen(false);
-              onRange("", "");
-            } else {
-              setCustomOpen((v) => !v);
-            }
-          }}
-          title="Custom date range"
-          className={`rounded-r-md border-l border-edge px-2 py-1.5 transition-colors ${
-            showCustom
-              ? "bg-surface-2 text-ink"
-              : "text-ink-dim hover:bg-surface-2/40 hover:text-ink"
-          }`}
-        >
-          ⋯
-        </button>
-      </div>
+      <Segmented
+        label="Date range preset"
+        value={showCustom ? "custom" : (active ?? "all")}
+        options={[
+          ...PRESETS.map(({ label }) => ({ value: label, label })),
+          { value: "custom", label: "⋯", title: "Custom date range" },
+        ]}
+        onChange={(value) => {
+          const preset = PRESETS.find((p) => p.label === value);
+          if (preset) {
+            setCustomOpen(false);
+            onRange(...presetRange(preset.days));
+          } else if (isCustomRange) {
+            setCustomOpen(false);
+            onRange("", "");
+          } else {
+            setCustomOpen((v) => !v);
+          }
+        }}
+      />
       {showCustom && (
         <>
           <input
@@ -1255,7 +1210,7 @@ export function DateRange({
             value={since}
             max={until || undefined}
             onChange={(e) => onRange(e.target.value, until)}
-            className={dateCls}
+            className="trace-field"
             aria-label="From date"
           />
           <span className="font-mono text-xs text-ink-faint">→</span>
@@ -1264,7 +1219,7 @@ export function DateRange({
             value={until}
             min={since || undefined}
             onChange={(e) => onRange(since, e.target.value)}
-            className={dateCls}
+            className="trace-field"
             aria-label="To date"
           />
         </>
@@ -1306,7 +1261,7 @@ export function FilterBar({
         <select
           value={agent ?? ""}
           onChange={(e) => onAgent(e.target.value)}
-          className={selectCls}
+          className="trace-field"
           aria-label="Filter by agent"
         >
           {FILTER_AGENTS.map((a) => (
@@ -1320,7 +1275,7 @@ export function FilterBar({
         <select
           value={model ?? ""}
           onChange={(e) => onModel(e.target.value)}
-          className={`max-w-44 ${selectCls}`}
+          className="trace-field max-w-44"
           aria-label="Filter by model"
         >
           <option value="">all models</option>

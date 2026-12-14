@@ -118,6 +118,24 @@ test.describe("figures tell the truth", () => {
   });
 });
 
+test("date presets support keyboard selection and custom bounds", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-07-14T12:00:00Z"));
+  await page.goto("/usage");
+  const dates = page.getByRole("radiogroup", { name: "Date range preset" });
+  await dates.getByRole("radio", { name: "all" }).press("Home");
+  await expect(dates.getByRole("radio", { name: "7d" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/since=2026-07-01.*until=2026-07-14/);
+  await page.keyboard.press("End");
+  await expect(page.getByLabel("From date")).toHaveValue("2026-07-01");
+  await page.getByLabel("From date").fill("2026-06-10");
+  await expect(page).toHaveURL(/since=2026-06-10/);
+  await dates.getByTitle("Custom date range").click();
+  await expect(page).toHaveURL("/usage");
+});
+
 test.describe("cost provenance", () => {
   // The Usage cost chart and the Insights effort chart are one component;
   // both must behave the same.

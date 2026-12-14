@@ -3,15 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { plural, type SearchHit } from "./api";
 import { scopes, useArchiveSearch } from "./archiveSearch";
 import { markSnippet, stripMarkers } from "./snippet";
-import {
-  dropEmpty,
-  FilterBar,
-  inputCls,
-  selectCls,
-  kindLabel,
-  LoadError,
-  useDebounced,
-} from "./ui";
+import { dropEmpty, FilterBar, kindLabel, LoadError, useDebounced } from "./ui";
 import { NAV } from "./nav";
 
 interface Item {
@@ -225,7 +217,7 @@ export function Palette() {
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="mx-auto flex max-h-[80vh] max-w-2xl flex-col overflow-hidden rounded-md border border-edge bg-surface-1 shadow-xl"
+        className="mx-auto flex max-h-[80vh] max-w-2xl flex-col trace-card overflow-hidden shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-edge pr-3">
@@ -292,7 +284,7 @@ export function Palette() {
             >
               <select
                 aria-label="Search in"
-                className={selectCls}
+                className="trace-field"
                 value={kind}
                 onChange={(e) => {
                   setKind(e.target.value);
@@ -308,7 +300,7 @@ export function Palette() {
               <input
                 type="search"
                 aria-label="Project path"
-                className={`min-w-0 flex-1 basis-36 ${inputCls}`}
+                className="trace-input flex-1 basis-36"
                 placeholder="Project path…"
                 value={project}
                 onChange={(e) => {

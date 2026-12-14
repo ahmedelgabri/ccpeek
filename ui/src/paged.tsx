@@ -110,7 +110,7 @@ export function LoadMore({
       type="button"
       onClick={onLoadMore}
       disabled={isFetchingNextPage}
-      className="mt-4 w-full rounded-md border border-edge bg-surface-1 py-2 font-mono text-xs text-ink-dim hover:text-ink disabled:opacity-50"
+      className="trace-action mt-4 w-full bg-surface-1 py-2"
     >
       {isFetchingNextPage ? "loading…" : "load more"}
     </button>

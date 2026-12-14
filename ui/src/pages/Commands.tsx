@@ -10,7 +10,6 @@ import {
   CopyButton,
   EmptyNote,
   FilterBar,
-  inputCls,
   LoadError,
   Loading,
   PageHeader,
@@ -115,7 +114,7 @@ export function CommandsPage() {
             placeholder="Filter commands…"
             aria-label="Filter commands"
             title="Press / to focus"
-            className={`w-64 ${inputCls}`}
+            className="trace-input w-64"
           />
           <button
             type="button"
@@ -125,10 +124,10 @@ export function CommandsPage() {
             {grouped ? "Show all runs" : "Group exact matches"}
           </button>
           <details className="relative">
-            <summary className="cursor-pointer list-none rounded-md border border-edge px-3 py-1.5 font-mono text-xs text-ink-dim hover:text-ink">
+            <summary className="trace-action cursor-pointer list-none px-3">
               export ▾
             </summary>
-            <div className="absolute right-0 z-10 mt-1 w-40 overflow-hidden rounded-md border border-edge bg-surface-1 font-mono text-xs shadow-lg">
+            <div className="absolute right-0 z-10 mt-1 w-40 trace-card overflow-hidden font-mono text-xs shadow-lg">
               {FORMATS.map((f) => (
                 <a
                   key={f}

@@ -96,6 +96,42 @@ body {
   @apply bg-surface font-sans text-ink antialiased;
 }
 
+/* Components define the shared surface and state. Utilities can still
+   adjust spacing for compact rows and narrow toolbars. */
+@layer components {
+  .trace-card {
+    @apply rounded-card border border-edge bg-surface-1;
+  }
+  .trace-field,
+  .trace-input,
+  .trace-action,
+  .trace-segments {
+    @apply min-w-0 max-w-full rounded-control border border-edge font-mono text-meta/4.5;
+  }
+  .trace-segments {
+    @apply inline-flex overflow-x-auto;
+  }
+  .trace-segments > button {
+    @apply px-2.5 py-1.5 whitespace-nowrap text-ink-dim transition-colors hover:bg-surface-2/40 hover:text-ink aria-checked:bg-surface-2 aria-checked:text-ink;
+  }
+  .trace-field,
+  .trace-input {
+    @apply bg-surface-1 px-2 py-1.5 text-ink placeholder:text-ink-faint;
+  }
+  .trace-input {
+    @apply px-3 font-sans text-sm/4.5;
+  }
+  .trace-action {
+    @apply px-2 py-1.5 text-ink-dim transition-colors hover:border-edge-strong hover:text-ink disabled:opacity-40 aria-pressed:bg-surface-2 aria-pressed:text-ink;
+  }
+  .trace-source {
+    @apply rounded-control border border-accent/40 px-2 py-0.5 font-mono text-meta text-accent hover:bg-surface-2;
+  }
+  .trace-excerpt {
+    @apply overflow-auto rounded-card border border-edge bg-surface px-3 py-2 font-mono text-meta leading-relaxed;
+  }
+}
+
 /* The native arrow ignores inline padding. Keep it in forced-colors mode. */
 @media (forced-colors: none) {
   select:not([multiple], [size]) {

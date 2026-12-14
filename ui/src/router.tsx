@@ -345,7 +345,7 @@ function Layout() {
               <nav
                 id="mobile-nav"
                 aria-label="Main"
-                className="mt-2 flex flex-col gap-0.5 rounded-md border border-edge bg-surface-1 py-1"
+                className="trace-card mt-2 flex flex-col gap-0.5 py-1"
               >
                 <NavLinks onNavigate={() => setMenu(false)} />
                 <div className="mt-1 border-t border-edge pt-2">
@@ -580,7 +580,7 @@ export const router = createRouter({
   // rendering nothing.
   defaultErrorComponent: ({ error }) => <ErrorPanel error={error} />,
   defaultNotFoundComponent: () => (
-    <div className="rounded-md border border-edge bg-surface-1 p-5 text-sm">
+    <div className="trace-card p-5 text-sm">
       <h2 className="mb-1 font-semibold">Nothing here.</h2>
       <p className="text-ink-dim">
         That URL does not match any ccpeek view.{" "}

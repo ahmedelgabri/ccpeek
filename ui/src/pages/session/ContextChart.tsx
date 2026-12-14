@@ -51,7 +51,7 @@ export function ContextTab({
           <EventList events={compactions} showSession={false} onJump={onJump} />
         </Panel>
       )}
-      <details className="rounded-md border border-edge bg-surface-1">
+      <details className="trace-card">
         <summary className="cursor-pointer px-3 py-2 font-mono text-meta text-ink-faint">
           table view · {points.length} requests
         </summary>
@@ -305,7 +305,7 @@ function Chart({
           />
           {h && hover !== null && (
             <div
-              className="pointer-events-none absolute top-2 rounded-md border border-edge bg-surface-1 px-2.5 py-1.5 shadow-sm"
+              className="trace-card pointer-events-none absolute top-2 px-2.5 py-1.5 shadow-sm"
               style={
                 x(hover) > width / 2
                   ? { right: width - x(hover) + 12 }

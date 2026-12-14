@@ -453,7 +453,7 @@ export function Transcript({
               beforePrepend.current = null;
               changeOrder(e.currentTarget.value === "newest", total);
             }}
-            className="rounded border border-edge bg-surface px-2 py-1.5 font-mono text-xs"
+            className="trace-field"
           >
             <option value="oldest">Oldest first</option>
             <option value="newest">Newest first</option>
@@ -462,7 +462,7 @@ export function Transcript({
             <select
               aria-label="Jump to prompt"
               value=""
-              className="max-w-48 rounded border border-edge bg-surface px-2 py-1.5 font-mono text-xs"
+              className="trace-field max-w-48"
               onChange={(e) => jumpPrompt(Number(e.currentTarget.value))}
             >
               <option value="" disabled>
@@ -482,7 +482,7 @@ export function Transcript({
             placeholder="Find in transcript…"
             aria-label="Find in loaded transcript"
             title="Press / to focus"
-            className="w-44 rounded-md border border-edge bg-surface-1 px-2 py-1 font-mono text-xs placeholder:text-ink-faint"
+            className="trace-field w-44"
           />
           <Segmented
             label="Transcript lens"
@@ -499,9 +499,7 @@ export function Transcript({
             type="button"
             onClick={() => setTreeView((v) => !v)}
             aria-pressed={treeView}
-            className={`rounded-md border border-edge px-2 py-1.5 font-mono text-xs transition-colors hover:border-edge-strong ${
-              treeView ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"
-            }`}
+            className="trace-action"
           >
             tree
           </button>
@@ -531,7 +529,7 @@ export function Transcript({
           <button
             onClick={loadAbove}
             disabled={loadingAbove}
-            className="rounded-md border border-edge px-3 py-1.5 font-mono text-xs text-ink-dim hover:text-ink disabled:opacity-50"
+            className="trace-action px-3"
           >
             {loadingAbove
               ? "Loading…"
@@ -547,7 +545,7 @@ export function Transcript({
         {prompts.length > 0 && (
           <nav
             aria-label="Loaded prompts"
-            className="sticky top-16 hidden max-h-[80dvh] w-72 shrink-0 self-start divide-y divide-edge overflow-auto rounded-card border border-edge bg-surface-1 xl:block"
+            className="trace-card trace-list sticky top-16 hidden max-h-[80dvh] w-72 shrink-0 self-start overflow-auto xl:block"
           >
             <h2 className="microlabel p-3">
               Prompts · {prompts.length} loaded
@@ -719,7 +717,7 @@ export function Transcript({
                     )}
                   </div>
                   {isMeta && openMeta.has(m.seq) && (
-                    <pre className="mt-1.5 max-h-96 overflow-auto rounded-md border border-edge bg-surface px-3 py-2 font-mono text-meta leading-relaxed whitespace-pre-wrap">
+                    <pre className="trace-excerpt mt-1.5 max-h-96 whitespace-pre-wrap">
                       {m.text}
                     </pre>
                   )}
@@ -793,7 +791,7 @@ export function Transcript({
           <button
             onClick={fetchBelow}
             disabled={loadingBelow}
-            className="rounded-md border border-edge px-3 py-1.5 font-mono text-xs text-ink-dim hover:text-ink disabled:opacity-50"
+            className="trace-action px-3"
           >
             {loadingBelow
               ? "Loading…"
@@ -812,7 +810,7 @@ export function Transcript({
         <dialog
           ref={lightbox}
           aria-label={image.alt}
-          className="m-auto max-h-[95dvh] max-w-[95vw] rounded-card border border-edge bg-surface-1 text-ink shadow-xl backdrop:bg-black/80"
+          className="trace-card m-auto max-h-[95dvh] max-w-[95vw] text-ink shadow-xl backdrop:bg-black/80"
           onKeyDown={(event) => event.stopPropagation()}
           onClose={() => setImage(null)}
           onClick={(event) => {
@@ -832,7 +830,7 @@ export function Transcript({
             </a>
             <button
               type="button"
-              className="rounded border border-edge px-3 py-1 hover:bg-surface-2"
+              className="trace-action px-3 py-1"
               onClick={() => lightbox.current?.close()}
             >
               Close

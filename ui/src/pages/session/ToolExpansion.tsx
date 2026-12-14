@@ -81,7 +81,7 @@ export function ToolExpansion({
         )
       ) : d.detail ? (
         <pre
-          className={`${isScript ? "max-h-[32rem]" : "max-h-64"} overflow-auto rounded-md border border-edge bg-surface px-3 py-2 text-meta leading-relaxed`}
+          className={`${isScript ? "max-h-[32rem]" : "max-h-64"} trace-excerpt`}
         >
           <code
             className={`block whitespace-pre-wrap ${CODE_LANGUAGE[d.kind] ?? ""}`}

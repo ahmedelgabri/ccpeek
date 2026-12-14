@@ -26,7 +26,6 @@ import {
   EmptyNote,
   FilterBar,
   groupRuns,
-  inputCls,
   ActivityStrip,
   Sparkline,
   LoadError,
@@ -229,16 +228,14 @@ export function ProjectsPage() {
             placeholder="Filter by title…"
             aria-label="Filter by title"
             title="Press / to focus"
-            className={`w-56 ${inputCls}`}
+            className="trace-input w-56"
           />
           <button
             type="button"
             onClick={() => setDense((v) => !v)}
             aria-pressed={dense}
             title="Toggle compact rows"
-            className={`rounded-md border border-edge px-2 py-1.5 font-mono text-xs transition-colors hover:border-edge-strong ${
-              dense ? "bg-surface-2 text-ink" : "text-ink-dim"
-            }`}
+            className="trace-action"
           >
             compact
           </button>
@@ -247,9 +244,7 @@ export function ProjectsPage() {
             onClick={() => setFilter({ subagents: subagents ? "" : "show" })}
             aria-pressed={subagents}
             title="Subagent sessions are listed under their parent; show them here too"
-            className={`rounded-md border border-edge px-2 py-1.5 font-mono text-xs transition-colors hover:border-edge-strong ${
-              subagents ? "bg-surface-2 text-ink" : "text-ink-dim"
-            }`}
+            className="trace-action"
           >
             subagents
           </button>
@@ -338,7 +333,7 @@ export function ProjectsPage() {
         />
         <div className="min-w-0">
           {selected && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-card border border-edge bg-surface-1 p-4">
+            <div className="trace-card mb-3 flex flex-wrap items-center justify-between gap-3 p-4">
               <div className="flex items-center gap-3 min-w-0 max-w-full">
                 <h2 className="truncate font-semibold text-lg">
                   {selected.path.split("/").filter(Boolean).at(-1) ||
@@ -501,7 +496,7 @@ export function ProjectsPage() {
                     className={
                       active
                         ? "divide-y divide-accent/20"
-                        : "divide-y divide-edge overflow-hidden rounded-md border border-edge bg-surface-1"
+                        : "trace-card trace-list overflow-hidden"
                     }
                   >
                     {items.map((s) => (
@@ -573,10 +568,7 @@ function ProjectPicker({
     setQuery("");
   }
   const picker = (
-    <div
-      id="project-picker"
-      className="overflow-hidden rounded-card border border-edge bg-surface-1"
-    >
+    <div id="project-picker" className="trace-card overflow-hidden">
       <div className="p-3">
         <div className="microlabel mb-2 flex justify-between">
           <span>Workspace</span>
@@ -588,7 +580,7 @@ function ProjectPicker({
           placeholder="Filter projects…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className={"w-full " + inputCls}
+          className="trace-input w-full"
         />
       </div>
       <button
@@ -664,7 +656,7 @@ function ProjectPicker({
     >
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 rounded-md border border-edge bg-surface-1 px-3 py-2 text-sm xl:hidden"
+        className="trace-action flex w-full items-center justify-between gap-3 bg-surface-1 px-3 py-2 font-sans text-sm xl:hidden"
         aria-label="Choose project"
         aria-expanded={open}
         aria-controls="project-picker"
@@ -748,7 +740,7 @@ function ActivityPreview({ sessions }: { sessions: SessionSummary[] }) {
         {open && (
           <select
             aria-label="Preview session"
-            className="min-w-0 rounded border border-edge bg-surface-1 px-2 py-1"
+            className="trace-field py-1"
             value={pinned ? selected : ""}
             onChange={(e) => select(e.target.value)}
           >

@@ -399,7 +399,7 @@ function SessionContent() {
                   ? `Branched after message #${r.atSeq} of the parent`
                   : undefined
               }
-              className="rounded border border-accent/40 px-2 py-0.5 font-mono text-accent hover:bg-surface-2"
+              className="trace-source"
             >
               {relationLabel(r, s.subagentType)} → {r.sessionId.slice(0, 8)}
               {r.atSeq !== undefined && ` @#${r.atSeq}`}

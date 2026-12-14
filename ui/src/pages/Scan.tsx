@@ -147,7 +147,7 @@ export function ScanPage() {
       </PageHeader>
 
       {coverage.data && (
-        <div className="mb-2 flex flex-wrap gap-x-5 gap-y-1 rounded-md border border-edge bg-surface-1 px-3 py-2 text-sm">
+        <div className="trace-card mb-2 flex flex-wrap gap-x-5 gap-y-1 px-3 py-2 text-sm">
           <span>
             Last completed scan ·{" "}
             {coverage.data.scan.completedAt

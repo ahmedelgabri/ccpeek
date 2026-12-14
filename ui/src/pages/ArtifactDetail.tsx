@@ -123,7 +123,7 @@ export function ArtifactContent({
                 to="/sessions/$agent/$sessionId"
                 params={{ agent: a.agent, sessionId: sid }}
                 search={seq !== undefined ? { seq } : {}}
-                className="rounded-full border border-accent/40 px-2 py-1 text-accent hover:bg-surface-2"
+                className="trace-source"
               >
                 session {sid.slice(0, 8)}…
                 {seq !== undefined && (
@@ -162,12 +162,12 @@ export function ArtifactContent({
         <div
           ref={body}
           onClick={onContentClick}
-          className="prose-msg prose-measure rounded-md border border-edge bg-surface-1 p-4"
+          className="trace-card prose-msg prose-measure p-4"
           dangerouslySetInnerHTML={{ __html: a.contentHTML }}
         />
       ) : a.content ? (
         <div ref={body}>
-          <pre className="overflow-x-auto rounded-md border border-edge bg-surface-1 p-4 text-xs leading-relaxed">
+          <pre className="trace-card overflow-x-auto p-4 text-xs leading-relaxed">
             <code
               className={a.kind === "shell_snapshot" ? "language-bash" : ""}
             >
@@ -184,7 +184,7 @@ export function ArtifactContent({
           <summary className="cursor-pointer text-sm text-ink-dim">
             Structured metadata
           </summary>
-          <pre className="mt-2 overflow-x-auto rounded-md border border-edge bg-surface-1 p-4 text-xs">
+          <pre className="trace-card mt-2 overflow-x-auto p-4 text-xs">
             {prettyJSON(a.metadata)}
           </pre>
         </details>

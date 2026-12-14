@@ -15,7 +15,6 @@ import {
   AgentDot,
   ActivityStrip,
   EmptyNote,
-  inputCls,
   LoadError,
   Loading,
   Money,
@@ -56,7 +55,7 @@ export function ComparePage() {
             })
           }
           disabled={!a && !b}
-          className="ml-auto rounded-md border border-edge px-2 py-1.5 font-mono text-xs text-ink-dim transition-colors hover:border-edge-strong hover:text-ink disabled:opacity-40"
+          className="trace-action ml-auto"
           aria-label="Swap compared sessions"
         >
           ⇄ swap
@@ -266,7 +265,7 @@ function SessionHeading({
   side: string;
 }) {
   return (
-    <div className="min-w-0 p-3 rounded-card border border-edge bg-surface-1">
+    <div className="trace-card min-w-0 p-3">
       <div className="flex items-center justify-between mb-2">
         <span className={side === "A" ? "text-tool-read" : "text-accent"}>
           {side}
@@ -357,7 +356,7 @@ function SessionPicker({
             onChange={(e) => setQInput(e.target.value)}
             placeholder="Filter by title…"
             aria-label={`Filter ${label} by title`}
-            className={inputCls}
+            className="trace-input"
           />
           {value && !selected && (
             <div className="rounded-md border border-accent/40 px-2 py-1 font-mono text-meta text-ink-dim">
@@ -367,7 +366,7 @@ function SessionPicker({
           <ul
             role="listbox"
             aria-label={label}
-            className="h-56 divide-y divide-edge overflow-y-auto rounded-md border border-edge bg-surface-1"
+            className="trace-card trace-list h-56 overflow-y-auto"
           >
             {list.length === 0 &&
               (sessions.isLoading ? (

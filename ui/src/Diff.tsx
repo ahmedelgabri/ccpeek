@@ -129,7 +129,7 @@ export function DiffView({
           <span className="text-warn">−{removed}</span>
           <button
             type="button"
-            className="rounded border border-edge-strong px-2 py-0.5 text-ink-dim hover:text-accent"
+            className="trace-action py-0.5"
             onClick={() => setSplit(!split)}
           >
             {split ? "Unified diff" : "Split diff"}
