@@ -418,6 +418,21 @@ test("Find combines sources and opens the exact matching file call", async ({
   ).toContainText("middleware");
 });
 
+test("Find hides old matches while the query or project changes", async ({
+  page,
+}) => {
+  await page.goto("/find?q=middleware");
+  const preview = page.getByRole("region", { name: "Match preview" });
+  await expect(preview).toBeVisible();
+  await page.getByLabel("Search archive").fill("-bench");
+  expect(await preview.count()).toBe(0);
+  await expect(preview).toContainText("-bench");
+  await expect(page.getByText("1 match", { exact: true })).toBeVisible();
+  await page.getByLabel("Project path").fill("no-such-project");
+  expect(await preview.count()).toBe(0);
+  await expect(page.getByText("No matches in this scope.")).toBeVisible();
+});
+
 test("archive finder previews a match and opens its source", async ({
   page,
 }) => {

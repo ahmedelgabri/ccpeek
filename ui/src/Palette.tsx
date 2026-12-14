@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { plural, type SearchHit } from "./api";
-import { scopes, useArchiveSearch } from "./archiveSearch";
-import { markSnippet, stripMarkers } from "./snippet";
-import { dropEmpty, FilterBar, kindLabel, LoadError, Modal, useDebounced } from "./ui";
+import type { SearchHit } from "./api";
+import {
+  matchCount,
+  scopes,
+  searchPlaceholder,
+  useArchiveSearch,
+} from "./archiveSearch";
+import {
+  dropEmpty,
+  FilterBar,
+  kindLabel,
+  LoadError,
+  MatchSnippet,
+  Modal,
+  useDebounced,
+} from "./ui";
 import { NAV } from "./nav";
 
 interface Item {
@@ -106,13 +118,13 @@ export function Palette() {
   }, [open]);
 
   const searching = mode === "search" && q.trim().length >= 2;
-  // Don't let Enter open a result for the previous input during the debounce.
   const settling = q.trim() !== debouncedQ || project !== debouncedProject;
   const results = useArchiveSearch(
-    open && searching && !settling ? debouncedQ : "",
+    open && searching ? q : "",
     agent,
-    debouncedProject,
+    project,
     kind,
+    settling,
   );
   const findFilters = dropEmpty({}, { q: q.trim(), agent, project, kind });
 
@@ -241,11 +253,9 @@ export function Palette() {
             }
           }}
           placeholder={
-              mode === "search"
-                ? "Search messages, commands, paths and artifacts…"
-                : "Jump to a page…"
-            }
-            aria-label={mode === "search" ? "Search query" : "Jump to a page"}
+            mode === "search" ? searchPlaceholder(kind) : "Jump to a page…"
+          }
+          aria-label={mode === "search" ? "Search query" : "Jump to a page"}
           className={`min-w-0 flex-1 bg-transparent py-3 text-sm outline-hidden! placeholder:text-ink-faint ${
             mode === "search" ? "px-2" : "px-4"
           }`}
@@ -254,39 +264,33 @@ export function Palette() {
       {mode === "search" && (
         <div className="border-b border-edge px-3 py-2">
           <FilterBar
-              agent={agent}
-              onAgent={(value) => {
-                setAgent(value);
+            agent={agent}
+            onAgent={(value) => {
+              setAgent(value);
+              setCursor(0);
+            }}
+            project={project}
+            onProject={(value) => {
+              setProject(value);
+              setCursor(0);
+            }}
+          >
+            <select
+              aria-label="Search in"
+              className="trace-field"
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value);
                 setCursor(0);
               }}
             >
-              <select
-                aria-label="Search in"
-                className="trace-field"
-                value={kind}
-                onChange={(e) => {
-                  setKind(e.target.value);
-                  setCursor(0);
-                }}
-              >
-                {scopes.map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="search"
-                aria-label="Project path"
-                className="trace-input flex-1 basis-36"
-                placeholder="Project path…"
-                value={project}
-                onChange={(e) => {
-                  setProject(e.target.value);
-                  setCursor(0);
-                }}
-              />
-            </FilterBar>
+              {scopes.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </FilterBar>
         </div>
       )}
 
@@ -342,7 +346,7 @@ export function Palette() {
           <li className="px-4 py-3 text-sm text-ink-dim">
             {q.trim().length < 2
               ? "Keep typing — search needs two characters."
-              : settling || results.isFetching
+              : results.isFetching
                 ? "Searching…"
                 : `No matches for “${debouncedQ.trim()}”.`}
           </li>
@@ -358,11 +362,11 @@ export function Palette() {
         {searching && (
           <>
             <span className="ml-auto tabular-nums">
-              {settling || results.isFetching
+              {results.isFetching
                 ? "searching…"
                 : results.error
                   ? null
-                  : `${items.length < results.count ? items.length + " of " : ""}${plural(results.count, "match", "matches")}`}
+                  : matchCount(items.length, results.count)}
             </span>
             <Link
               className="trace-link"
@@ -398,13 +402,7 @@ function HitRow({ hit }: { hit: SearchHit }) {
               : "artifact"}
         </span>
       </div>
-      <p
-        className="line-clamp-2 wrap-anywhere text-sm [&>mark]:rounded [&>mark]:bg-accent/30 [&>mark]:px-0.5 [&>mark]:text-ink"
-        // markSnippet escapes the snippet before turning the FTS
-        // delimiters into <mark>; stripMarkers is the plain-text fallback.
-        dangerouslySetInnerHTML={{ __html: markSnippet(hit.snippet) }}
-        title={stripMarkers(hit.snippet)}
-      />
+      <MatchSnippet text={hit.snippet} compact />
     </div>
   );
 }

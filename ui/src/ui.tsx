@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AGENT_COLOR, fmtCost } from "./api";
+import { markSnippet, stripMarkers } from "./snippet";
 import { DAY_MS, todayUTC, utcDay } from "./time";
 
 // The palette's shortcut is Cmd on Apple platforms and Ctrl everywhere
@@ -85,6 +86,22 @@ export function Modal({
     >
       {children}
     </dialog>
+  );
+}
+
+export function MatchSnippet({
+  text,
+  compact = false,
+}: {
+  text: string;
+  compact?: boolean;
+}) {
+  return (
+    <p
+      className={`wrap-anywhere [&>mark]:rounded [&>mark]:bg-accent/30 [&>mark]:text-ink ${compact ? "line-clamp-2 text-sm" : "whitespace-pre-wrap border-l-2 border-accent pl-4 font-mono text-data"}`}
+      title={compact ? stripMarkers(text) : undefined}
+      dangerouslySetInnerHTML={{ __html: markSnippet(text) }}
+    />
   );
 }
 
@@ -1322,6 +1339,8 @@ export function FilterBar({
   model,
   models,
   onModel,
+  project,
+  onProject,
   children,
 }: {
   // Date range renders only when onRange is provided — views whose data
@@ -1335,6 +1354,8 @@ export function FilterBar({
   model?: string;
   models?: string[];
   onModel?: (model: string) => void;
+  project?: string;
+  onProject?: (project: string) => void;
   children?: ReactNode;
 }) {
   return (
@@ -1372,6 +1393,16 @@ export function FilterBar({
         </select>
       )}
       {children}
+      {onProject && (
+        <input
+          type="search"
+          aria-label="Project path"
+          className="trace-input flex-1 basis-36"
+          placeholder="Project path…"
+          value={project ?? ""}
+          onChange={(e) => onProject(e.target.value)}
+        />
+      )}
     </div>
   );
 }

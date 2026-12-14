@@ -2,15 +2,21 @@ import { useRef, useState } from "react";
 import { Link, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, type SearchHit } from "../api";
-import { scopes, useArchiveSearch } from "../archiveSearch";
+import {
+  matchCount,
+  scopes,
+  searchPlaceholder,
+  useArchiveSearch,
+} from "../archiveSearch";
 import { ToolExpansion } from "./session/ToolExpansion";
-import { markSnippet, stripMarkers } from "../snippet";
+import { stripMarkers } from "../snippet";
 import {
   AgentChip,
   EmptyNote,
   FilterBar,
   kindLabel,
   LoadError,
+  MatchSnippet,
   PageHeader,
   PageSplit,
   SkeletonRows,
@@ -34,7 +40,13 @@ export function FindPage() {
   const box = useRef<HTMLInputElement>(null);
   useSlashFocus(box);
   const [index, select] = useState(0);
-  const results = useArchiveSearch(q, agent, project, kind);
+  const results = useArchiveSearch(
+    input,
+    agent,
+    path,
+    kind,
+    input !== q || path !== project,
+  );
   const { counts, total, count, hits } = results;
   const active = hits[Math.min(index, hits.length - 1)];
   return (
@@ -46,29 +58,18 @@ export function FindPage() {
             select(0);
             set({ agent: value });
           }}
-        >
-          <input
-            type="search"
-            aria-label="Project path"
-            className="trace-input"
-            placeholder="Project path…"
-            value={path}
-            onChange={(e) => {
-              select(0);
-              setPath(e.target.value);
-            }}
-          />
-        </FilterBar>
+          project={path}
+          onProject={(value) => {
+            select(0);
+            setPath(value);
+          }}
+        />
       </PageHeader>
       <input
         type="search"
         ref={box}
         aria-label="Search archive"
-        placeholder={
-          kind === "command" || kind === "file"
-            ? "Match literal text…"
-            : "Search messages, commands, paths and artifacts…"
-        }
+        placeholder={searchPlaceholder(kind)}
         value={input}
         onChange={(e) => {
           select(0);
@@ -90,7 +91,7 @@ export function FindPage() {
               }}
             >
               {label}
-              {!!q.trim() && !results.isLoading && !results.error && (
+              {!!input.trim() && !results.isLoading && !results.error && (
                 <span className="ml-1 font-mono text-meta text-ink-faint">
                   {" "}
                   {k ? counts[k] : total}
@@ -98,12 +99,15 @@ export function FindPage() {
               )}
             </button>
           ))}
-          <span className="trace-meta ml-auto lg:mx-3">
-            {hits.length < count ? `${hits.length} of ${count}` : hits.length}{" "}
-            matches
-          </span>
+          {input.trim() && !results.error && (
+            <span className="trace-meta ml-auto lg:mx-3">
+              {results.isLoading
+                ? "Searching…"
+                : matchCount(hits.length, count)}
+            </span>
+          )}
         </div>
-        {!q.trim() ? (
+        {!input.trim() ? (
           <EmptyNote>Type a phrase to search the local archive.</EmptyNote>
         ) : results.error ? (
           <LoadError error={results.error} />
@@ -177,10 +181,7 @@ function MatchPreview({
       <h2 className="text-xl font-semibold">
         {h.title || h.artifact || h.sessionId}
       </h2>
-      <p
-        className="whitespace-pre-wrap border-l-2 border-accent pl-4 font-mono text-data [&_mark]:bg-tool-shell/25 [&_mark]:text-tool-shell"
-        dangerouslySetInnerHTML={{ __html: markSnippet(h.snippet) }}
-      />
+      <MatchSnippet text={h.snippet} />
       {source.error ? (
         <LoadError error={source.error} />
       ) : (
