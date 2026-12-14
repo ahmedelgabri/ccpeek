@@ -86,6 +86,42 @@ test("replay includes prompts, tool calls and responses in transcript order", as
   await expect(page).toHaveURL(/seq=\d+/);
 });
 
+test("Context keeps the chart and compactions still while scrubbing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto(
+    "/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666?tab=context",
+  );
+  const chart = page.getByRole("img", { name: /^Prompt tokens across/ });
+  const slider = page.getByRole("slider", { name: "Model request" });
+  const compactions = page.getByText("Compactions", { exact: true });
+  const positions = () =>
+    Promise.all(
+      [chart, slider, compactions].map((el) =>
+        el.evaluate((node) => node.getBoundingClientRect().top),
+      ),
+    );
+  await expect(slider).toHaveValue("3");
+  const before = await positions();
+  await chart.hover({ position: { x: 10, y: 80 } });
+  await expect(slider).toHaveValue("1");
+  await expect(page.getByLabel("Request preview")).toContainText(
+    "login handler",
+  );
+  expect(await positions()).toEqual(before);
+});
+
+test("Context previews recorded requests without inventing post-compaction usage", async ({
+  page,
+}) => {
+  await page.goto(
+    "/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666?tab=context",
+  );
+  await expect(page.getByLabel("Request preview")).toBeVisible();
+  await expect(page.getByText("No later recorded request")).toBeVisible();
+});
+
 test("chronological edits and request samples link to their source messages", async ({
   page,
 }) => {
