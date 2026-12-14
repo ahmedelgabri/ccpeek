@@ -24,6 +24,7 @@ type archiveState struct {
 type hitsMsg struct {
 	text, project, agent string
 	result               query.FindResults
+	err                  error
 }
 
 var findScopes = []string{"", "message", "command", "file", "artifact"}
@@ -52,14 +53,20 @@ type previewMsg struct {
 	lines   []string
 }
 
+// A new filter must invalidate both the visible hits and any pending preview
+// before Enter can act on the old selection.
+func (m Model) refilterArchive() (Model, tea.Cmd) {
+	a := m.archive
+	m.archive = archiveState{query: a.query, project: a.project, agent: a.agent, scope: a.scope}
+	m.err = nil
+	return m, m.loadArchive()
+}
+
 func (m Model) loadArchive() tea.Cmd {
 	a := m.archive
 	return func() tea.Msg {
 		hits, err := m.svc.Find(m.ctx, a.query, query.SearchFilter{Agent: a.agent, Project: a.project})
-		if err != nil {
-			return errMsg{err}
-		}
-		return hitsMsg{a.query, a.project, a.agent, hits}
+		return hitsMsg{a.query, a.project, a.agent, hits, err}
 	}
 }
 
@@ -92,7 +99,13 @@ func (m Model) selectArchive(mo motion) (Model, tea.Cmd) {
 	return m, func() tea.Msg {
 		var lines []string
 		h := a.hits[i]
-		lines = append(lines, ui.Ink(ui.OneLine(h.Title)), ui.Dim(ui.OneLine(h.Artifact)), "", markedSnippet(h.Snippet))
+		if h.Title != "" {
+			lines = append(lines, ui.Ink(ui.OneLine(h.Title)))
+		}
+		if h.Artifact != "" && h.Artifact != h.Title {
+			lines = append(lines, ui.Dim(ui.OneLine(h.Artifact)))
+		}
+		lines = append(lines, "", markedSnippet(h.Snippet))
 		if h.SessionID != "" {
 			msgs, err := m.svc.Transcript(m.ctx, h.Agent, h.SessionID, query.TranscriptOptions{FromSeq: max(0, h.Seq-12), Limit: min(13, h.Seq+1)})
 			if err != nil {
@@ -144,8 +157,7 @@ func (m Model) keyArchive(key string, mo motion) (Model, tea.Cmd) {
 			a.list = cursorList{}
 			return m.filterHits()
 		}
-		a.list = cursorList{}
-		return m, m.loadArchive()
+		return m.refilterArchive()
 	}
 	if key == "esc" {
 		return m.enterPage(viewOverview)
@@ -184,21 +196,28 @@ func (m Model) viewArchive(width int) string {
 			q = m.input.value + "▏"
 		}
 	}
-	meta := strings.Join(nonEmpty("/ "+ui.OneLine(q), a.agent, "project: "+ui.OneLine(project)), "  ·  ")
-	var scopes []string
+	if project != "" {
+		project = "project: " + ui.OneLine(project)
+	}
+	meta := strings.Join(nonEmpty("/ "+ui.OneLine(q), a.agent, project), "  ·  ")
+	if a.result.Counts == nil && a.query != "" {
+		status := ui.Faint("Searching…")
+		if m.err != nil {
+			status = ui.Fg("warn").Render("Search failed: " + ui.OneLine(m.err.Error()))
+		}
+		return ui.PageHeader("Search archive", "", width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n" + ui.Fit(status, width)
+	}
+	var scopes []ui.Tab
 	total := 0
 	for _, n := range a.result.Counts {
 		total += n
 	}
 	for _, scope := range findScopes {
-		label := scope + " " + ui.Count(a.result.Counts[scope])
+		label, count := scope, a.result.Counts[scope]
 		if scope == "" {
-			label = "all " + ui.Count(total)
+			label, count = "all", total
 		}
-		if a.scope == scope {
-			label = ui.Fg("accent").Render("▸ " + label)
-		}
-		scopes = append(scopes, label)
+		scopes = append(scopes, ui.Tab{Label: label, Count: ui.Count(count), Active: a.scope == scope})
 	}
 	for _, hit := range a.hits {
 		label := ui.AgentDot(hit.Agent) + " " + ui.Faint(ui.Fit(ui.OneLine(hit.DocType), 10)) + " " + markedSnippet(hit.Snippet)
@@ -208,5 +227,5 @@ func (m Model) viewArchive(width int) string {
 	if len(rows) == 0 {
 		visible = []string{ui.Faint("No results.")}
 	}
-	return ui.PageHeader("Search archive", ui.Count(len(rows)), width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n" + ui.Fit(strings.Join(scopes, "   "), width) + "\n" + layout.Render(visible, a.preview)
+	return ui.PageHeader("Search archive", ui.Count(len(rows)), width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n" + ui.Tabs(scopes, width) + "\n" + layout.Render(visible, a.preview)
 }

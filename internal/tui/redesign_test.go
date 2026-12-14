@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,6 +163,59 @@ func TestErrorGridSelection(t *testing.T) {
 	m.insightsData.filter = m.insights
 	if !strings.Contains(m.View(), "▸1") || !strings.Contains(m.View(), "timeout") {
 		t.Fatalf("lost the last error class:\n%s", m.View())
+	}
+}
+
+func TestNarrowFilterBars(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	m.width, m.height = 60, 16
+
+	insights := press(t, press(t, m, "4"), "h")
+	if !strings.Contains(insights.View(), "▸ effort") {
+		t.Errorf("last Insights tab hidden:\n%s", insights.View())
+	}
+	artifacts := press(t, m, "6")
+	for range artifacts.artKinds {
+		artifacts = press(t, artifacts, "k")
+		if !strings.Contains(artifacts.View(), "▸ "+kindLabel(artifacts.artFilter.kind)) {
+			t.Errorf("selected artifact kind hidden:\n%s", artifacts.View())
+			break
+		}
+	}
+	finder := press(t, typeKeys(t, press(t, m, "F"), "login"), "enter")
+	finder = press(t, finder, "h")
+	finder.width = 48
+	if !strings.Contains(finder.View(), "▸ artifact") {
+		t.Errorf("last search scope hidden:\n%s", finder.View())
+	}
+	if strings.Count(finder.View(), "deadbeef01.txt") != 1 || strings.Contains(finder.View(), "project:") {
+		t.Errorf("duplicate preview heading or empty project filter:\n%s", finder.View())
+	}
+}
+
+func TestFindPendingFilter(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "F")
+	m = press(t, typeKeys(t, m, "login"), "enter")
+	if len(m.archive.hits) == 0 {
+		t.Fatal("expected login results")
+	}
+	previous := m
+	ctx, cancel := context.WithCancel(m.ctx)
+	previous.ctx = ctx
+	cancel()
+	m = typeKeys(t, press(t, m, "p"), "missing-project")
+	m, search := m.keyInput("enter")
+	m = drive(t, m, previous.loadArchive())
+	if m.err != nil {
+		t.Fatalf("new filter inherited an earlier error: %v", m.err)
+	}
+	m = press(t, m, "enter")
+	if m.view != viewFind || !strings.Contains(m.View(), "Searching…") {
+		t.Fatalf("Enter opened a previous match while the project search was pending:\n%s", m.View())
+	}
+	m = drive(t, m, search)
+	if !strings.Contains(m.View(), "No results.") {
+		t.Fatalf("expected the new search to finish:\n%s", m.View())
 	}
 }
 

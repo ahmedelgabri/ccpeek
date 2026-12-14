@@ -198,6 +198,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hitsMsg:
 		a := &m.archive
 		if m.view == viewFind && a.query == msg.text && a.project == msg.project && a.agent == msg.agent {
+			m.err = msg.err
+			if msg.err != nil {
+				return m, nil
+			}
 			a.result = msg.result
 			return m.filterHits()
 		}

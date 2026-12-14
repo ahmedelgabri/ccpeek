@@ -198,8 +198,7 @@ func (m Model) keyInput(key string) (Model, tea.Cmd) {
 			} else {
 				m.archive.query = value
 			}
-			m.archive.list = cursorList{}
-			return m, m.loadArchive()
+			return m.refilterArchive()
 		}
 		if m.view == viewCommands {
 			m.cmdFilter.query, m.cmdList, m.cmdFilter.sameAs = value, cursorList{}, 0
