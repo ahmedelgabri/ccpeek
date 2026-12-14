@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/charts"
@@ -34,13 +33,7 @@ type usageMsg struct {
 	filter   usageFilter
 	rows     []query.UsageRow
 	blocks   []query.BlockRow
-	timeline []agentDays
-}
-
-// agentDays is one agent's daily cost, for the timeline.
-type agentDays struct {
-	agent string
-	cost  map[string]float64 // UTC day → cost
+	timeline []charts.DailySeries
 }
 
 func (m Model) loadUsage() tea.Cmd {
@@ -75,15 +68,18 @@ func (m Model) loadUsage() tea.Cmd {
 			if err != nil {
 				return errMsg{err}
 			}
-			cost := map[string]float64{}
+			if len(days) == 0 {
+				continue
+			}
+			series := charts.DailySeries{
+				Style: charts.Series{Name: a, Token: theme.Agent(a)},
+				ByDay: make(map[string]float64, len(days)),
+			}
 			for _, d := range days {
-				if d.CostUSD > 0 {
-					cost[d.Group] = d.CostUSD
-				}
+				series.ByDay[d.Group] = d.CostUSD
+				series.Incomplete = series.Incomplete || d.HasUnpriced
 			}
-			if len(cost) > 0 {
-				out.timeline = append(out.timeline, agentDays{agent: a, cost: cost})
-			}
+			out.timeline = append(out.timeline, series)
 		}
 		return out
 	}
@@ -269,55 +265,13 @@ func (m Model) groupBar() string {
 
 // timeline is the daily cost stacked by agent, oldest day first.
 func (m Model) timeline(width int) string {
-	data := m.usageData.timeline
-	if len(data) == 0 {
+	rows := max(1, min(9, m.bodyHeight()-18))
+	chart := m.canvas.DailyBars(imgTimeline, m.usageData.timeline, m.usage.since(), width, rows,
+		func(peak float64) string { return ui.Cost(peak, false) })
+	if chart == "" {
 		return ui.Faint("No cost recorded in this range.")
 	}
-	first, last := "", ""
-	for _, a := range data {
-		for d := range a.cost {
-			last = max(last, d)
-			if first == "" || d < first {
-				first = d
-			}
-		}
-	}
-	if s := m.usage.since(); s != "" {
-		first = min(first, s)
-		last = max(last, time.Now().UTC().Format(time.DateOnly))
-	}
-	start, errStart := time.Parse("2006-01-02", first)
-	end, errEnd := time.Parse("2006-01-02", last)
-	if errStart != nil || errEnd != nil || end.Before(start) {
-		return ui.Faint("No cost recorded in this range.")
-	}
-	n := int(end.Sub(start).Hours()/24) + 1
-	if n <= 0 {
-		return ui.Faint("No cost recorded in this range.")
-	}
-	var series []charts.Series
-	var legend []string
-	for _, a := range data {
-		values := make([]float64, n)
-		for i := range n {
-			values[i] = a.cost[start.AddDate(0, 0, i).Format("2006-01-02")]
-		}
-		token := theme.Agent(a.agent)
-		series = append(series, charts.Series{Name: a.agent, Token: token, Values: values})
-		legend = append(legend, ui.AgentDot(a.agent)+" "+ui.Dim(a.agent))
-	}
-	top := 0.0
-	for i := range n {
-		day := 0.0
-		for _, s := range series {
-			day += s.Values[i]
-		}
-		top = max(top, day)
-	}
-	chart := m.canvas.StackedBars(imgTimeline, series, n, width, max(1, min(9, m.bodyHeight()-18)))
-	chartW := lipgloss.Width(strings.SplitN(chart, "\n", 2)[0])
-	axis := ui.Axis(first, last, max(chartW, min(width, 24)))
-	return strings.Join(legend, "   ") + "   " + ui.Faint("max "+ui.Cost(top, false)+"/day") + "\n" + chart + "\n" + axis
+	return chart
 }
 
 // usageTable is the grouped table: the web page's columns, with the

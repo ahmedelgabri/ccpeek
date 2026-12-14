@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -736,61 +735,22 @@ func (m Model) insightsEffort(d insightsMsg, width, inner int) []string {
 		{Label: "Cost at a recorded level", Value: ui.Cost(cost, incomplete)},
 	}, width, 26)}
 
-	// The timeline: requests per day stacked by level.
-	if len(d.effortDays) > 0 {
-		days := map[string]bool{}
-		levels := map[string]bool{}
-		for _, r := range d.effortDays {
-			if _, err := time.Parse("2006-01-02", r.Day); err != nil {
-				continue
-			}
-			days[r.Day] = true
-			levels[r.Level] = true
+	levels := map[string]map[string]float64{}
+	var order []string
+	for _, r := range d.effortDays {
+		if levels[r.Level] == nil {
+			order = append(order, r.Level)
+			levels[r.Level] = map[string]float64{}
 		}
-		var dayList, levelList []string
-		for day := range days {
-			dayList = append(dayList, day)
-		}
-		for l := range levels {
-			levelList = append(levelList, l)
-		}
-		sort.Strings(dayList)
-		sort.Slice(levelList, func(i, j int) bool { return levelRank(levelList[i]) < levelRank(levelList[j]) })
-		if len(dayList) > 0 {
-			start, _ := time.Parse("2006-01-02", dayList[0])
-			end, _ := time.Parse("2006-01-02", dayList[len(dayList)-1])
-			n := int(end.Sub(start).Hours()/24) + 1
-			if n > 0 {
-				index := map[string]int{}
-				var series []charts.Series
-				var legend []string
-				for _, l := range levelList {
-					s := levelShade(l)
-					s.Values = make([]float64, n)
-					index[l] = len(series)
-					series = append(series, s)
-					if s.Token != "" {
-						legend = append(legend, ui.Fg(s.Token).Render("■")+" "+ui.Dim(s.Name))
-					} else {
-						legend = append(legend, theme.FgHex(s.Color).Render("■")+" "+ui.Dim(s.Name))
-					}
-				}
-				for _, r := range d.effortDays {
-					t, err := time.Parse("2006-01-02", r.Day)
-					if err != nil {
-						continue
-					}
-					idx := int(t.Sub(start).Hours() / 24)
-					if idx >= 0 && idx < n {
-						series[index[r.Level]].Values[idx] += float64(r.Requests)
-					}
-				}
-				chart := m.canvas.StackedBars(imgEffort, series, n, inner, 8)
-				chartW := ui.Width(strings.SplitN(chart, "\n", 2)[0])
-				axis := ui.Faint(ui.Fit(dayList[0], chartW-10) + dayList[len(dayList)-1])
-				out = append(out, ui.Panel("Requests per day by level", strings.Join(legend, "   ")+"\n"+chart+"\n"+axis, width))
-			}
-		}
+		levels[r.Level][r.Day] += float64(r.Requests)
+	}
+	sort.SliceStable(order, func(i, j int) bool { return levelRank(order[i]) < levelRank(order[j]) })
+	var series []charts.DailySeries
+	for _, level := range order {
+		series = append(series, charts.DailySeries{Style: levelShade(level), ByDay: levels[level]})
+	}
+	if chart := m.canvas.DailyBars(imgEffort, series, "", inner, 8, nil); chart != "" {
+		out = append(out, ui.Panel("Requests per day by level", chart, width))
 	}
 
 	var table [][]string

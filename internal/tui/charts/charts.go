@@ -445,6 +445,75 @@ func (s Series) rgb() color.RGBA {
 	return s.Color
 }
 
+// DailySeries retains recorded zero values when choosing date bounds.
+type DailySeries struct {
+	Style      Series
+	ByDay      map[string]float64
+	Incomplete bool
+}
+
+// DailyBars fills gaps in UTC days before StackedBars combines columns.
+// A preset extends the recorded interval through today.
+func (c *Canvas) DailyBars(id uint32, data []DailySeries, since string, cols, rows int, formatPeak func(float64) string) string {
+	first, last := "", ""
+	for _, layer := range data {
+		for day := range layer.ByDay {
+			if _, err := time.Parse(time.DateOnly, day); err != nil {
+				continue
+			}
+			if first == "" || day < first {
+				first = day
+			}
+			last = max(last, day)
+		}
+	}
+	if first == "" {
+		return ""
+	}
+	if since != "" {
+		first = min(first, since)
+		last = max(last, time.Now().UTC().Format(time.DateOnly))
+	}
+	start, err := time.Parse(time.DateOnly, first)
+	if err != nil {
+		return ""
+	}
+	end, _ := time.Parse(time.DateOnly, last)
+	n := int(end.Sub(start).Hours()/24) + 1
+	series := make([]Series, len(data))
+	var legend []string
+	for i, layer := range data {
+		s := layer.Style
+		s.Values = make([]float64, n)
+		series[i] = s
+		label := theme.FgHex(s.rgb()).Render("■") + " " + ui.Dim(s.Name)
+		if layer.Incomplete {
+			label += ui.Fg("warn").Render(" · incomplete")
+		}
+		legend = append(legend, label)
+	}
+	peak := 0.0
+	for i := range n {
+		day := start.AddDate(0, 0, i).Format(time.DateOnly)
+		total := 0.0
+		for j, layer := range data {
+			series[j].Values[i] = layer.ByDay[day]
+			total += series[j].Values[i]
+		}
+		peak = max(peak, total)
+	}
+	if formatPeak != nil && peak > 0 {
+		legend = append(legend, ui.Faint("max "+formatPeak(peak)+"/day"))
+	}
+	chart := c.StackedBars(id, series, n, cols, rows)
+	line, _, _ := strings.Cut(chart, "\n")
+	axis := ui.Axis(first, last, max(ui.Width(line), min(cols, 24)))
+	if first == last {
+		axis = ui.Faint(first)
+	}
+	return strings.Join(legend, "   ") + "\n" + chart + "\n" + axis
+}
+
 // StackedBars draws one stacked bar per x position (summed into columns
 // when there are more positions than columns), cols×rows cells.
 func (c *Canvas) StackedBars(id uint32, series []Series, n, cols, rows int) string {

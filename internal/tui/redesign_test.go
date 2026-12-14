@@ -101,6 +101,29 @@ func TestHourlyOverview(t *testing.T) {
 	}
 }
 
+func TestDailyChartCoverage(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "3")
+	m.usage.model = "experimental-audit-model"
+	m = drive(t, m, m.loadUsage())
+	if len(m.usageData.rows) != 1 || !m.usageData.rows[0].HasUnpriced {
+		t.Fatalf("expected one unpriced day: %+v", m.usageData.rows)
+	}
+	chart := m.timeline(60)
+	if !strings.Contains(chart, "claude-code") || !strings.Contains(chart, m.usageData.rows[0].Group) ||
+		!strings.Contains(chart, "incomplete") || strings.Contains(chart, "█") {
+		t.Errorf("unpriced usage needs a date and a warning, not a cost bar:\n%s", chart)
+	}
+
+	effort := insightsMsg{effortDays: []query.EffortRow{
+		{Day: "2026-07-01", Level: "high", Requests: 2},
+		{Day: "2026-07-03", Level: "low", Requests: 1},
+	}}
+	plot := strings.Join(m.insightsEffort(effort, 64, 60), "\n")
+	if !strings.Contains(plot, "2026-07-01") || !strings.Contains(plot, "2026-07-03") {
+		t.Errorf("short charts must still label both dates:\n%s", plot)
+	}
+}
+
 func TestUsageDrillDown(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "3")
 	m.width, m.height = 60, 16
