@@ -13,10 +13,17 @@ import {
   type SubagentTotal,
   type ToolCallRow,
 } from "../../api";
-import { fullWhen, localClock } from "../../time";
+import {
+  fullWhen,
+  localClock,
+  fmtWhen,
+  durationMs,
+  fmtDuration,
+} from "../../time";
 import {
   CopyButton,
   EmptyNote,
+  TimeAxis,
   KindBars,
   kindLabel,
   Money,
@@ -287,6 +294,8 @@ export function groupFiles(tools: ToolCallRow[]): FileGroup[] {
 }
 
 export function FilesTab({
+  initialCall,
+  allCalls,
   agent,
   sessionId,
   files,
@@ -295,47 +304,79 @@ export function FilesTab({
   agent: string;
   sessionId: string;
   files: FileGroup[];
+  initialCall?: number;
+  allCalls: ToolCallRow[];
   onJump: (seq: number) => void;
 }) {
   // Keyed by path, and owned by the list — see ToolsTab.
   const [open, toggle] = useToggleSet<string>();
-  const [history, setHistory] = useState(false);
+  const [grouped, setGrouped] = useState(false);
+  const [path, setPath] = useState(
+    () =>
+      files.find((f) => f.changes.some((c) => c.seq === initialCall))?.path ??
+      files[0]?.path ??
+      "",
+  );
   const changes = useMemo(
     () => files.flatMap((f) => f.changes).toSorted((a, b) => a.seq - b.seq),
     [files],
   );
+  const history = !grouped && changes.length > 0;
   if (files.length === 0)
     return <EmptyNote>No files touched in this session.</EmptyNote>;
   return (
-    <div className="overflow-hidden rounded-md border border-edge">
+    <div className="rounded-md border border-edge">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge p-3">
         <span className="trace-meta">
           {plural(files.length, "file")} · {plural(changes.length, "change")}
         </span>
+        {history && (
+          <select
+            aria-label="File history"
+            className="max-w-full rounded border border-edge bg-surface-1 p-1 text-sm"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+          >
+            <option value="">All changed files</option>
+            {files
+              .filter((f) => f.changes.length > 0)
+              .map((f) => (
+                <option key={f.path} value={f.path}>
+                  {f.path}
+                </option>
+              ))}
+          </select>
+        )}
         {changes.length > 0 && (
           <button
             className="trace-link"
-            aria-pressed={history}
-            onClick={() => setHistory(!history)}
+            aria-pressed={history && !path}
+            onClick={() => {
+              setGrouped(false);
+              setPath("");
+            }}
           >
-            {history ? "Group by file" : "Change history"}
+            Change history
+          </button>
+        )}
+        {!!changes.length && (
+          <button
+            className="trace-link"
+            aria-pressed={grouped}
+            onClick={() => setGrouped(!grouped)}
+          >
+            Group by file
           </button>
         )}
       </div>
-      {history ? (
-        <section aria-label="Change history">
-          <Trace
-            tools={changes}
-            agent={agent}
-            sessionId={sessionId}
-            onJump={onJump}
-          />
-        </section>
-      ) : (
+      <div
+        className={history ? "instrument embedded" : ""}
+        data-layout="library"
+      >
         <WindowedList
           items={files}
           getKey={(f) => f.path}
-          estimateSize={32}
+          estimateSize={history ? 68 : 32}
           className="bg-surface-1"
         >
           {(f) => (
@@ -343,13 +384,31 @@ export function FilesTab({
               agent={agent}
               sessionId={sessionId}
               f={f}
-              open={open.has(f.path)}
-              onToggle={() => toggle(f.path)}
+              split={history}
+              open={history ? f.path === path : open.has(f.path)}
+              onToggle={() => (history ? setPath(f.path) : toggle(f.path))}
               onJump={onJump}
             />
           )}
         </WindowedList>
-      )}
+        {history && (
+          <section
+            aria-label="Change history"
+            className="lg:sticky lg:top-16 self-start max-lg:order-first max-lg:border-b max-lg:border-edge"
+          >
+            <Trace
+              key={path}
+              history
+              initialCall={initialCall}
+              allCalls={allCalls}
+              tools={path ? changes.filter((c) => c.detail === path) : changes}
+              agent={agent}
+              sessionId={sessionId}
+              onJump={onJump}
+            />
+          </section>
+        )}
+      </div>
     </div>
   );
 }
@@ -358,6 +417,7 @@ function FileRow({
   agent,
   sessionId,
   f,
+  split,
   open,
   onToggle,
   onJump,
@@ -365,6 +425,7 @@ function FileRow({
   agent: string;
   sessionId: string;
   f: FileGroup;
+  split: boolean;
   open: boolean;
   onToggle: () => void;
   onJump: (seq: number) => void;
@@ -375,18 +436,22 @@ function FileRow({
   const writes = countKind(f, "file_write");
   const summary = (
     <>
-      {diffs.length > 0 && (
+      {!split && diffs.length > 0 && (
         <span className="shrink-0 font-mono text-meta text-accent">
           {open ? "▾" : "▸"}
         </span>
       )}
       <span
-        className="min-w-0 flex-1 truncate font-mono text-xs"
+        className={
+          split
+            ? "block break-all font-mono text-xs"
+            : "min-w-0 flex-1 truncate font-mono text-xs"
+        }
         title={f.path}
       >
         {shortPath(f.path)}
       </span>
-      <span className="ml-auto flex shrink-0 gap-2 font-mono text-micro text-ink-faint tabular-nums">
+      <span className="ml-auto flex flex-wrap gap-2 font-mono text-micro text-ink-faint tabular-nums">
         {edits > 0 && (
           <span className="text-warn">{plural(edits, "edit")}</span>
         )}
@@ -411,8 +476,13 @@ function FileRow({
           <button
             type="button"
             onClick={onToggle}
-            aria-expanded={open}
-            className="flex min-w-0 flex-1 items-baseline gap-3 py-1.5 pl-3 text-left transition-colors hover:bg-surface-2/40"
+            aria-expanded={split ? undefined : open}
+            aria-pressed={split ? open : undefined}
+            className={
+              split
+                ? "trace-row flex-1 space-y-1"
+                : "flex min-w-0 flex-1 items-baseline gap-3 py-1.5 pl-3 text-left transition-colors hover:bg-surface-2/40"
+            }
           >
             {summary}
           </button>
@@ -423,7 +493,7 @@ function FileRow({
         )}
         <CopyButton text={f.path} />
       </div>
-      {open && (
+      {!split && open && (
         <div className="space-y-2 border-t border-edge px-3 py-2">
           {diffs.map((e) => (
             <div key={e.seq}>
@@ -487,15 +557,66 @@ export function ArtifactsTab({
 // full session of its own (its transcript, tools, files); the parent's own
 // cost covers only its own turns, so the total line is what the work cost
 // with every subagent — and their subagents — included.
+function elapsedTick(ms: number) {
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60
+    ? seconds + "s"
+    : Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
 export function SubagentsTab({
+  parent,
   subagents,
   total,
 }: {
+  parent: SessionSummary;
   subagents: SessionSummary[];
   total?: SubagentTotal;
 }) {
   const [selected, select] = useState("");
-  const active = subagents.find((s) => s.id === selected) ?? subagents[0];
+  const [folded, toggle] = useToggleSet<string>();
+  const rows: { s: SessionSummary; depth: number }[] = [];
+  let start = Infinity,
+    end = -Infinity;
+  function measure(s: SessionSummary) {
+    if (durationMs(s) === null) return;
+    start = Math.min(start, Date.parse(s.createdAt));
+    end = Math.max(end, Date.parse(s.modifiedAt));
+  }
+  function visit(children: SessionSummary[], depth: number, visible: boolean) {
+    for (const s of children) {
+      measure(s);
+      if (visible) rows.push({ s, depth });
+      if (s.children)
+        visit(s.children, depth + 1, visible && !folded.has(s.id));
+    }
+  }
+  measure(parent);
+  visit(subagents, 0, true);
+  const active = rows.find(({ s }) => s.id === selected)?.s ?? subagents[0];
+  function interval(s: SessionSummary) {
+    const ms = durationMs(s);
+    if (ms === null)
+      return <span className="trace-meta">Time unavailable</span>;
+    const span = Math.max(1, end - start);
+    return (
+      <span
+        className="grid min-w-0 grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-2"
+        title={`${fmtWhen(s.createdAt)} – ${fmtWhen(s.modifiedAt)}`}
+      >
+        <span className="trace-track trace-scale h-10">
+          <span
+            className={`absolute top-1/2 -translate-y-1/2 h-3 min-w-0.5 rounded-xs ${s === active ? "bg-accent" : s === parent ? "bg-accent/60" : s.parentId === parent.id ? "bg-tool-read" : "bg-assistant"}`}
+            style={{
+              left: `min(calc(100% - 2px),${(100 * (Date.parse(s.createdAt) - start)) / span}%)`,
+              width: `${(100 * ms) / span}%`,
+            }}
+          />
+        </span>
+        <span className="trace-meta w-14 text-right">{fmtDuration(ms)}</span>
+      </span>
+    );
+  }
   if (subagents.length === 0)
     return <EmptyNote>This session spawned no subagents.</EmptyNote>;
   return (
@@ -512,43 +633,82 @@ export function SubagentsTab({
           including nested subagents
         </p>
       )}
-      <div className="trace-split">
-        <div className="trace-list">
-          <div className="microlabel p-3">Direct branches</div>
+      <div className="instrument">
+        <div className="max-h-[70vh] overflow-y-auto">
+          <div className="sticky top-0 z-20 border-b border-edge bg-surface-1">
+            <div className="branch-line border-b border-edge p-3">
+              <div className="microlabel">Agent tree · recorded spans</div>
+              {Number.isFinite(start) && (
+                <div
+                  className="mr-16"
+                  title={
+                    fmtWhen(new Date(start).toISOString()) +
+                    " – " +
+                    fmtWhen(new Date(end).toISOString())
+                  }
+                >
+                  <TimeAxis label={(f) => elapsedTick((end - start) * f)} />
+                </div>
+              )}
+            </div>
+            <div className="branch-line p-3">
+              <div className="min-w-0">
+                <span className="microlabel">Parent</span>
+                <span className="block truncate text-sm">{parent.title}</span>
+              </div>
+              {interval(parent)}
+            </div>
+          </div>
           <ul className="divide-y divide-edge">
-            {subagents.map((s) => (
-              <li key={s.id}>
+            {rows.map(({ s, depth }) => (
+              <li key={s.id} className="relative">
+                {!!s.children?.length && (
+                  <button
+                    type="button"
+                    className="trace-link absolute z-10 left-1 top-1 p-2"
+                    aria-label={`${folded.has(s.id) ? "Expand" : "Collapse"} ${s.title || s.id}`}
+                    aria-expanded={!folded.has(s.id)}
+                    onClick={() => {
+                      toggle(s.id);
+                      select(s.id);
+                    }}
+                  >
+                    {folded.has(s.id) ? "▸" : "▾"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="trace-row flex flex-wrap items-baseline gap-2"
+                  className="trace-row"
                   aria-pressed={s === active}
                   onClick={() => select(s.id)}
                 >
-                  <span
-                    title={fullWhen(s.createdAt)}
-                    className="shrink-0 font-mono text-meta text-ink-faint tabular-nums"
-                  >
-                    {localClock(s.createdAt)}
+                  <span className="branch-line">
+                    <span
+                      className="min-w-0"
+                      style={{
+                        paddingLeft: `${1 + Math.min(depth, 5) * 0.75}rem`,
+                      }}
+                    >
+                      <span className="block truncate text-sm" title={s.title}>
+                        {depth > 0 && "└ "}
+                        {s.title || "(untitled)"}
+                      </span>
+                      <span
+                        className="trace-meta block truncate"
+                        title={fullWhen(s.createdAt)}
+                      >
+                        {s.subagentType || "subagent"} ·{" "}
+                        {localClock(s.createdAt)} · {fmtCount(s.messages)} msgs
+                        ·{" "}
+                        <Money
+                          usd={s.costUSD}
+                          incomplete={(s.unpricedTokens ?? 0) > 0}
+                          title={`$${s.costUSDExact}`}
+                        />
+                      </span>
+                    </span>
+                    {interval(s)}
                   </span>
-                  <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent">
-                    ↳ {s.subagentType || "subagent"}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-sm">
-                    {s.title || (
-                      <span className="text-ink-faint">(untitled)</span>
-                    )}
-                  </span>
-                  <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
-                    {fmtCount(s.messages)} msgs
-                    {(s.subagentCount ?? 0) > 0 &&
-                      ` · +${plural(s.subagentCount ?? 0, "subagent")}`}
-                  </span>
-                  <Money
-                    usd={s.costUSD}
-                    incomplete={(s.unpricedTokens ?? 0) > 0}
-                    className="shrink-0 text-sm"
-                    title={`$${s.costUSDExact}`}
-                  />
                 </button>
               </li>
             ))}

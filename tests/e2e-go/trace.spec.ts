@@ -46,6 +46,11 @@ test("trace tracks select the nearest call and cycle through calls of one kind",
   page,
 }) => {
   await page.goto(session + "?tab=trace");
+  const prompt = page.getByRole("button", { name: "Next prompt" });
+  await prompt.press("Enter");
+  await expect(page.getByLabel("Prompt context")).toContainText(
+    "Looks good, go ahead",
+  );
   const writes = page.getByRole("button", { name: "Next file write" });
   await expect(writes).toBeVisible();
   const position = page.getByRole("slider", { name: "Tool call" });
@@ -84,6 +89,38 @@ test("replay includes prompts, tool calls and responses in transcript order", as
   ).toBeVisible();
   await inspector.getByRole("button", { name: /↗ #/ }).click();
   await expect(page).toHaveURL(/seq=\d+/);
+});
+
+test("Replay shortcuts and call links retain the selected edit", async ({
+  page,
+}) => {
+  await page.goto(session + "?tab=replay");
+  const seek = page.getByRole("slider", { name: "Replay event" });
+  await expect(seek).toBeVisible();
+  await page.keyboard.press("]");
+  await expect(seek).toHaveValue("2");
+  await page.keyboard.press("0");
+  await expect(seek).toHaveValue("1");
+  await page
+    .getByRole("button", { name: /Edit.*middleware\/auth.go/ })
+    .first()
+    .click();
+  const inspector = page.getByRole("region", { name: "Selected call" });
+  await inspector.getByRole("link", { name: "Open in Trace" }).click();
+  await expect(inspector.getByLabel("Prompt context")).toContainText(
+    "Looks good, go ahead",
+  );
+  await inspector.getByRole("link", { name: "Open in Files" }).click();
+  await expect(
+    page.getByRole("region", { name: "Change history" }),
+  ).toContainText("middleware/auth.go");
+  await expect(inspector).toContainText("Edit");
+  await expect(
+    page.getByRole("button", { name: /middleware\/auth.go.*edit/ }).first(),
+  ).toHaveAttribute("aria-pressed", "true");
+  await inspector.getByRole("link", { name: "Open in Replay" }).click();
+  await expect(seek).toBeVisible();
+  await expect(inspector).toContainText("Edit");
 });
 
 test("Context keeps the chart and compactions still while scrubbing", async ({
@@ -131,6 +168,11 @@ test("chronological edits and request samples link to their source messages", as
   await expect(
     changes.locator("diffs-container [data-line]").first(),
   ).toBeVisible();
+  const layout = changes.getByRole("button", { name: "Split diff" });
+  await layout.click();
+  await expect(changes.locator("diffs-container [data-code]")).toHaveCount(2);
+  await changes.getByRole("button", { name: "Unified diff" }).click();
+  await expect(changes.locator("diffs-container [data-code]")).toHaveCount(1);
   await changes.getByRole("button", { name: /↗ #/ }).click();
   await expect(page).toHaveURL(/seq=\d+/);
   await page.goto(

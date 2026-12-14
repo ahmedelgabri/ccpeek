@@ -158,7 +158,7 @@ function SessionContent() {
   const replay = useQuery({
     queryKey: [...sessionKey(agent, sessionId), "replay"],
     queryFn: () => api.replay(agent, sessionId),
-    enabled: tab === "replay",
+    enabled: tab === "replay" || tab === "trace",
   });
   const win = useTranscriptWindow(agent, sessionId, search.seq);
   const {
@@ -233,7 +233,7 @@ function SessionContent() {
     tools: toolCountsKnown ? toolRows.length : null,
     files: toolCountsKnown ? files.length : null,
     artifacts: s.artifacts?.length ?? 0,
-    subagents: s.subagentCount ?? 0,
+    subagents: s.subagentTotal?.sessions ?? s.subagentCount ?? 0,
     events: eventCount,
     context: null,
   };
@@ -345,21 +345,21 @@ function SessionContent() {
         )}
       </div>
 
-      {!compact &&
-        s.tokens.input +
-          s.tokens.output +
-          s.tokens.cacheRead +
-          s.tokens.cacheWrite >
-          0 && (
-          <details className="mb-2">
-            <summary className="trace-link w-fit cursor-pointer text-xs">
-              Token mix
-            </summary>
-            <div className="py-2">
-              <TokenMixBar tokens={s.tokens} fmt={fmtTokens} />
-            </div>
-          </details>
-        )}
+      {s.tokens.input +
+        s.tokens.output +
+        s.tokens.cacheRead +
+        s.tokens.cacheWrite >
+        0 && (
+        <section
+          aria-label="Token mix"
+          className="mb-3 flex items-baseline gap-3"
+        >
+          <h2 className="microlabel shrink-0">Token mix</h2>
+          <div className="min-w-0 flex-1">
+            <TokenMixBar tokens={s.tokens} fmt={fmtTokens} />
+          </div>
+        </section>
+      )}
       {s.unpricedTokens ? (
         <p className="mb-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
           {fmtTokens(s.unpricedTokens)} tokens have no resolvable model or
@@ -452,6 +452,7 @@ function SessionContent() {
           <Trace
             key={JSON.stringify([agent, sessionId, search.call])}
             initialCall={search.call}
+            turns={replay.data}
             agent={agent}
             sessionId={sessionId}
             tools={toolRows}
@@ -466,6 +467,8 @@ function SessionContent() {
         ) : (
           <Trace
             replay
+            key={JSON.stringify([agent, sessionId, "replay", search.call])}
+            initialCall={search.call}
             agent={agent}
             sessionId={sessionId}
             tools={replay.data ?? []}
@@ -486,6 +489,9 @@ function SessionContent() {
       {activeTab === "files" &&
         toolPanel(
           <FilesTab
+            key={JSON.stringify([agent, sessionId, search.call])}
+            initialCall={search.call}
+            allCalls={toolRows}
             agent={agent}
             sessionId={sessionId}
             files={files}
@@ -496,7 +502,11 @@ function SessionContent() {
         <ArtifactsTab agent={s.agent} artifacts={s.artifacts ?? []} />
       )}
       {activeTab === "subagents" && (
-        <SubagentsTab subagents={s.subagents ?? []} total={s.subagentTotal} />
+        <SubagentsTab
+          parent={s}
+          subagents={s.subagents ?? []}
+          total={s.subagentTotal}
+        />
       )}
       {activeTab === "context" && (
         <ContextTab

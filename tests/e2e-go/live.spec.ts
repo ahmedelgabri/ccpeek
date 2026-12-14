@@ -1,6 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, cpSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,6 +97,56 @@ async function withArchive(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("Subagents shows nested timing, folds a branch and inspects a child", async ({
+  page,
+}) =>
+  withArchive(
+    async (origin) => {
+      await page.goto(
+        `${origin}/sessions/claude-code/${SESSION}?tab=subagents`,
+      );
+      const leaf = page.getByRole("button", { name: /Review results/ });
+      await leaf.click();
+      await expect(
+        page.getByRole("heading", { name: "Review results" }),
+      ).toBeVisible();
+      await expect(leaf).toContainText("2m");
+      await page.getByRole("button", { name: /Collapse Check logs/ }).click();
+      await expect(leaf).toHaveCount(0);
+      await expect(
+        page.getByRole("heading", { name: "Check logs" }),
+      ).toBeVisible();
+    },
+    (fixtures) => {
+      const dir = join(fixtures, "projects/test-project", SESSION, "subagents");
+      const nested = join(dir, "workflows/wf_1");
+      mkdirSync(nested, { recursive: true });
+      for (const [root, id, title] of [
+        [dir, "a1", "Check logs"],
+        [nested, "b2", "Review results"],
+      ]) {
+        writeFileSync(
+          join(root, `agent-${id}.jsonl`),
+          [1, 3]
+            .map((n) =>
+              JSON.stringify({
+                type: "user",
+                sessionId: SESSION,
+                uuid: id + n,
+                timestamp: `2026-07-01T10:0${n}:00Z`,
+                message: { role: "user", content: title },
+              }),
+            )
+            .join("\n") + "\n",
+        );
+      }
+      writeFileSync(
+        join(nested, "agent-b2.meta.json"),
+        JSON.stringify({ parentAgentId: "a1", agentType: "workflow-subagent" }),
+      );
+    },
+  ));
 
 test("Projects pins live updates once, respects filters and expires idle sessions", async ({
   page,
