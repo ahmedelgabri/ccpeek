@@ -1,8 +1,7 @@
 // Package pricing computes estimated USD cost from token usage.
 // Rates come from a pruned snapshot of LiteLLM's
-// cross-provider pricing database: one built into the binary (refreshed at
-// build time with scripts/update-pricing.sh), or a newer one the archive
-// stores after `ccpeek pricing update` (docs/pricing-plan.md).
+// cross-provider pricing database. The binary embeds the checked-in
+// snapshot. A newer snapshot in the archive takes precedence.
 //
 // Unknown models must stay visible: Lookup reports found=false and callers
 // aggregate those tokens as "unpriced" — never silently $0.

@@ -17,11 +17,9 @@ ui:
 ui-dev:
     pnpm -C ui exec vite
 
-# Refresh pricing first, then exercise the updated snapshot through the full
-# test suite before compiling the full-product variant. The withui tag enforces
-# the SPA's presence at compile time (see internal/webui); plain `go build`
-# yields the API-only variant instead.
-build: update-pricing test
+# Use the checked-in pricing snapshot so builds never rewrite tracked prices.
+# The withui tag requires the SPA at compile time (see internal/webui).
+build: test
     go build -tags withui -o {{binary}} ./cmd/ccpeek/
 
 # Refresh the embedded LiteLLM pricing snapshot used by all build variants.

@@ -48,7 +48,9 @@ just build
 # Binary is at cmd/ccpeek/ccpeek
 ```
 
-`just build` refreshes the embedded pricing snapshot, runs the full test suite against it, and then compiles the product with the `withui` build tag. The tag enforces the embedded UI's presence at compile time, so `just build` (and every release path) cannot produce a UI-less binary.
+`just build` uses the checked-in pricing snapshot, runs the full test suite, and compiles with the `withui` build tag. The tag requires the web UI at compile time.
+
+Before a release, run `just update-pricing` to refresh the baseline from LiteLLM. Review the changes to `internal/pricing/snapshot.json`, run `just build`, and commit the snapshot before bumping the version. Runtime pricing updates only change the archive.
 
 ### `go install` (API-only variant)
 
