@@ -511,7 +511,24 @@ func (c *Canvas) DailyBars(id uint32, data []DailySeries, since string, cols, ro
 	if first == last {
 		axis = ui.Faint(first)
 	}
-	return strings.Join(legend, "   ") + "\n" + chart + "\n" + axis
+	return legendRows(legend, cols) + "\n" + chart + "\n" + axis
+}
+
+// Keep a series name and its pricing warning on the same line.
+func legendRows(items []string, width int) string {
+	var lines []string
+	line := ""
+	for _, item := range items {
+		if line != "" && ui.Width(line)+3+ui.Width(item) > width {
+			lines = append(lines, line)
+			line = ""
+		}
+		if line != "" {
+			line += "   "
+		}
+		line += item
+	}
+	return strings.Join(append(lines, line), "\n")
 }
 
 // StackedBars draws one stacked bar per x position (summed into columns

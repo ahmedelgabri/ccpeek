@@ -10,6 +10,22 @@ import (
 	"github.com/muesli/termenv"
 )
 
+func TestDailyLegendKeepsIncompleteSeriesVisible(t *testing.T) {
+	var layers []DailySeries
+	for _, agent := range []string{"claude-code", "pi", "codex", "opencode", "antigravity", "cursor"} {
+		layers = append(layers, DailySeries{Style: Series{Name: agent, Token: "accent"}, ByDay: map[string]float64{"2026-07-14": 1}, Incomplete: agent == "cursor"})
+	}
+	chart := New(false, 0, 0).DailyBars(1, layers, "", 56, 1, nil)
+	if !strings.Contains(ansi.Strip(chart), "cursor · incomplete") {
+		t.Fatalf("warning separated from the agent:\n%s", chart)
+	}
+	for _, line := range strings.Split(chart, "\n") {
+		if lipgloss.Width(line) > 56 {
+			t.Fatalf("legend would be clipped in a 60-column panel: %s", line)
+		}
+	}
+}
+
 func TestStackedBarsTextStacksInOrder(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.Ascii)
 	c := New(false, 0, 0)
