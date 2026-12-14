@@ -108,8 +108,10 @@ type Model struct {
 	usage     usageFilter
 	usageData usageMsg
 
-	insights     insightsFilter
-	insightsData insightsMsg
+	insights      insightsFilter
+	insightsData  insightsMsg
+	inspectEvents bool
+	eventList     cursorList
 
 	commands   []query.CommandRow
 	cmdFilter  commandsFilter

@@ -465,7 +465,19 @@ func fitsScreen(t *testing.T, m Model, what string) {
 }
 
 func TestInsightsTabs(t *testing.T) {
-	m := press(t, start(t, newFixture(t).svc).m, "4")
+	fx := newFixture(t)
+	file, err := os.OpenFile(fx.source, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(`{"parentUuid":"u-105","cwd":"/home/u/demo/api","sessionId":"` + tailSession + `","type":"system","subtype":"turn_duration","durationMs":21758,"messageCount":3,"uuid":"turn-1","timestamp":"2026-07-01T15:00:00.000Z"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fx.run()
+	m := press(t, start(t, fx.svc).m, "4")
 	want := map[string]string{
 		"errors": "TOOLS THAT FAIL MOST", "prs": "PULL REQUEST", "timing": "TIMED TURNS",
 		"compaction": "COMPACTIONS BY AGENT", "hooks": "RUNS BY HOOK EVENT", "changes": "MOST-CHANGED FILES",
@@ -480,6 +492,19 @@ func TestInsightsTabs(t *testing.T) {
 			t.Errorf("%s tab lacks %q:\n%s", tab, want[tab], view)
 		}
 		fitsScreen(t, m, tab)
+		if tab == "timing" {
+			if len(m.insightsData.events) == 0 {
+				t.Fatal("missing turn duration")
+			}
+			inspect := press(t, m, "e")
+			if !strings.Contains(inspect.View(), "Occurrences") {
+				t.Fatalf("%s: no occurrence list", tab)
+			}
+			opened := press(t, inspect, "enter")
+			if opened.view != viewTail || opened.anchor == nil || *opened.anchor != m.insightsData.events[0].MessageSeq {
+				t.Fatalf("%s: wrong source", tab)
+			}
+		}
 		m = press(t, m, "l")
 	}
 	if m.insights.tab != "errors" {

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import {
@@ -96,6 +97,7 @@ const ERROR_KINDS = "api_error,aborted,tool_denied";
 // ErrorsTab: failed model requests, interrupted turns, refused tool
 // calls, and which tools fail — each event a link into its transcript.
 function ErrorsTab({ f }: { f: InsightFilters }) {
+  const [selected, select] = useState("");
   const stats = useQuery({
     queryKey: ["eventStats", ERROR_KINDS, "label", f],
     queryFn: () => api.eventStats({ ...f, kind: ERROR_KINDS, group: "label" }),
@@ -108,6 +110,12 @@ function ErrorsTab({ f }: { f: InsightFilters }) {
     queryKey: ["sessionEvents", ERROR_KINDS, f],
     queryFn: () => api.sessionEvents({ ...f, kind: ERROR_KINDS, limit: 100 }),
   });
+  const events = recent.data ?? [];
+  const classes = [...new Set(events.map((e) => e.label || e.kind))];
+  const active = classes.includes(selected) ? selected : "";
+  const matches = active
+    ? events.filter((e) => (e.label || e.kind) === active)
+    : events;
   if (stats.error) return <LoadError error={stats.error} />;
   const rows = stats.data ?? [];
   const byKind = (kind: string) => rows.filter((r) => r.kind === kind);
@@ -201,7 +209,31 @@ function ErrorsTab({ f }: { f: InsightFilters }) {
         ) : recent.isLoading ? (
           <SkeletonRows rows={5} />
         ) : (
-          <EventList events={recent.data ?? []} />
+          <>
+            <div className="trace-meta flex flex-wrap items-center gap-3 border-b border-edge p-3">
+              <select
+                aria-label="Filter recent errors"
+                value={active}
+                onChange={(e) => select(e.target.value)}
+                className="max-w-full rounded border border-edge bg-surface-1 p-2 text-ink"
+              >
+                <option value="">All recent classes</option>
+                {classes.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              {matches.length} events ·{" "}
+              {
+                new Set(
+                  matches.map((e) => JSON.stringify([e.agent, e.sessionId])),
+                ).size
+              }{" "}
+              sessions
+            </div>
+            <EventList events={matches} />
+          </>
         )}
       </Panel>
     </div>

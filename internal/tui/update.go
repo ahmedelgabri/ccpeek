@@ -180,6 +180,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.filter == m.insights {
 			m.err = nil
 			m.insightsData = msg
+			m.eventList.move(noMotion, len(msg.events), m.archivePage())
+			if len(msg.events) == 0 {
+				m.inspectEvents = false
+			}
 		}
 		return m, nil
 	case commandsMsg:

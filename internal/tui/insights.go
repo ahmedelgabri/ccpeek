@@ -102,6 +102,23 @@ func (m Model) loadInsights() tea.Cmd {
 }
 
 func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
+	events := m.insightsData.events
+	if key == "e" || m.inspectEvents && key == "esc" {
+		m.inspectEvents = !m.inspectEvents && len(events) > 0
+		m.eventList = cursorList{}
+		m.pageScroll = 0
+		return m, nil
+	}
+	if m.inspectEvents && len(events) > 0 {
+		m.eventList.move(mo, len(events), m.archivePage())
+		if key == "enter" {
+			e := events[m.eventList.cursor]
+			return m.openAt(sessionRef{e.Agent, e.SessionID}, &e.MessageSeq)
+		}
+		if mo != noMotion {
+			return m, nil
+		}
+	}
 	reload := true
 	switch key {
 	case "h", "[", "l", "]":
@@ -116,6 +133,7 @@ func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
 		reload = false
 	}
 	if reload {
+		m.inspectEvents = false
 		m.pageScroll = 0
 		return m, m.loadInsights()
 	}
@@ -172,6 +190,24 @@ func (m Model) viewInsights(width int) string {
 	d := m.insightsData
 	if d.filter != f {
 		return strings.Join(append(sections, ui.Faint("Loading…")), "\n")
+	}
+	if m.inspectEvents && len(d.events) > 0 {
+		var rows [][]string
+		w := width
+		if width >= 90 {
+			w /= 2
+		}
+		for _, e := range d.events {
+			label := strings.Join(nonEmpty(e.Kind, e.Label, e.Status), " · ")
+			rows = append(rows, []string{ui.Fit(ui.AgentDot(e.Agent)+" "+ui.OneLine(label)+" "+ui.Dim(ui.When(e.At)), w-1)})
+		}
+		i := min(m.eventList.cursor, len(d.events)-1)
+		e := d.events[i]
+		preview := []string{ui.Fg("accent").Render(fmt.Sprintf("Occurrences · %d / %d", i+1, len(rows))), ui.Ink(ui.OneLine(e.SessionTitle)), ui.Dim(ui.OneLine(e.Agent) + " · " + ui.When(e.At) + fmt.Sprintf(" · #%d", e.MessageSeq)), "", ui.OneLine(e.Detail)}
+		if e.DurationMs > 0 {
+			preview = append(preview, ui.Duration(float64(e.DurationMs)))
+		}
+		return strings.Join(append(sections, splitPreview(width, m.eventList.window(rows, m.archivePage()), preview)), "\n")
 	}
 	inner := max(1, width-4)
 	switch f.tab {
