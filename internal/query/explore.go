@@ -43,6 +43,44 @@ type WorkspaceStat struct {
 	LastActive string `json:"lastActive,omitempty"`
 }
 
+type Project struct {
+	WorkspaceStat
+	Usage *UsageRow `json:"usage,omitempty"`
+}
+
+// Projects counts membership, not billed requests. Some adapters supply
+// a workspace but no usage at all, so their sessions have no rollup row.
+func (s *Service) Projects(ctx context.Context) ([]Project, error) {
+	usage, err := s.Usage(ctx, UsageFilter{GroupBy: "project"})
+	if err != nil {
+		return nil, err
+	}
+	byPath := make(map[string]*UsageRow, len(usage))
+	for i := range usage {
+		byPath[usage[i].Group] = &usage[i]
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
+  SELECT w.canonical_path,COUNT(*),COALESCE(MAX(se.modified_at),'')
+  FROM workspaces w JOIN session_workspaces sw ON sw.workspace_id=w.id
+  JOIN sessions se ON se.id=sw.session_id
+  WHERE w.canonical_path<>''
+  GROUP BY w.canonical_path ORDER BY 3 DESC,1`)
+	if err != nil {
+		return nil, fmt.Errorf("listing projects: %w", err)
+	}
+	defer rows.Close()
+	var out []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.Path, &p.Sessions, &p.LastActive); err != nil {
+			return nil, err
+		}
+		p.Usage = byPath[p.Path]
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // FileTouch is one recently-modified file in the edits feed.
 type FileTouch struct {
 	Path      string `json:"path"`

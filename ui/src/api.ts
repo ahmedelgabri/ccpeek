@@ -404,6 +404,7 @@ export const api = {
     get<SearchHit[]>("/search", { query: q, agent, limit }),
 
   stats: () => get<Stats>("/stats"),
+  projects: () => get<(WorkspaceStat & { usage?: UsageRow })[]>("/projects"),
 
   commands: (filters: {
     agent?: string;

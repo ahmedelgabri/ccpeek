@@ -84,6 +84,7 @@ func Routes() []Route {
 		{"GET /api/v1/artifacts/{agent}/{kind}/{name}/raw", "", "transport", nil},                   // raw bytes + CSP sandbox
 		{"GET /api/v1/sessions/{agent}/{id}/transcript/{seq}/images/{index}", "", "transport", nil}, // image bytes
 		{"GET /api/v1/stats", "stats", "op", nil},
+		{"GET /api/v1/projects", "projects", "op", nil},
 		{"GET /api/v1/archive-status", "archive-status", "op", nil},
 		{"GET /api/v1/feed", "feed", "op", nil},
 		{"GET /api/v1/sessions", "sessions", "op", nil},
@@ -150,6 +151,7 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 	byPattern := map[string]http.HandlerFunc{
 		"GET /api/v1/health":                           h.health,
 		"GET /api/v1/ready":                            h.readiness,
+		"GET /api/v1/projects":                         h.projects,
 		"GET /api/v1/stats":                            h.stats,
 		"GET /api/v1/archive-status":                   h.archiveStatus,
 		"GET /api/v1/feed":                             h.feed,
@@ -518,6 +520,15 @@ func (h *handlers) sessionTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (h *handlers) projects(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.svc.Projects(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {

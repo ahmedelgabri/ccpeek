@@ -296,6 +296,14 @@ func Registry() []Op {
 			},
 		},
 		{
+			Name: "projects",
+			Desc: "List workspaces by latest activity, with session counts including subagents and usage when recorded.",
+			Run: func(ctx context.Context, svc *query.Service, _ Args) (any, bool, error) {
+				out, err := svc.Projects(ctx)
+				return out, len(out) == 0, err
+			},
+		},
+		{
 			Name: "stats",
 			Desc: "Overview counters: sessions, messages, tool calls, artifacts, active scan findings, tokens, and cost, with per-agent and per-day activity.",
 			Run: func(ctx context.Context, svc *query.Service, _ Args) (any, bool, error) {
