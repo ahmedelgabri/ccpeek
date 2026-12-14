@@ -196,6 +196,14 @@ The process that indexes on file changes (`--watch`, `mcp`, `tui`) also checks o
 - **Usage** - Token/cost rollups by day, model, workspace, and agent
 - **Secret Scan** - Detects leaked secrets across all indexed data
 
+### Trace and replay
+
+In Sessions, the activity strip shows the last 20 tool calls in recorded order. Open **Trace** to inspect the full sequence. Use the slider or **Play calls** to move through calls, and select the message number to open the corresponding transcript entry. The spacing represents call order, not elapsed time. The inspector shows result excerpts and durations when the archive has them.
+
+**Replay** adds prompt and reply previews between the calls. Playback starts at one event every 1.5 seconds. Use **Next failure** to inspect a recorded error, or **Files → Change history** to step through edit and write attempts.
+
+**Live** follows the latest indexed session, not an operating-system process. Select a session to keep its latest message and calls in view. **Projects** lists workspaces even if the agent provided no usage data. **Find** keeps your matches open while you inspect a source. Text search covers messages and artifacts. Commands and Files search literal command text and recorded paths.
+
 ### Agent capability matrix
 
 | Agent       | Status            | Messages | Usage/cost | Tool calls | Notes                                                                                                                                 |
@@ -222,14 +230,21 @@ ccpeek tui
 
 The terminal view is experimental: its keys, layout and graphics may change between releases.
 
-The web UI's design and pages in the terminal, all live: Overview, Sessions (and each session's page: transcript, commands, tools, files, artifacts, subagents, events, context), Usage, Insights, Commands, Artifacts, Scan and Compare. Colours come from the web UI's palette and follow the terminal's light or dark background.
+The terminal uses the same archive, change feed and colour palette as the web UI. It follows the terminal’s light or dark background.
 
 | Key                                                     | Action                                                                                 |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `1`–`8`, `tab`                                          | Overview, Sessions, Usage, Insights, Commands, Artifacts, Scan, Compare                |
+| `1`–`8`                                                 | Overview, Sessions, Usage, Insights, Commands, Artifacts, Scan, Compare                |
+| `P`, `L`, `F`, `tab`                                      | Projects, Live, Find, cycle through all pages                                         |
 | `j` `k`, `ctrl+d` `ctrl+u`, `ctrl+f` `ctrl+b`, `gg` `G` | Move or scroll (arrows, page keys and home/end work too)                               |
 | `enter`, `esc`                                          | Open the selected item, go back                                                        |
 | `h` `l`                                                 | Switch tabs (session page, Insights) or grouping (Usage)                               |
+| `t`                                                     | Sessions or session page: open the tool trace                                          |
+| `p`, `[` `]`                                              | Transcript: open Replay, jump to the previous or next prompt                           |
+| `j` `k`, `space`, `+`, `n`, `enter`, `o`                     | Trace or Replay: step, play or pause, change speed, next failure, inspect, open message |
+| `c`                                                     | Files: switch between grouped files and chronological changes                          |
+| `u`, `p`, `e`                                           | Commands: exact runs; Artifacts: preview; Insights: inspect occurrences                |
+| `a` `b`                                                 | Compare: open the first or second session’s trace                                     |
 | `f`                                                     | Transcript: toggle following new messages (`G` also resumes it)                        |
 | `a` `m` `d` `k` `/` `s` `c` `x`                         | Filters: agent, model, date range, artifact kind, text, subagents, compact rows, clear |
 | `v`                                                     | Sessions: pick two sessions to compare (`w` swaps them)                                |
@@ -248,6 +263,8 @@ generated from one shared definition, so the surfaces never drift.
 # Query as JSON (no server needed; exit 3 = valid query, no matches)
 ccpeek query sessions --agent codex --since 2026-07-01
 ccpeek query session claude-code <session-id>
+ccpeek query projects
+ccpeek query replay claude-code <session-id>
 ccpeek query transcript pi <session-id> --limit 50
 ccpeek query usage --group model
 ccpeek query search "rate limiting"
