@@ -108,14 +108,7 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 		m.followNewest = false
 	}
 	last := max(0, len(m.sessions)-1)
-	switch mo {
-	case toTop:
-		m.cursor = 0
-	case toBottom:
-		m.cursor = last
-	default:
-		m.cursor = max(0, min(last, m.cursor+mo.step(m.bodyHeight()/m.rowHeight())))
-	}
+	m.cursor = mo.position(m.cursor, last, m.bodyHeight()/m.rowHeight())
 	var cmd tea.Cmd
 	switch key {
 	case "A":

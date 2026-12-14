@@ -266,14 +266,7 @@ func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
 	if m.artifact != nil {
 		page := max(1, m.bodyHeight()-3)
 		bottom := max(0, len(m.artifactBodyAll(m.bodyWidth()))-page)
-		switch mo {
-		case toTop:
-			m.tabScroll = 0
-		case toBottom:
-			m.tabScroll = bottom
-		default:
-			m.tabScroll = max(0, min(bottom, m.tabScroll+mo.step(page)))
-		}
+		m.tabScroll = mo.position(m.tabScroll, bottom, page)
 	}
 	return m, nil
 }

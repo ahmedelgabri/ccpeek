@@ -193,6 +193,16 @@ func TestNarrowFilterBars(t *testing.T) {
 	}
 }
 
+func TestPreviewAfterResize(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "F")
+	m = press(t, typeKeys(t, m, "login"), "enter")
+	m = press(t, m, "G")
+	m.width, m.height = 60, 16
+	if !strings.Contains(m.View(), "▌") {
+		t.Fatalf("the selected search row scrolled out of its list after resize:\n%s", m.View())
+	}
+}
+
 func TestFindPendingFilter(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "F")
 	m = press(t, typeKeys(t, m, "login"), "enter")

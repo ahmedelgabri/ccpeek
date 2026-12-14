@@ -49,6 +49,23 @@ func (m *Model) motionFor(key string) motion {
 	return noMotion
 }
 
+// Start at the visible position, even if a resize shortened the page.
+func (mo motion) position(at, last, page int) int {
+	switch mo {
+	case toTop:
+		return 0
+	case toBottom:
+		return last
+	}
+	at = min(last, max(0, at))
+	return min(last, max(0, at+mo.step(page)))
+}
+
+// Transcript and Context store distance from the latest entry.
+func (mo motion) fromEnd(offset, last, page int) int {
+	return last - mo.position(last-offset, last, page)
+}
+
 // step is how far a motion moves in a view whose window shows page
 // lines or rows: positive is down. Top and bottom are the caller's.
 func (mo motion) step(page int) int {

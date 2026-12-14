@@ -298,6 +298,11 @@ func TestVimMotions(t *testing.T) {
 	if m.scroll < half || !strings.Contains(m.View(), m.tailLines()[0]) {
 		t.Fatalf("gg (scroll=%d): the transcript's first line is not on screen:\n%s", m.scroll, m.View())
 	}
+	m.height++
+	m = press(t, m, "j")
+	if want := len(m.tailLines()) - m.sessionBodyHeight() - 1; m.scroll != want {
+		t.Fatalf("one step down from the first visible line after resize: got offset %d, want %d", m.scroll, want)
+	}
 	m = press(t, m, "G")
 	if m.scroll != 0 || !m.follow {
 		t.Fatalf("G: scroll=%d follow=%v, want the end and following", m.scroll, m.follow)

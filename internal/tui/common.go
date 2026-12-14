@@ -75,10 +75,7 @@ func (m *Model) scrollPage(mo motion, render func(int) string) {
 		// Keep the end visible as the terminal or report changes size.
 		m.pageScroll = math.MaxInt
 	default:
-		// After a resize the stored offset can be past the last visible row.
-		bottom := m.pageBottom(render)
-		current := min(m.pageScroll, bottom)
-		m.pageScroll = max(0, min(bottom, current+mo.step(m.bodyHeight())))
+		m.pageScroll = mo.position(m.pageScroll, m.pageBottom(render), m.bodyHeight())
 	}
 }
 
@@ -98,15 +95,7 @@ type cursorList struct {
 // move applies a motion to a list of n rows with page rows on screen.
 func (l *cursorList) move(mo motion, n, page int) {
 	last := max(0, n-1)
-	switch mo {
-	case toTop:
-		l.cursor = 0
-	case toBottom:
-		l.cursor = last
-	default:
-		l.cursor = max(0, min(last, l.cursor+mo.step(page)))
-	}
-	l.cursor = min(l.cursor, last)
+	l.cursor = mo.position(l.cursor, last, page)
 	if l.cursor < l.scroll {
 		l.scroll = l.cursor
 	} else if l.cursor >= l.scroll+page {
@@ -118,7 +107,9 @@ func (l *cursorList) move(mo motion, n, page int) {
 // window returns the lines of the rows on screen (page rows of one or
 // more lines each), with every line of the cursor's row marked.
 func (l cursorList) window(rows [][]string, page int) []string {
-	start := min(l.scroll, max(0, len(rows)-page))
+	// A resize can change the page without a key moving the cursor.
+	l.move(noMotion, len(rows), page)
+	start := l.scroll
 	var out []string
 	for i := start; i < min(len(rows), start+page); i++ {
 		mark := " "

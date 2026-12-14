@@ -427,19 +427,7 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		m.sessTab, m.tabScroll = "trace", pos
 		return m, m.loadReplay()
 	case "h", "[", "l", "]":
-		tabs := m.visibleTabs()
-		at := 0
-		for i, t := range tabs {
-			if t == m.sessTab {
-				at = i
-			}
-		}
-		if key == "h" || key == "[" {
-			at = (at + len(tabs) - 1) % len(tabs)
-		} else {
-			at = (at + 1) % len(tabs)
-		}
-		m.sessTab, m.tabScroll = tabs[at], 0
+		m.sessTab, m.tabScroll = stepIn(m.visibleTabs(), m.sessTab, key == "l" || key == "]"), 0
 		if m.sessTab == "subagents" {
 			return m.previewBranch()
 		}
@@ -453,14 +441,7 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		bottom := max(0, len(m.traceRows())-1)
 		if m.sessTab == "context" && m.context != nil {
 			last := max(0, len(m.context.Points)-1)
-			switch mo {
-			case toTop:
-				m.tabScroll = last
-			case toBottom:
-				m.tabScroll = 0
-			default:
-				m.tabScroll = min(last, max(0, m.tabScroll-mo.step(page)))
-			}
+			m.tabScroll = mo.fromEnd(m.tabScroll, last, page)
 			return m, nil
 		}
 		if m.sessTab == "files" && !m.changesOnly || m.sessTab == "subagents" {
@@ -468,14 +449,7 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		} else if !m.tracing() {
 			bottom = max(0, len(m.tabLines(m.bodyWidth()))-page)
 		}
-		switch mo {
-		case toTop:
-			m.tabScroll = 0
-		case toBottom:
-			m.tabScroll = bottom
-		default:
-			m.tabScroll = max(0, min(bottom, m.tabScroll+mo.step(page)))
-		}
+		m.tabScroll = mo.position(m.tabScroll, bottom, page)
 		if mo != noMotion && m.sessTab == "subagents" {
 			return m.previewBranch()
 		}
@@ -492,14 +466,7 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 	}
 	// The transcript counts scroll up from its end, so down is negative.
 	top := max(0, len(m.tailLines())-page)
-	switch mo {
-	case toTop:
-		m.scroll = top
-	case toBottom:
-		m.scroll = 0
-	default:
-		m.scroll = max(0, min(top, m.scroll-mo.step(page)))
-	}
+	m.scroll = mo.fromEnd(m.scroll, top, page)
 	if key == "f" {
 		m.follow = !m.follow
 	}
