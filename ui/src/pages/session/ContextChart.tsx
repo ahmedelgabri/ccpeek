@@ -16,6 +16,7 @@ import {
   SkeletonRows,
   useChartWidth,
 } from "../../ui";
+import { PositionSlider } from "./Navigation";
 import { EventList } from "../insights/events";
 
 const HEIGHT = 220;
@@ -288,15 +289,13 @@ function Chart({
               request {points.length}
             </text>
           </svg>
-          <input
-            type="range"
-            min={1}
-            max={points.length}
-            aria-label="Model request"
-            className="block accent-accent"
+          <PositionSlider
+            label="Model request"
+            index={index}
+            count={points.length}
+            detail={`${fmtTokens(current.promptTokens)} prompt tokens · message ${current.seq}`}
+            onSeek={select}
             style={{ marginLeft: PAD.left - 8, width: innerW + 16 }}
-            value={index + 1}
-            onChange={(e) => select(e.currentTarget.valueAsNumber - 1)}
           />
           {h && hover !== null && (
             <div

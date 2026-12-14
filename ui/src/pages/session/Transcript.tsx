@@ -33,6 +33,7 @@ import {
   useSlashFocus,
   useToggleSet,
 } from "../../ui";
+import { NextFailure, PositionSlider } from "./Navigation";
 import { CallLinks } from "./Trace";
 import { isCodeKind, ToolExpansion } from "./ToolExpansion";
 
@@ -424,11 +425,10 @@ export function Transcript({
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {chipsSettled && failures.length > 0 && (
-            <button
-              type="button"
-              className="rounded border border-warn/40 bg-warn/5 px-2 py-1 font-mono text-xs text-warn"
-              aria-label="Next failed call"
-              onClick={() =>
+            <NextFailure
+              count={failures.length}
+              label="Next failed call"
+              onJump={() =>
                 revealCall(
                   failures[
                     (failures.findIndex((t) => t.seq === lastFailure) + 1) %
@@ -436,9 +436,7 @@ export function Transcript({
                   ],
                 )
               }
-            >
-              {failures.length} failed · Next ↗
-            </button>
+            />
           )}
           <select
             aria-label="Message order"
@@ -1061,17 +1059,14 @@ function Scrubber({
   return (
     <div className="hidden w-6 shrink-0 xl:block">
       <div className="sticky top-16 flex h-[70vh] flex-col rounded border border-edge bg-surface-1 px-1 focus-within:outline-2 focus-within:outline-accent hover:border-edge-strong">
-        <input
-          type="range"
-          min={0}
-          max={last}
-          value={position}
-          aria-label="Transcript position"
-          aria-orientation="vertical"
-          aria-valuetext={`Message #${msgs[position]?.seq}, ${position + 1} of ${msgs.length} shown`}
+        <PositionSlider
+          vertical
+          index={position}
+          count={msgs.length}
+          label="Transcript position"
+          detail={`Message #${msgs[position]?.seq}`}
           title="Click or drag to jump through the displayed messages"
-          onChange={(e) => onJump(e.currentTarget.valueAsNumber)}
-          className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [writing-mode:vertical-lr]"
+          onSeek={onJump}
         />
         {buckets.map((b, i) => {
           const inView =

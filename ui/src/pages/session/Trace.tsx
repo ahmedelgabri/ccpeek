@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { ToolCallRow } from "../../api";
 import { callTarget } from "../../nav";
@@ -10,6 +10,7 @@ import {
   kindLabel,
   toolColor,
 } from "../../ui";
+import { NextFailure, PositionSlider } from "./Navigation";
 import { JumpButton, ToolExpansion } from "./ToolExpansion";
 
 // Some adapters omit timestamps. Use call order so a
@@ -147,6 +148,14 @@ export function Trace({
     setPlaying(false);
     setCursor(i);
   }
+  const togglePlay = useCallback(() => {
+    if (last) setCursor(0);
+    setPlaying((p) => !p);
+  }, [last]);
+  const changeSpeed = useCallback(
+    () => setSpeed((s) => (s === 4 ? 1 : s * 2)),
+    [],
+  );
   useEffect(() => {
     if (!replay || tools.length < 2) return undefined;
     function key(e: KeyboardEvent) {
@@ -162,8 +171,7 @@ export function Trace({
       switch (e.key) {
         case " ":
           if (e.target.closest("button,a")) return;
-          if (last) setCursor(0);
-          setPlaying((p) => !p);
+          togglePlay();
           break;
         case "ArrowRight":
         case "]":
@@ -177,7 +185,7 @@ export function Trace({
           select(0);
           break;
         case "+":
-          setSpeed((s) => (s === 4 ? 1 : s * 2));
+          changeSpeed();
           break;
         default:
           return;
@@ -186,7 +194,7 @@ export function Trace({
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [replay, index, last, tools.length]);
+  }, [replay, index, tools.length, togglePlay, changeSpeed]);
   const current = tools[index];
   if (!current)
     return (
@@ -260,16 +268,13 @@ export function Trace({
             </button>
           )}
           {failures && (
-            <button
-              type="button"
-              className="font-mono text-xs text-warn"
-              aria-label="Next failure"
-              onClick={() =>
+            <NextFailure
+              count={failures.length}
+              label="Next failure"
+              onJump={() =>
                 select(failures.find((i) => i > index) ?? failures[0])
               }
-            >
-              {failures.length} failed · Next ↗
-            </button>
+            />
           )}
           <div className="ml-auto flex items-center gap-1 text-xs text-accent sm:gap-3">
             {replay && (
@@ -294,7 +299,7 @@ export function Trace({
             </button>
             <button
               type="button"
-              onClick={() => setSpeed(speed === 4 ? 1 : speed * 2)}
+              onClick={changeSpeed}
               className="rounded-control bg-surface-2 px-2 py-1 font-mono text-ink"
               aria-label="Playback speed"
             >
@@ -390,10 +395,7 @@ export function Trace({
                   : "w-24 rounded-control bg-accent py-2 text-xs font-semibold text-surface transition-opacity hover:opacity-90 disabled:bg-surface-2 disabled:text-ink-faint"
               }
               disabled={tools.length < 2}
-              onClick={() => {
-                if (last) setCursor(0);
-                setPlaying(!playing);
-              }}
+              onClick={togglePlay}
             >
               {playing
                 ? "Pause"
@@ -406,20 +408,17 @@ export function Trace({
                     : "Play calls"}
             </button>
             <div className="relative flex min-w-0 flex-1 flex-col">
-              <input
-                type="range"
-                aria-label={replay ? "Replay event" : "Tool call"}
-                aria-valuetext={`${index + 1} of ${tools.length} · ${current.name} · message ${current.messageSeq}`}
-                min={1}
-                max={tools.length}
-                value={index + 1}
-                onChange={(e) => select(e.currentTarget.valueAsNumber - 1)}
+              <PositionSlider
+                label={replay ? "Replay event" : "Tool call"}
+                index={index}
+                count={tools.length}
+                detail={`${current.name} · message ${current.messageSeq}`}
+                onSeek={select}
                 style={{
                   marginInline: history
                     ? 0
                     : `max(0px, calc(${50 / tools.length}% - 8px))`,
                 }}
-                className="min-w-0 cursor-pointer accent-accent"
               />
               {replay && !showTracks && (
                 <svg

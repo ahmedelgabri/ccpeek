@@ -88,6 +88,11 @@ test.describe("transcript deep-link paging", () => {
     await rail.click();
     await expect(page.locator("#seq-500")).toBeInViewport();
     await rail.press("Home");
+    await expect(rail).toHaveValue("1");
+    await expect(rail).toHaveAttribute(
+      "aria-valuetext",
+      /^1 of .* · Message #0/,
+    );
     await expect(page.locator("#seq-0")).toBeInViewport();
   });
 

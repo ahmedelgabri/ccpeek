@@ -208,6 +208,10 @@ test("chronological edits and request samples link to their source messages", as
   ).toBeVisible();
   const request = page.getByRole("slider", { name: "Model request" });
   await request.press("Home");
+  await expect(request).toHaveAttribute(
+    "aria-valuetext",
+    /^1 of 3 · 9.6k prompt tokens/,
+  );
   await page
     .getByRole("button", { name: "Open request in transcript" })
     .click();
