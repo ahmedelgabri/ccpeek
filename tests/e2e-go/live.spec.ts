@@ -46,6 +46,47 @@ async function waitReady(origin: string, server: ChildProcess) {
   throw new Error("live server never became ready");
 }
 
+test("Scan keeps the selected finding beside a long page of results", async ({
+  page,
+}) => {
+  await withArchive(
+    async (origin) => {
+      await page.setViewportSize({ width: 1366, height: 840 });
+      await page.goto(origin + "/scan");
+      const review = page.getByRole("region", { name: "Review findings" });
+      const findings = review.getByRole("button", { name: /message · active/ });
+      await expect(findings).toHaveCount(30);
+      await findings.nth(18).click();
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+      await expect(review.getByText("Redacted · 19 / 30")).toBeInViewport();
+      await expect(
+        review.getByRole("button", { name: "Ignore finding" }),
+      ).toBeInViewport();
+    },
+    (fixtures) => {
+      const messages = Array.from({ length: 30 }, (_, i) =>
+        JSON.stringify({
+          type: "user",
+          sessionId: SESSION,
+          uuid: "scan-" + i,
+          timestamp: "2026-07-14T09:00:00Z",
+          message: {
+            role: "user",
+            content:
+              "fixture: ghp_" +
+              "abcdefgh123456789".repeat(2) +
+              String(i).padStart(2, "0"),
+          },
+        }),
+      );
+      appendFileSync(
+        join(fixtures, "projects/test-project", SESSION + ".jsonl"),
+        "\n" + messages.join("\n") + "\n",
+      );
+    },
+  );
+});
+
 async function withArchive(
   use: (origin: string, sessionFile: string) => Promise<void>,
   prepare?: (fixtures: string) => void,

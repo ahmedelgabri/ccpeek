@@ -246,6 +246,14 @@ test("Projects opens Compare with a selected session and timed activity", async 
   await compare.click();
   await expect(page).toHaveURL(/compare\?a=claude-code.*11111111/);
 });
+test("Scan separates scan completion from last index warnings", async ({
+  page,
+}) => {
+  await page.goto("/scan");
+  await expect(page.getByText(/Last completed scan/)).toBeVisible();
+  await expect(page.getByText(/Latest index run/)).toBeVisible();
+});
+
 test("overview links to activity, usage separates pricing sources and comparison links to traces", async ({
   page,
 }) => {

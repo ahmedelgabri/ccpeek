@@ -17,6 +17,7 @@ import {
   LoadError,
   Loading,
   PageHeader,
+  PageSplit,
   Panel,
   Segmented,
   SkeletonRows,
@@ -145,6 +146,24 @@ export function ScanPage() {
         />
       </PageHeader>
 
+      {coverage.data && (
+        <div className="mb-2 flex flex-wrap gap-x-5 gap-y-1 rounded-md border border-edge bg-surface-1 px-3 py-2 text-sm">
+          <span>
+            Last completed scan ·{" "}
+            {coverage.data.scan.completedAt
+              ? fullWhen(coverage.data.scan.completedAt)
+              : "Not recorded"}
+          </span>
+          {coverage.data.lastRun && (
+            <span className="text-ink-dim">
+              Latest index run · {coverage.data.lastRun.status} ·{" "}
+              {coverage.data.lastRun.parseFailures} parse failures ·{" "}
+              {coverage.data.lastRun.truncations} truncations ·{" "}
+              {coverage.data.lastRun.warnings} warnings
+            </span>
+          )}
+        </div>
+      )}
       <p className="mb-4 text-sm text-ink-dim">
         {coverage.data?.scan.pending && (
           <>
@@ -208,7 +227,7 @@ export function ScanPage() {
             <p className="text-ink-dim">
               <span className="text-ok">No active findings.</span>{" "}
               {ignored === 0
-                ? "Nothing in your agent history matched a secret pattern."
+                ? "No matches in the scanned content."
                 : showIgnored
                   ? `${fmtCount(ignored)} ignored.`
                   : `${fmtCount(ignored)} ignored — switch to “all” to review what was dismissed.`}{" "}
@@ -269,25 +288,40 @@ function ScanReview({
   const f = rows[index];
   if (!f) return null;
   return (
-    <section aria-label="Review findings" className="trace-split mb-4">
-      <div className="trace-list">
-        {rows.map((row) => (
-          <button
-            type="button"
-            className="trace-row"
-            key={row.id}
-            aria-pressed={f === row}
-            onClick={() => select(row.id)}
-          >
-            <span className="trace-meta">
-              {row.ruleId} · {row.ignored ? "ignored" : "active"}
-            </span>
-            <span className="block truncate font-mono">
-              {row.matchRedacted}
-            </span>
-          </button>
-        ))}
-      </div>
+    <PageSplit
+      label="Review findings"
+      list={
+        <>
+          <h2 className="microlabel p-3">Findings by rule</h2>
+          {groups
+            .filter((g) => g.items.length > 0)
+            .map((g) => (
+              <div key={g.items[0].ruleId}>
+                <h3 className="flex items-center justify-between p-3 font-mono text-warn text-meta bg-surface-1">
+                  {g.items[0].ruleId}
+                  <span>{fmtCount(g.items.length)}</span>
+                </h3>
+                {g.items.map((row) => (
+                  <button
+                    type="button"
+                    className="trace-row"
+                    key={row.id}
+                    aria-pressed={f === row}
+                    onClick={() => select(row.id)}
+                  >
+                    <span className="trace-meta">
+                      {row.entityType} · {row.ignored ? "ignored" : "active"}
+                    </span>
+                    <span className="block truncate font-mono">
+                      {row.matchRedacted}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+        </>
+      }
+    >
       <div className="trace-inspector">
         <div className="microlabel">
           Redacted · {index + 1} / {rows.length}
@@ -297,7 +331,10 @@ function ScanReview({
         <code className="block rounded border border-edge bg-surface-2 px-3 py-2 text-warn">
           {f.matchRedacted}
         </code>
-        <FindingLocation finding={f} />
+        <div className="grid gap-2 border-y border-edge py-3">
+          <span className="microlabel">Source · {f.entityType}</span>
+          <FindingLocation finding={f} />
+        </div>
         <div className="flex items-center justify-between">
           <span className="trace-meta">{fullWhen(f.scannedAt)}</span>
           <GhostButton
@@ -308,7 +345,7 @@ function ScanReview({
           </GhostButton>
         </div>
       </div>
-    </section>
+    </PageSplit>
   );
 }
 
