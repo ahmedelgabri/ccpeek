@@ -29,11 +29,12 @@ type AgentStat struct {
 
 // DayActivity is one day of the activity heatmap.
 type DayActivity struct {
-	Day            string  `json:"day"`
-	Sessions       int     `json:"sessions"`
-	CostUSD        float64 `json:"costUSD"`
-	CostUSDExact   string  `json:"costUSDExact"`
-	UnpricedTokens int64   `json:"unpricedTokens,omitempty"`
+	UpdatedSessions int     `json:"updatedSessions"`
+	Day             string  `json:"day"`
+	Sessions        int     `json:"sessions"`
+	CostUSD         float64 `json:"costUSD"`
+	CostUSDExact    string  `json:"costUSDExact"`
+	UnpricedTokens  int64   `json:"unpricedTokens,omitempty"`
 }
 
 // WorkspaceStat is one workspace facet row of the overview.
@@ -100,6 +101,7 @@ type KindCount struct {
 // dashboard renders (per-agent, per-day activity, workspaces, recent
 // file edits).
 type Stats struct {
+	Projects       int     `json:"projects"`
 	Sessions       int     `json:"sessions"`
 	Messages       int     `json:"messages"`
 	ToolCalls      int     `json:"toolCalls"`
@@ -140,12 +142,14 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	// a count answering a different question than the list beneath it.
 	err := rdb.QueryRowContext(ctx, `
 		SELECT (SELECT COUNT(*) FROM sessions),
+		       (SELECT COUNT(*) FROM workspaces w WHERE w.canonical_path <> ''
+		        AND EXISTS (SELECT 1 FROM session_workspaces sw WHERE sw.workspace_id = w.id)),
 		       (SELECT COUNT(*) FROM messages),
 		       (SELECT COUNT(*) FROM tool_calls),
 		       (SELECT COUNT(*) FROM tool_calls INDEXED BY `+db.IdxToolCallsShellCmd+` WHERE kind = 'shell' AND command <> ''),
 		       (SELECT COUNT(*) FROM artifacts),
 		       (SELECT COUNT(*) FROM scan_findings f WHERE NOT `+db.ScanIgnoredSQL("f")+`)`).
-		Scan(&st.Sessions, &st.Messages, &st.ToolCalls, &st.Commands,
+		Scan(&st.Sessions, &st.Projects, &st.Messages, &st.ToolCalls, &st.Commands,
 			&st.Artifacts, &st.ScanFindings)
 	if err != nil {
 		return nil, fmt.Errorf("overview counts: %w", err)
@@ -210,31 +214,30 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	}
 	rows.Close()
 
-	// Activity: sessions active per day + that day's cost. 371 days
-	// covers the UI's 52-week grid plus the partial week at each end.
+	// Keep sparse UTC days across the archive. Calendar links filter by
+	// modified_at, while a session can contribute usage on multiple days.
 	// Union session modified_at days with rollup_usage_daily days so Day 1
 	// spend of a multi-day session is never dropped when no other session
 	// ended on Day 1.
 	rows, err = rdb.QueryContext(ctx, fmt.Sprintf(`
-		WITH cutoff(d) AS (SELECT date('now', '-371 days')),
-		sess_days AS (
+		WITH sess_days AS (
 			SELECT substr(modified_at, 1, 10) AS day, COUNT(*) AS n
-			FROM sessions, cutoff
-			WHERE modified_at >= cutoff.d
+			FROM sessions
+			WHERE modified_at <> ''
 			GROUP BY 1
 		),
 		rollup_days AS (
 			SELECT r.day,
 			       SUM(r.%s) AS cost,
 			       SUM(%s) AS unpriced
-			FROM rollup_usage_daily r, cutoff
-			WHERE r.day >= cutoff.d
+			FROM rollup_usage_daily r
+			WHERE r.day <> ''
 			GROUP BY r.day
 		),
 		usage_sess AS (
 			SELECT day, COUNT(DISTINCT session_id) AS n
-			FROM rollup_session_days, cutoff
-			WHERE day >= cutoff.d
+			FROM rollup_session_days
+			WHERE day <> ''
 			GROUP BY day
 		),
 		all_days AS (
@@ -242,7 +245,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 			UNION
 			SELECT day FROM rollup_days
 		)
-		SELECT d.day,
+		SELECT d.day, COALESCE(sd.n, 0),
 		       MAX(COALESCE(sd.n, 0), COALESCE(us.n, 0)),
 		       COALESCE(rd.cost, 0),
 		       COALESCE(rd.unpriced, 0)
@@ -258,7 +261,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	for rows.Next() {
 		var d DayActivity
 		var amount pricing.Amount
-		if err := rows.Scan(&d.Day, &d.Sessions, &amount,
+		if err := rows.Scan(&d.Day, &d.UpdatedSessions, &d.Sessions, &amount,
 			&d.UnpricedTokens); err != nil {
 			return nil, err
 		}

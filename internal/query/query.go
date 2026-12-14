@@ -201,6 +201,7 @@ type SessionsFilter struct {
 	Model   string // sessions with ≥1 message on this model
 	Since   string // inclusive YYYY-MM-DD on modified_at
 	Until   string // INCLUSIVE YYYY-MM-DD upper bound on modified_at
+	During  string // UTC message hour, day or inclusive date range
 	Query   string // substring on title
 	// Subagents includes subagent sessions, which are otherwise hidden: a
 	// parent can spawn dozens, and they read as noise beside the
@@ -251,6 +252,14 @@ func (s *Service) Sessions(ctx context.Context, f SessionsFilter) ([]SessionSumm
 	if f.Until != "" {
 		where = append(where, `se.modified_at < ?`)
 		args = append(args, exclusiveUntil(f.Until))
+	}
+	if f.During != "" {
+		from, to, err := messageWindow(f.During)
+		if err != nil {
+			return nil, err
+		}
+		where = append(where, `se.id IN (SELECT session_id FROM messages WHERE created_at>=? AND created_at<?)`)
+		args = append(args, from, to)
 	}
 	if f.Query != "" {
 		// Escaped like every other LIKE filter in this package: a "%" or

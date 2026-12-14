@@ -159,6 +159,7 @@ func Registry() []Op {
 				{Name: "model", Type: "string", Desc: "Filter to sessions that used a model"},
 				sinceParam, untilParam,
 				{Name: "query", Type: "string", Desc: "Substring filter on session title", CLIFlag: "title"},
+				{Name: "during", Type: "string", Desc: "Sessions with messages during a UTC hour (YYYY-MM-DDTHH), day or inclusive range (YYYY-MM-DD..YYYY-MM-DD)"},
 				{Name: "activity", Type: "boolean", Desc: "Include the last 20 tool kinds per session in call order"},
 				{Name: "subagents", Type: "boolean", Desc: "Include subagent sessions (hidden by default; a parent's `session` lists its own)"},
 				limitParam("Maximum results", query.SessionsLimit),
@@ -170,8 +171,8 @@ func Registry() []Op {
 					Model: a.Str["model"], Since: a.Str["since"],
 					Until: a.Str["until"], Query: a.Str["query"],
 					Subagents: a.Bool["subagents"],
-					Activity:  a.Bool["activity"],
-					Limit:     a.Int["limit"], Offset: a.Int["offset"],
+					Activity:  a.Bool["activity"], During: a.Str["during"],
+					Limit: a.Int["limit"], Offset: a.Int["offset"],
 				})
 				return out, len(out) == 0, err
 			},
@@ -304,6 +305,13 @@ func Registry() []Op {
 			Run: func(ctx context.Context, svc *query.Service, _ Args) (any, bool, error) {
 				out, err := svc.Projects(ctx)
 				return out, len(out) == 0, err
+			},
+		},
+		{
+			Name: "hourly", Desc: "Messages per UTC hour, totals and recently updated sessions for seven days ending on until (default: latest message date).", Params: []Param{untilParam},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				out, err := svc.Hourly(ctx, a.Str["until"])
+				return out, false, err
 			},
 		},
 		{

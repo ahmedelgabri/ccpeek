@@ -213,7 +213,20 @@ export interface KindCount {
   count: number;
 }
 
+export interface ActivityWeek {
+  since: string;
+  until: string;
+  hours: number[][];
+  sessions: number;
+  projects: number;
+  tokens: number;
+  costUSD: number;
+  unpricedTokens: number;
+  recent: SessionSummary[] | null;
+}
+
 export interface Stats {
+  projects: number;
   sessions: number;
   messages: number;
   toolCalls: number;

@@ -121,6 +121,51 @@ func TestSessionsList(t *testing.T) {
 	}
 }
 
+func TestOverviewArchiveYears(t *testing.T) {
+	ctx := context.Background()
+	store, table := newStore(t)
+	seedUsage(t, store, []usageSeed{
+		{"first", "model-a", "2016-02-29T12:00:00Z"},
+		{"later", "model-b", "2020-12-31T23:59:00Z"},
+	})
+	if err := store.RegenerateWorkspaces(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RegenerateRollups(ctx, table); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := New(store, table).Stats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Projects != 1 || len(stats.Activity) != 2 || stats.Activity[0].UpdatedSessions != 1 || stats.Activity[0].Day != "2016-02-29" || stats.Activity[1].Day != "2020-12-31" {
+		t.Fatalf("missing archive history: %+v", stats.Activity)
+	}
+}
+
+func TestHourlyActivity(t *testing.T) {
+	ctx := context.Background()
+	s := fixtureService(t, claude.Slug)
+	week, err := s.Hourly(ctx, "2026-07-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The resumed session copies two entries from July 1 but ends on July 2.
+	// Both timelines have messages in the hour; usage still counts only once.
+	if week.Since != "2026-06-25" || week.Sessions != 2 || week.Projects != 1 || week.Hours[6][10] != 9 || len(week.Recent) != 2 || !strings.HasPrefix(week.Recent[0].ModifiedAt, "2026-07-02") || week.Tokens != 7843 || week.CostUSD <= 0 {
+		t.Fatalf("wrong week: %+v", week)
+	}
+	for during, want := range map[string]int{"2026-07-01T10": 2, "2026-07-01T11": 0, "2026-07-01": 2, "2026-07-01..2026-07-03": 3} {
+		rows, err := s.Sessions(ctx, SessionsFilter{During: during})
+		if err != nil || len(rows) != want {
+			t.Errorf("%s: %d rows, %v", during, len(rows), err)
+		}
+	}
+	if _, err := s.Sessions(ctx, SessionsFilter{During: "2026-07-01T26"}); !errors.Is(err, ErrBadRequest) {
+		t.Fatal(err)
+	}
+}
+
 func TestRecentToolActivity(t *testing.T) {
 	ctx := context.Background()
 	store, table := newStore(t)

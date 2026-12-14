@@ -84,6 +84,7 @@ func Routes() []Route {
 		{"GET /api/v1/artifacts/{agent}/{kind}/{name}/raw", "", "transport", nil},                   // raw bytes + CSP sandbox
 		{"GET /api/v1/sessions/{agent}/{id}/transcript/{seq}/images/{index}", "", "transport", nil}, // image bytes
 		{"GET /api/v1/stats", "stats", "op", nil},
+		{"GET /api/v1/hourly", "hourly", "op", nil},
 		{"GET /api/v1/projects", "projects", "op", nil},
 		{"GET /api/v1/archive-status", "archive-status", "op", nil},
 		{"GET /api/v1/feed", "feed", "op", nil},
@@ -153,6 +154,7 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 		"GET /api/v1/ready":                            h.readiness,
 		"GET /api/v1/projects":                         h.projects,
 		"GET /api/v1/stats":                            h.stats,
+		"GET /api/v1/hourly":                           h.hourly,
 		"GET /api/v1/archive-status":                   h.archiveStatus,
 		"GET /api/v1/feed":                             h.feed,
 		"GET /api/v1/sessions":                         h.sessions,
@@ -398,6 +400,7 @@ func (h *handlers) sessions(w http.ResponseWriter, r *http.Request) {
 		Query:     p.Str("query"),
 		Subagents: p.Bool("subagents"),
 		Activity:  p.Bool("activity"),
+		During:    p.Str("during"),
 		Limit:     p.Int("limit"),
 		Offset:    p.Int("offset"),
 	}
@@ -529,6 +532,21 @@ func (h *handlers) projects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+func (h *handlers) hourly(w http.ResponseWriter, r *http.Request) {
+	p := newParams(r)
+	until := p.Str("until")
+	if err := p.Err(); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	week, err := h.svc.Hourly(r.Context(), until)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, week)
 }
 
 func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
