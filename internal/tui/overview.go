@@ -168,7 +168,7 @@ func (m Model) overviewRecent(width int) string {
 		}
 		strip := ""
 		if inner >= 58 && len(s.RecentTools) > 0 {
-			strip = activityStrip(s.RecentTools) + "  "
+			strip = activityStrip(s) + "  "
 		}
 		rows = append(rows, ui.AgentDot(s.Agent)+" "+ui.Fit(title, inner-3-ui.Width(cost)-ui.Width(strip))+" "+strip+ui.Ink(cost))
 		meta := fmt.Sprintf("%s · %s tok", ui.Plural(s.Messages, "msg"), ui.Tokens(tokens(s.Tokens)))

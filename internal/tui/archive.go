@@ -8,27 +8,42 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
-	"github.com/ahmedelgabri/ccpeek/internal/tui/theme"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
 type archiveState struct {
-	projects            []query.Project
-	live                []query.SessionSummary
 	hits                []query.SearchHit
+	result              query.FindResults
+	project             string
+	editingProject      bool
 	query, scope, agent string
 	list                cursorList
 	preview             []string
-	selected            sessionRef
 	request             *previewRequest
 }
 
-type projectsMsg []query.Project
-type monitorMsg []query.SessionSummary
 type hitsMsg struct {
-	query, scope, agent string
-	hits                []query.SearchHit
+	text, project, agent string
+	result               query.FindResults
 }
+
+var findScopes = []string{"", "message", "command", "file", "artifact"}
+
+func (m Model) filterHits() (Model, tea.Cmd) {
+	a := &m.archive
+	a.hits = nil
+	for _, h := range a.result.Hits {
+		scope := h.DocType
+		if h.Artifact != "" {
+			scope = "artifact"
+		}
+		if a.scope == "" || a.scope == scope {
+			a.hits = append(a.hits, h)
+		}
+	}
+	return m.selectArchive(noMotion)
+}
+
 type previewRequest struct {
 	page  view
 	index int
@@ -41,101 +56,70 @@ type previewMsg struct {
 func (m Model) loadArchive() tea.Cmd {
 	a := m.archive
 	return func() tea.Msg {
-		switch m.view {
-		case viewProjects:
-			data, err := m.svc.Projects(m.ctx)
-			if err != nil {
-				return errMsg{err}
-			}
-			return projectsMsg(data)
-		case viewLive:
-			data, err := m.svc.Sessions(m.ctx, query.SessionsFilter{Limit: 40, Activity: true, Subagents: true})
-			if err != nil {
-				return errMsg{err}
-			}
-			return monitorMsg(data)
-		default:
-			hits, err := m.svc.Search(m.ctx, a.query, query.SearchFilter{Limit: 100, Agent: a.agent, Scope: a.scope})
-			if err != nil {
-				return errMsg{err}
-			}
-			return hitsMsg{a.query, a.scope, a.agent, hits}
+		hits, err := m.svc.Find(m.ctx, a.query, query.SearchFilter{Agent: a.agent, Project: a.project})
+		if err != nil {
+			return errMsg{err}
 		}
+		return hitsMsg{a.query, a.project, a.agent, hits}
 	}
 }
 
-func (m Model) archiveCount() int {
-	switch m.view {
-	case viewProjects:
-		return len(m.archive.projects)
-	case viewLive:
-		return len(m.archive.live)
-	default:
-		return len(m.archive.hits)
+func markedSnippet(s string) string {
+	var b strings.Builder
+	for {
+		before, rest, found := strings.Cut(s, query.SnippetOpen)
+		b.WriteString(ui.Sanitize(before))
+		if !found {
+			break
+		}
+		match, tail, _ := strings.Cut(rest, query.SnippetClose)
+		b.WriteString(ui.Fg("accent").Bold(true).Render(ui.Sanitize(match)))
+		s = tail
 	}
+	return b.String()
 }
 
 func (m Model) selectArchive(mo motion) (Model, tea.Cmd) {
 	a := &m.archive
-	a.list.move(mo, m.archiveCount(), m.archivePage())
+	a.list.move(mo, len(a.hits), m.archivePage())
 	i := a.list.cursor
 	a.preview = nil
 	a.request = nil
-	if m.archiveCount() == 0 {
+	if len(a.hits) == 0 {
 		return m, nil
 	}
 	req := &previewRequest{m.view, i}
 	a.request = req
 	return m, func() tea.Msg {
 		var lines []string
-		switch m.view {
-		case viewProjects:
-			p := a.projects[i]
-			cost := "No usage recorded"
-			if u := p.Usage; u != nil {
-				cost = ui.Tokens(tokens(u.Tokens)) + " tokens  " + ui.Cost(u.CostUSD, u.HasUnpriced)
-			}
-			lines = append(lines, ui.Ink(ui.ShortPath(p.Path)), ui.Dim(ui.Plural(p.Sessions, "session")+"  "+cost), "", ui.Faint("LATEST SESSIONS"))
-			rows, err := m.svc.Sessions(m.ctx, query.SessionsFilter{Project: p.Path, Subagents: true, Limit: 12})
+		h := a.hits[i]
+		lines = append(lines, ui.Ink(ui.OneLine(h.Title)), ui.Dim(ui.OneLine(h.Artifact)), "", markedSnippet(h.Snippet))
+		if h.SessionID != "" {
+			msgs, err := m.svc.Transcript(m.ctx, h.Agent, h.SessionID, query.TranscriptOptions{FromSeq: max(0, h.Seq-12), Limit: min(13, h.Seq+1)})
 			if err != nil {
 				return errMsg{err}
 			}
-			for _, s := range rows {
-				lines = append(lines, ui.AgentChip(s.Agent)+" "+ui.OneLine(s.Title))
+			var prompt string
+			for _, msg := range msgs {
+				if msg.Seq == h.Seq {
+					lines = append(lines, "", ui.Faint(fmt.Sprintf("%s · MESSAGE #%d", h.Agent, h.Seq)), ui.Truncate(ui.OneLine(msg.Text), 480))
+				}
+				if msg.Seq < h.Seq && msg.Role == "user" && msg.Kind == "message" && msg.Text != "" {
+					prompt = msg.Text
+				}
 			}
-		case viewLive:
-			s := a.live[i]
-			lines = append(lines, ui.Ink(ui.OneLine(s.Title)), ui.Dim(ui.ShortPath(s.CWD)), activityStrip(s.RecentTools))
-			msgs, err := m.svc.Transcript(m.ctx, s.Agent, s.ID, query.TranscriptOptions{FromSeq: max(0, s.Messages-1), Limit: 1})
-			if err != nil {
-				return errMsg{err}
+			if prompt != "" {
+				lines = append(lines, "", ui.Faint("Previous prompt"), ui.Truncate(ui.OneLine(prompt), 240))
 			}
-			if len(msgs) > 0 {
-				msg := msgs[0]
-				lines = append(lines, ui.Faint(fmt.Sprintf("LATEST MESSAGE · %s · #%d", ui.OneLine(msg.Role), msg.Seq)), ui.Truncate(ui.OneLine(msg.Text), 160), "")
-			}
-			lines = append(lines, ui.Faint("RECENT CALLS"))
-			rows, err := m.svc.SessionTools(m.ctx, s.Agent, s.ID, query.ToolsFilter{Limit: 5, Offset: max(0, s.ToolCalls-5)})
-			if err != nil {
-				return errMsg{err}
-			}
-			if len(rows) == 0 {
-				lines = append(lines, "No tool calls recorded.")
-			}
-			for j := len(rows) - 1; j >= 0; j-- {
-				t := rows[j]
-				lines = append(lines, ui.Fg(theme.Tool(t.Kind)).Render(ui.OneLine(t.Name))+" "+statusText(t.Status), "  "+ui.OneLine(t.Detail))
-			}
-		case viewFind:
-			h := a.hits[i]
-			lines = append(lines, ui.Ink(ui.OneLine(h.Title)), ui.Dim(ui.OneLine(h.Artifact)), "", ui.OneLine(h.Snippet))
-			if h.SessionID != "" {
-				msgs, err := m.svc.Transcript(m.ctx, h.Agent, h.SessionID, query.TranscriptOptions{FromSeq: h.Seq, Limit: 1})
+			if h.ToolSeq != nil {
+				lines = append(lines, "", ui.Fg("accent").Render("t  Open in Trace"))
+				d, err := m.svc.SessionToolDetail(m.ctx, h.Agent, h.SessionID, *h.ToolSeq)
 				if err != nil {
 					return errMsg{err}
 				}
-				if len(msgs) > 0 && msgs[0].Seq == h.Seq {
-					lines = append(lines, "", ui.Faint(fmt.Sprintf("%s · MESSAGE #%d", h.Agent, h.Seq)), ui.Truncate(ui.OneLine(msgs[0].Text), 480))
+				lines = append(lines, ui.ChangeLines(d.Old, d.New, max(1, m.bodyWidth()/2-2), 8)...)
+				if d.ResultExcerpt != "" {
+					lines = append(lines, ui.Faint("Result"), ui.Truncate(ui.OneLine(d.ResultExcerpt), 240))
 				}
 			}
 		}
@@ -145,62 +129,46 @@ func (m Model) selectArchive(mo motion) (Model, tea.Cmd) {
 
 func (m Model) keyArchive(key string, mo motion) (Model, tea.Cmd) {
 	a := &m.archive
-	if m.view == viewFind {
-		switch key {
-		case "/":
-			m.input = textInput{active: true, value: a.query}
-			return m, nil
-		case "a", "h", "l":
-			if key == "a" {
-				a.agent = cycle(m.agentNames(), a.agent)
-			} else {
-				a.scope = stepIn([]string{"", "message", "command", "file", "artifact"}, a.scope, key == "l")
-			}
-			a.list = cursorList{}
-			return m, m.loadArchive()
+	switch key {
+	case "/", "p":
+		a.editingProject = key == "p"
+		m.input = textInput{active: true, value: a.query}
+		if a.editingProject {
+			m.input.value = a.project
 		}
-	}
-	if m.view == viewLive && key == "f" {
-		a.selected = sessionRef{}
-		return m.selectArchive(toTop)
+		return m, nil
+	case "a", "h", "l":
+		if key == "a" {
+			a.agent = cycle(m.agentNames(), a.agent)
+		} else {
+			a.scope = stepIn(findScopes, a.scope, key == "l")
+			a.list = cursorList{}
+			return m.filterHits()
+		}
+		a.list = cursorList{}
+		return m, m.loadArchive()
 	}
 	if key == "esc" {
 		return m.enterPage(viewOverview)
 	}
 	if mo != noMotion {
-		if m.view == viewLive && len(a.live) > 0 {
-			next, cmd := m.selectArchive(mo)
-			s := next.archive.live[next.archive.list.cursor]
-			next.archive.selected = sessionRef{s.Agent, s.ID}
-			return next, cmd
-		}
 		return m.selectArchive(mo)
 	}
-	if key == "t" && m.view == viewLive && len(a.live) > 0 {
-		s := a.live[a.list.cursor]
-		return m.openTrace(sessionRef{s.Agent, s.ID})
+	if key == "t" && a.list.cursor < len(a.hits) {
+		h := a.hits[a.list.cursor]
+		if h.ToolSeq != nil {
+			return m.openCall(sessionRef{h.Agent, h.SessionID}, *h.ToolSeq)
+		}
 	}
-	if key != "enter" || m.archiveCount() == 0 {
+	if key != "enter" || len(a.hits) == 0 {
 		return m, nil
 	}
-	i := a.list.cursor
-	switch m.view {
-	case viewProjects:
-		m.sessFilter = sessionFilter{project: a.projects[i].Path, subagents: true}
-		m.view = viewSessions
-		cmd := m.refilter()
-		return m, cmd
-	case viewLive:
-		s := a.live[i]
-		return m.openSession(sessionRef{s.Agent, s.ID})
-	case viewFind:
-		h := a.hits[i]
-		if h.SessionID != "" {
-			return m.openAt(sessionRef{h.Agent, h.SessionID}, &h.Seq)
-		}
-		if h.Artifact != "" {
-			return m.openArtifact(query.ArtifactSummary{Agent: h.Agent, Kind: h.DocType, Name: h.Artifact})
-		}
+	h := a.hits[a.list.cursor]
+	if h.SessionID != "" {
+		return m.openAt(sessionRef{h.Agent, h.SessionID}, &h.Seq)
+	}
+	if h.Artifact != "" {
+		return m.openArtifact(query.ArtifactSummary{Agent: h.Agent, Kind: h.DocType, Name: h.Artifact})
 	}
 	return m, nil
 }
@@ -227,36 +195,37 @@ func (m Model) viewArchive(width int) string {
 		w = width / 2
 	}
 	var rows [][]string
-	heading, meta := "Projects", "Latest activity · includes subagents"
-	switch m.view {
-	case viewProjects:
-		for _, p := range a.projects {
-			rows = append(rows, []string{ui.Fit(ui.ShortPath(p.Path), w-10) + ui.Dim(ui.Fit(fmt.Sprintf(" %d", p.Sessions), 9))})
-		}
-	case viewLive:
-		heading, meta = "Live monitor", "Recent indexed activity · following newest"
-		if a.selected.id != "" {
-			meta = "Following selected session"
-		}
-		for _, s := range a.live {
-			label := ui.Faint(localTime(s.ModifiedAt)) + " " + ui.AgentChip(s.Agent) + " " + ui.OneLine(s.Title)
-			rows = append(rows, []string{ui.Fit(label, w-1)})
-		}
-	case viewFind:
-		heading = "Search archive"
-		q := a.query
-		if m.input.active {
+	q, project := a.query, a.project
+	if m.input.active {
+		if a.editingProject {
+			project = m.input.value + "▏"
+		} else {
 			q = m.input.value + "▏"
 		}
-		meta = strings.Join(nonEmpty("text", a.agent, a.scope, "/ "+ui.Sanitize(q)), "  ·  ")
-		for _, hit := range a.hits {
-			label := ui.AgentDot(hit.Agent) + " " + ui.Faint(ui.Fit(ui.OneLine(hit.DocType), 10)) + " " + ui.OneLine(hit.Snippet)
-			rows = append(rows, []string{ui.Fit(label, w-1)})
+	}
+	meta := strings.Join(nonEmpty("/ "+ui.OneLine(q), a.agent, "project: "+ui.OneLine(project)), "  ·  ")
+	var scopes []string
+	total := 0
+	for _, n := range a.result.Counts {
+		total += n
+	}
+	for _, scope := range findScopes {
+		label := scope + " " + ui.Count(a.result.Counts[scope])
+		if scope == "" {
+			label = "all " + ui.Count(total)
 		}
+		if a.scope == scope {
+			label = ui.Fg("accent").Render("▸ " + label)
+		}
+		scopes = append(scopes, label)
+	}
+	for _, hit := range a.hits {
+		label := ui.AgentDot(hit.Agent) + " " + ui.Faint(ui.Fit(ui.OneLine(hit.DocType), 10)) + " " + markedSnippet(hit.Snippet)
+		rows = append(rows, []string{ui.Fit(label, w-1)})
 	}
 	visible := a.list.window(rows, m.archivePage())
 	if len(rows) == 0 {
 		visible = []string{ui.Faint("No results.")}
 	}
-	return ui.PageHeader(heading, ui.Count(len(rows)), width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n\n" + splitPreview(width, visible, a.preview)
+	return ui.PageHeader("Search archive", ui.Count(len(rows)), width) + "\n" + ui.Fit(ui.Dim(meta), width) + "\n" + ui.Fit(strings.Join(scopes, "   "), width) + "\n" + splitPreview(width, visible, a.preview)
 }

@@ -149,7 +149,7 @@ func (s *session) next(t *testing.T) {
 func TestSessionsViewListsTheArchive(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "2")
 	view := m.View()
-	if !strings.Contains(view, "Sessions") || !strings.Contains(view, "claude-code") {
+	if !strings.Contains(view, "Projects") || !strings.Contains(view, "All projects") || !strings.Contains(view, "claude-code") {
 		t.Fatalf("sessions view:\n%s", view)
 	}
 	if len(m.sessions) == 0 {
@@ -311,6 +311,19 @@ func typeKeys(t *testing.T, m Model, text string) Model {
 		m = drive(t, next.(Model), cmd)
 	}
 	return m
+}
+
+func TestSessionUsageStaysWithTheTitle(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	s := m.sessions[0]
+	s.Title, s.Messages, s.ToolCalls = "Login", 32, 5
+	s.Tokens, s.CostUSD, s.UnpricedTokens = query.TokenTotals{Input: 12200}, 0.45, 0
+	for _, width := range []int{58, 88, 130} {
+		rows := m.sessionRow(s, true, false, width)
+		if len(rows) != 2 || !strings.Contains(rows[0], "32 messages") || !strings.Contains(rows[1], "12.2k tok") || !strings.Contains(rows[1], "$0.45") {
+			t.Fatalf("width %d: usage not grouped: %q", width, rows)
+		}
+	}
 }
 
 func TestSessionsPageFiltersAndGroups(t *testing.T) {

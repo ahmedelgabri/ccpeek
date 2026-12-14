@@ -27,8 +27,6 @@ const (
 	viewArtifacts
 	viewScan
 	viewCompare
-	viewProjects
-	viewLive
 	viewFind
 	viewTail     // a session's page, opened from a list; not in the nav
 	viewArtifact // one artifact, opened from Artifacts; not in the nav
@@ -40,15 +38,13 @@ var nav = []struct {
 	label string
 }{
 	{viewOverview, "Overview"},
-	{viewSessions, "Sessions"},
+	{viewSessions, "Projects"},
 	{viewUsage, "Usage"},
 	{viewInsights, "Insights"},
 	{viewCommands, "Commands"},
 	{viewArtifacts, "Artifacts"},
 	{viewScan, "Scan"},
 	{viewCompare, "Compare"},
-	{viewProjects, "Projects"},
-	{viewLive, "Live"},
 	{viewFind, "Find"},
 }
 
@@ -74,16 +70,20 @@ type Model struct {
 	canvas   *charts.Canvas
 	cache    *renderCache
 
-	sessions    []query.SessionSummary
-	cursor      int
-	sessFilter  sessionFilter
-	sessCompact bool
-	sessScroll  int  // first list line on screen
-	sessMore    bool // more sessions match than are loaded
-	models      []string
-	input       textInput
-	// changedAt marks sessions the feed touched while the TUI was open.
-	changedAt map[string]time.Time
+	projects                    []query.Project
+	projectList                 cursorList
+	projectFocus, projectHidden bool
+	showPreview, followNewest   bool
+	latest                      *projectPreview
+	sessions                    []query.SessionSummary
+	cursor                      int
+	sessFilter                  sessionFilter
+	sessCompact                 bool
+	sessScroll                  int  // first list line on screen
+	sessMore                    bool // more sessions match than are loaded
+	models                      []string
+	input                       textInput
+	activityDeadline            time.Time
 
 	// The open session's page.
 	tail        sessionRef
@@ -99,6 +99,7 @@ type Model struct {
 	replay      *replayTick
 	replaySpeed int
 	changesOnly bool
+	pendingCall *int
 	branches    []branch
 	events      []query.EventRow
 	context     *query.SessionContext
@@ -120,16 +121,18 @@ type Model struct {
 	cmdExact   string
 	returnView view
 
-	artifacts  []query.ArtifactSummary
-	artKinds   []query.KindCount
-	artFilter  artifactsFilter
-	artList    cursorList
-	artMore    bool
-	artOpen    artifactKey
-	artPreview bool
-	artReturn  view
-	artifact   *query.ArtifactDetail
-	artVer     int
+	artifacts    []query.ArtifactSummary
+	artKinds     []query.KindCount
+	artFilter    artifactsFilter
+	artList      cursorList
+	artMore      bool
+	artSource    int
+	projectFiles projectFilesMsg
+	artOpen      artifactKey
+	artPreview   bool
+	artReturn    view
+	artifact     *query.ArtifactDetail
+	artVer       int
 
 	scan     scanMsg
 	scanAll  bool
@@ -150,8 +153,6 @@ type Model struct {
 
 type sessionRef struct{ agent, id string }
 
-func (r sessionRef) key() string { return r.agent + "\x00" + r.id }
-
 // renderCache memoizes expensive word-wrapped lines across Bubble Tea's
 // value-receiver Update/View cycles so scrolling never re-sanitizes and
 // re-wraps unchanged transcripts or artifacts on every keypress.
@@ -165,15 +166,14 @@ type renderCache struct {
 // New builds the model. ctx bounds the feed subscription.
 func New(ctx context.Context, svc *query.Service) Model {
 	return Model{
-		ctx:       ctx,
-		svc:       svc,
-		changedAt: map[string]time.Time{},
-		follow:    true,
-		usage:     usageFilter{group: "day"},
-		insights:  insightsFilter{tab: "errors"},
-		canvas:    charts.New(false, 0, 0),
-		cache:     &renderCache{},
-		status:    "starting…",
+		ctx:      ctx,
+		svc:      svc,
+		follow:   true,
+		usage:    usageFilter{group: "day"},
+		insights: insightsFilter{tab: "errors"},
+		canvas:   charts.New(false, 0, 0),
+		cache:    &renderCache{},
+		status:   "starting…",
 	}
 }
 

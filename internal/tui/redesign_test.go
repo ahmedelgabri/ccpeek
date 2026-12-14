@@ -5,17 +5,66 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestProjectSidebar(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	m.width = 120
+	m = press(t, m, "b")
+	if strings.Contains(m.View(), "All projects") {
+		t.Fatal("sidebar did not collapse")
+	}
+	m = press(t, m, "p")
+	if !strings.Contains(m.View(), "All projects") {
+		t.Fatal("picker inaccessible")
+	}
+	m = press(t, m, "esc")
+	if strings.Contains(m.View(), "All projects") {
+		t.Fatal("lost sidebar preference")
+	}
+}
+
+func TestProjectLibrary(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	m = press(t, press(t, press(t, m, "p"), "j"), "enter")
+	if !strings.Contains(m.View(), "claude-code 3") || !strings.Contains(m.View(), "MEMORY.md") {
+		t.Fatalf("missing agents or edits:\n%s", m.View())
+	}
+	m = press(t, m, "A")
+	if m.view != viewArtifacts || len(m.artifacts) == 0 || m.artFilter.project != "/home/u/demo/api" {
+		t.Fatal("unscoped library")
+	}
+	m = press(t, m, "enter")
+	m = press(t, m, "s")
+	if m.view != viewTail {
+		t.Fatal("missing source session")
+	}
+}
+
+func TestFindCall(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "F")
+	m = press(t, typeKeys(t, m, "login"), "enter")
+	m = press(t, typeKeys(t, press(t, m, "p"), "demo/api"), "enter")
+	for range 3 {
+		m = press(t, m, "l")
+	}
+	if m.archive.scope != "file" || len(m.archive.hits) == 0 || m.archive.hits[0].ToolSeq == nil {
+		t.Fatalf("missing file match: %s", m.View())
+	}
+	seq := *m.archive.hits[0].ToolSeq
+	m = press(t, m, "t")
+	if m.sessTab != "trace" || m.traceDetail == nil || m.traceDetail.Seq != seq {
+		t.Fatalf("wrong call: %s", m.View())
+	}
+}
 
 func TestArchiveViews(t *testing.T) {
 	m := start(t, newFixture(t).svc).m
-	for _, tc := range []struct{ key, heading string }{{"P", "Projects"}, {"L", "Live monitor"}, {"F", "Search archive"}} {
+	for _, tc := range []struct{ key, heading string }{{"P", "Projects"}, {"F", "Search archive"}} {
 		cur := press(t, m, tc.key)
 		if !strings.Contains(cur.View(), tc.heading) {
 			t.Fatalf("%s did not open %s", tc.key, tc.heading)
-		}
-		if tc.key == "L" && !strings.Contains(cur.View(), "LATEST MESSAGE") {
-			t.Fatal("monitor needs message activity even without tools")
 		}
 		if tc.key == "F" {
 			for _, r := range "login" {
@@ -31,12 +80,60 @@ func TestArchiveViews(t *testing.T) {
 			fitsScreen(t, cur, tc.heading)
 		}
 		cur = press(t, cur, "enter")
-		if tc.key == "P" {
-			cur = press(t, cur, "enter")
-		}
 		if cur.view != viewTail || cur.detail == nil {
 			t.Errorf("%s did not open session", tc.heading)
 		}
+	}
+}
+
+func TestProjectsShowsRecentSessionAndWorkspace(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	stamp := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	m.sessions[0].ModifiedAt = stamp
+	m.sessions[0].Title = "Active session"
+	m.projects[0].LastActive = stamp
+	next, cmd := m.Update(sessionsMsg{rows: m.sessions, filter: m.sessFilter, limit: sessionsPage})
+	m = next.(Model)
+	if cmd == nil || m.activityDeadline.IsZero() {
+		t.Fatal("no refresh scheduled for the end of the activity window")
+	}
+	view := m.View()
+	if !strings.Contains(view, "Active now") || strings.Count(view, "●") != 2 || strings.Count(view, "Active session") != 1 {
+		t.Fatalf("expected one active session and project:\n%s", view)
+	}
+	m.sessions[0].ModifiedAt = time.Now().Add(-3 * time.Minute).Format(time.RFC3339)
+	m.projects[0].LastActive = m.sessions[0].ModifiedAt
+	if strings.Contains(m.View(), "Active now") || strings.Contains(m.View(), "●") {
+		t.Fatal("idle activity still pinned")
+	}
+}
+
+func TestProjectPickerScopesExistingSessionFilters(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "P")
+	if m.view != viewSessions {
+		t.Fatal("P and 2 should open the same browser")
+	}
+	m = press(t, typeKeys(t, press(t, m, "/"), "auth"), "enter")
+	m = press(t, m, "s")
+	for _, w := range []int{120, 60, 24} {
+		m.width = w
+		picker := press(t, m, "p")
+		fitsScreen(t, picker, "projects")
+		if !strings.Contains(picker.View(), "All projects") {
+			t.Fatal("missing all projects option")
+		}
+	}
+	m.width = 120
+	m = press(t, typeKeys(t, press(t, press(t, m, "p"), "/"), "demo/api"), "enter")
+	if m.sessFilter.project != "/home/u/demo/api" || m.sessFilter.query != "auth" || !m.sessFilter.subagents || len(m.sessions) == 0 {
+		t.Fatalf("selecting a project lost filters: %+v\n%s", m.sessFilter, m.View())
+	}
+	if !strings.Contains(m.View(), "tokens") {
+		t.Fatalf("missing project totals:\n%s", m.View())
+	}
+	m = press(t, press(t, press(t, m, "p"), "home"), "enter")
+	if m.sessFilter.project != "" || m.sessFilter.query != "auth" || !m.sessFilter.subagents {
+		t.Fatalf("all projects lost filters: %+v", m.sessFilter)
 	}
 }
 

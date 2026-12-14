@@ -50,6 +50,11 @@ func (m Model) openSession(ref sessionRef) (Model, tea.Cmd) {
 	return m.openAt(ref, nil)
 }
 
+func (m Model) openCall(ref sessionRef, seq int) (Model, tea.Cmd) {
+	m, cmd := m.openTrace(ref)
+	m.pendingCall = &seq
+	return m, cmd
+}
 func (m Model) openTrace(ref sessionRef) (Model, tea.Cmd) {
 	m, cmd := m.openSession(ref)
 	m.sessTab = "trace"
@@ -67,6 +72,7 @@ func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 	m.tailVer++
 	m.sessTab, m.tabScroll = "transcript", 0
 	m.traceDetail = nil
+	m.pendingCall = nil
 	m.changesOnly = false
 	m.view = viewTail
 	return m, m.reloadSession(-1)

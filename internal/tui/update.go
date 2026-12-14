@@ -55,11 +55,39 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // answers a filter the reader already changed
 		}
 		m.err = nil
+		if m.showPreview && !m.followNewest && m.cursor < len(m.sessions) {
+			selected := m.sessions[m.cursor]
+			for i, s := range msg.rows {
+				if s.Agent == selected.Agent && s.ID == selected.ID {
+					m.cursor = i
+					break
+				}
+			}
+		}
 		m.sessions = msg.rows
 		m.sessMore = len(msg.rows) == msg.limit && msg.limit < query.SessionsLimit.Max
 		m.cursor = min(m.cursor, max(0, len(m.sessions)-1))
 		m.keepCursorVisible()
+		if m.showPreview && m.view == viewSessions {
+			m, expiry := m.scheduleActivityExpiry()
+			preview := m.loadPreview()
+			return m, tea.Batch(expiry, preview)
+		}
+		return m.scheduleActivityExpiry()
+	case previewLoaded:
+		if m.latest == msg.request {
+			m.latest = &msg.data
+		}
 		return m, nil
+	case activityExpired:
+		if !time.Time(msg).Equal(m.activityDeadline) {
+			return m, nil
+		}
+		m.activityDeadline = time.Time{}
+		if m.view == viewSessions {
+			m.keepCursorVisible()
+		}
+		return m.scheduleActivityExpiry()
 	case modelsMsg:
 		m.models = msg
 		return m, nil
@@ -97,6 +125,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tools = msg.rows
 			m.traceDetail = nil
 			m.tailVer++
+			if m.pendingCall != nil {
+				seq := *m.pendingCall
+				m.pendingCall = nil
+				if m.sessTab == "trace" {
+					for i, t := range m.tools {
+						if t.Seq == seq {
+							m.tabScroll = i
+							return m, m.inspectCall(seq)
+						}
+					}
+				}
+			}
 		}
 		return m, nil
 	case promptJump:
@@ -128,43 +168,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.context = msg.ctx
 		}
 		return m, nil
+	case projectFilesMsg:
+		if msg.path == m.sessFilter.project {
+			m.projectFiles = msg
+		}
+		return m, nil
 	case projectsMsg:
-		if m.view == viewProjects {
-			a := &m.archive
-			if a.list.cursor < len(a.projects) {
-				path := a.projects[a.list.cursor].Path
-				for i, p := range msg {
-					if p.Path == path {
-						a.list.cursor = i
-						break
-					}
-				}
+		path := m.sessFilter.project
+		if m.projectFocus {
+			if options := m.projectOptions(); m.projectList.cursor < len(options) {
+				path = options[m.projectList.cursor].Path
 			}
-			a.projects = msg
-			return m.selectArchive(noMotion)
 		}
-		return m, nil
-	case monitorMsg:
-		if m.view == viewLive {
-			m.archive.live = msg
-			m.archive.list = cursorList{}
-			selected := m.archive.selected
-			m.archive.selected = sessionRef{}
-			for i, s := range msg {
-				if (sessionRef{s.Agent, s.ID}) == selected {
-					m.archive.selected = selected
-					m.archive.list.cursor = i
-					break
-				}
-			}
-			return m.selectArchive(noMotion)
-		}
-		return m, nil
+		m.projects = msg
+		m.selectProjectPath(path)
+		return m.scheduleActivityExpiry()
 	case hitsMsg:
 		a := &m.archive
-		if m.view == viewFind && a.query == msg.query && a.scope == msg.scope && a.agent == msg.agent {
-			a.hits = msg.hits
-			return m.selectArchive(noMotion)
+		if m.view == viewFind && a.query == msg.text && a.project == msg.project && a.agent == msg.agent {
+			a.result = msg.result
+			return m.filterHits()
 		}
 		return m, nil
 	case previewMsg:
@@ -249,9 +272,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "P":
-		return m.enterPage(viewProjects)
-	case "L":
-		return m.enterPage(viewLive)
+		return m.enterPage(viewSessions)
 	case "F":
 		return m.enterPage(viewFind)
 	case "q", "ctrl+c":
@@ -299,7 +320,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		default:
 			m.pageScroll = max(0, min(m.pageScroll, m.overviewMaxScroll())+mo.step(page))
 		}
-	case viewProjects, viewLive, viewFind:
+	case viewFind:
 		return m.keyArchive(msg.String(), mo)
 	case viewSessions:
 		return m.keySessions(msg.String(), mo)
@@ -330,9 +351,14 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) enterPage(v view) (Model, tea.Cmd) {
 	m.view, m.pageScroll, m.err = v, 0, nil
 	m.input = textInput{}
-	if v == viewProjects || v == viewLive || v == viewFind {
+	m.projectFocus = false
+	m.showPreview, m.followNewest, m.latest = false, false, nil
+	if v == viewSessions {
+		m.selectProjectPath(m.sessFilter.project)
+	}
+	if v == viewFind {
 		m.archive = archiveState{}
-		m.input.active = v == viewFind
+		m.input.active = true
 	}
 	switch v {
 	case viewOverview:
@@ -345,6 +371,7 @@ func (m Model) enterPage(v view) (Model, tea.Cmd) {
 			m.dirtySessions = false
 			return m, m.loadSessions()
 		}
+		return m.scheduleActivityExpiry()
 	case viewUsage:
 		if m.dirtyUsage {
 			m.dirtyUsage = false
@@ -357,7 +384,7 @@ func (m Model) enterPage(v view) (Model, tea.Cmd) {
 // pageLoad is the open page's own load, for the pages that load on entry.
 func (m Model) pageLoad() tea.Cmd {
 	switch m.view {
-	case viewProjects, viewLive, viewFind:
+	case viewFind:
 		return m.loadArchive()
 	case viewInsights:
 		return m.loadInsights()
@@ -393,7 +420,6 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 		switch c.Kind {
 		case db.ChangeSessionTail, db.ChangeSessionUpdate, db.ChangeSessionRemove:
 			ref := sessionRef{c.Agent, c.Session}
-			m.changedAt[ref.key()] = m.lastFeed
 			if ref != m.tail {
 				continue
 			}
@@ -448,11 +474,6 @@ func (m *Model) scheduleBroad() tea.Cmd {
 func (m Model) broadRefresh() (Model, tea.Cmd) {
 	now := time.Now()
 	m.broad, m.broadArmed, m.lastBroad = false, false, now
-	for k, at := range m.changedAt {
-		if now.Sub(at) >= recentlyChanged {
-			delete(m.changedAt, k)
-		}
-	}
 	m.dirtyOverview, m.dirtySessions, m.dirtyUsage = true, true, true
 	switch m.view {
 	case viewOverview:

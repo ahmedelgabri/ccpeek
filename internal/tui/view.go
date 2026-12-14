@@ -11,8 +11,7 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
-// recentlyChanged is how long a session keeps its live marker after the
-// feed last touched it.
+// Use the same two-minute activity window as the web Projects browser.
 const recentlyChanged = 2 * time.Minute
 
 // View renders the navigation bar, the page, a footer, and
@@ -24,7 +23,7 @@ func (m Model) View() string {
 	h := m.bodyHeight()
 	var body string
 	switch m.view {
-	case viewProjects, viewLive, viewFind:
+	case viewFind:
 		body = m.viewArchive(m.bodyWidth())
 	case viewOverview:
 		lines := strings.Split(m.viewOverview(m.bodyWidth()), "\n")
@@ -72,7 +71,7 @@ func (m Model) viewNavigation() string {
 	for i, n := range nav {
 		active := n.view == m.view || (n.view == viewSessions && m.view == viewTail) ||
 			(n.view == viewArtifacts && m.view == viewArtifact)
-		label := fmt.Sprintf("%c %s", "12345678PLF"[i], n.label)
+		label := fmt.Sprintf("%c %s", "12345678F"[i], n.label)
 		if active {
 			current = ui.Fg("accent").Bold(true).Render("▸ " + label)
 			items = append(items, current)
@@ -82,7 +81,7 @@ func (m Model) viewNavigation() string {
 	}
 	bar := strings.Join(items, "  ")
 	if lipgloss.Width(bar) > m.width {
-		bar = " " + brand + "  " + current + ui.Faint("  ·  1–8 pages  P projects  L live  F find")
+		bar = " " + brand + "  " + current + ui.Faint("  ·  1–8 pages  F find")
 	}
 	if !m.lastFeed.IsZero() {
 		bar += ui.Faint("  updated " + ago(m.lastFeed))
@@ -93,12 +92,8 @@ func (m Model) viewNavigation() string {
 func (m Model) viewFooter() string {
 	help := "1-8 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
-	case viewProjects:
-		help = "j/k project · enter sessions · esc overview"
-	case viewLive:
-		help = "j/k session · f newest · enter transcript · t trace · esc overview"
 	case viewFind:
-		help = "j/k result · enter source · h/l scope · a agent · / search"
+		help = "j/k result · enter source · t trace · h/l scope · p project · a agent · / search"
 		if m.input.active {
 			help = "type search text · enter apply · esc cancel"
 		}
@@ -115,16 +110,21 @@ func (m Model) viewFooter() string {
 	case viewArtifacts:
 		help = "j/k ^d/^u gg/G move · p preview · enter open · a agent · k kind · x clear · q quit"
 	case viewArtifact:
-		help = "j/k ^d/^u gg/G scroll · esc back · q quit"
+		help = "j/k scroll · [ ] select source · s open source · esc back · q quit"
 	case viewScan:
 		help = "j/k move · i ignore/restore · t active/all · enter session · q quit"
 	case viewCompare:
-		help = "a/b trace · w swap · v on Sessions picks · 1-8 pages · q quit"
+		help = "a/b trace · w swap · v on Projects picks · 1-8 pages · q quit"
 	case viewUsage:
 		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewSessions:
-		help = "j/k ^d/^u gg/G move · enter open · t trace · v compare · a/m/s/c/x filters · / title · q quit"
-		if m.input.active {
+		help = "p projects · b sidebar · i preview · f newest · j/k move · enter open · t trace · v compare · a/m/s/c/x filters · / title · q quit"
+		if m.projectFocus {
+			help = "j/k project · / search · enter apply · esc cancel"
+			if m.input.active {
+				help = "type project · enter apply · esc cancel · ctrl+u clear"
+			}
+		} else if m.input.active {
 			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
 		}
 	case viewTail:

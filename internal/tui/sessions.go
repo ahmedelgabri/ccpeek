@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
-// The Sessions page mirrors ui/src/pages/Sessions.tsx: filters, active
+// The Projects page mirrors ui/src/pages/Sessions.tsx: filters, active
 // filter pills, and sessions grouped by local day, two lines each (one in
 // compact mode).
 
@@ -22,13 +21,13 @@ import (
 const sessionsPage = 100
 
 type sessionFilter struct {
-	agent, model, query, project string
-	subagents                    bool
+	agent, model, query, project, during string
+	subagents                            bool
 }
 
 func (f sessionFilter) active() int {
 	n := 0
-	for _, s := range []string{f.agent, f.model, f.query, f.project} {
+	for _, s := range []string{f.agent, f.model, f.query, f.project, f.during} {
 		if s != "" {
 			n++
 		}
@@ -49,13 +48,13 @@ type modelsMsg []string
 // reader.
 func (m Model) loadSessions() tea.Cmd {
 	f, limit := m.sessFilter, max(sessionsPage, min(len(m.sessions), query.SessionsLimit.Max))
-	return m.querySessions(f, limit)
+	return tea.Batch(m.querySessions(f, limit), m.loadProjects(), m.loadProjectFiles())
 }
 
 func (m Model) querySessions(f sessionFilter, limit int) tea.Cmd {
 	return func() tea.Msg {
 		rows, err := m.svc.Sessions(m.ctx, query.SessionsFilter{
-			Agent: f.agent, Model: f.model, Query: f.query, Project: f.project, Subagents: f.subagents, Activity: true, Limit: limit,
+			Agent: f.agent, Model: f.model, Query: f.query, Project: f.project, During: f.during, Subagents: f.subagents, Activity: true, Limit: limit,
 		})
 		if err != nil {
 			return errMsg{err}
@@ -80,9 +79,34 @@ func (m Model) loadModels() tea.Cmd {
 	}
 }
 
-// keySessions handles the Sessions page's keys; it reports whether the
-// key was the page's.
+// The project picker and the session list have separate cursors.
 func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
+	if m.projectFocus {
+		return m.keyProjectPicker(key, mo)
+	}
+	if key == "b" && m.bodyWidth() >= 110 {
+		m.projectHidden = !m.projectHidden
+		m.keepCursorVisible()
+		return m, nil
+	}
+	if key == "p" {
+		m.projectFocus = true
+		m.selectProjectPath(m.sessFilter.project)
+		return m, nil
+	}
+	if key == "i" || key == "f" {
+		m.showPreview = key == "f" || !m.showPreview
+		m.followNewest = key == "f"
+		if m.followNewest {
+			m.cursor = 0
+		}
+		m.keepCursorVisible()
+		cmd := m.loadPreview()
+		return m, cmd
+	}
+	if mo != noMotion {
+		m.followNewest = false
+	}
 	last := max(0, len(m.sessions)-1)
 	switch mo {
 	case toTop:
@@ -94,6 +118,12 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	switch key {
+	case "A":
+		if m.sessFilter.project != "" {
+			m.artFilter = artifactsFilter{project: m.sessFilter.project}
+			m.artList = cursorList{}
+			return m.enterPage(viewArtifacts)
+		}
 	case "enter", "t":
 		if m.cursor < len(m.sessions) {
 			s := m.sessions[m.cursor]
@@ -123,6 +153,7 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 		m.sessCompact = !m.sessCompact
 	case "x":
 		m.sessFilter = sessionFilter{}
+		m.selectProjectPath("")
 		cmd = m.refilter()
 	}
 	// Near the end of what is loaded: load more, as the web page's
@@ -132,6 +163,9 @@ func (m Model) keySessions(key string, mo motion) (Model, tea.Cmd) {
 		m.sessMore = false // until the answer says otherwise
 	}
 	m.keepCursorVisible()
+	if m.showPreview && mo != noMotion {
+		cmd = tea.Batch(cmd, m.loadPreview())
+	}
 	return m, cmd
 }
 
@@ -142,12 +176,29 @@ type textInput struct {
 }
 
 func (m Model) keyInput(key string) (Model, tea.Cmd) {
+	if m.projectFocus {
+		if key == "up" || key == "down" {
+			return m.keyProjectPicker(key, m.motionFor(key))
+		}
+		if key == "enter" || key == "esc" {
+			if key == "esc" {
+				m.input = textInput{}
+			}
+			return m.keyProjectPicker(key, noMotion)
+		}
+		m.projectList = cursorList{}
+	}
 	switch key {
 	case "enter":
 		m.input.active = false
 		value := strings.TrimSpace(m.input.value)
 		if m.view == viewFind {
-			m.archive.query, m.archive.list = value, cursorList{}
+			if m.archive.editingProject {
+				m.archive.project = value
+			} else {
+				m.archive.query = value
+			}
+			m.archive.list = cursorList{}
 			return m, m.loadArchive()
 		}
 		if m.view == viewCommands {
@@ -227,26 +278,48 @@ func (m *Model) keepCursorVisible() {
 func (m Model) listHeight() int { return max(1, m.bodyHeight()-m.sessionsHeaderHeight()) }
 
 func (m Model) sessionsHeaderHeight() int {
+	h := 3
 	if m.sessFilter.active() > 0 {
-		return 4
+		h++
 	}
-	return 3
+	if m.showPreview && len(m.sessions) > 0 {
+		h += 5
+	}
+	return h
 }
 
 func (m Model) viewSessionsPage(width int) string {
-	lede := ""
+	lede := "0 shown"
 	if len(m.sessions) > 0 {
 		lede = ui.Count(len(m.sessions)) + " shown"
 		if m.sessMore {
 			lede = ui.Count(len(m.sessions)) + "+ shown"
 		}
 	}
-	header := []string{ui.PageHeader("Sessions", lede, width), m.filterBar(width)}
+	if summary := m.projectSummary(); summary != "" {
+		if width < 80 {
+			lede = summary
+		} else {
+			lede += " · Project total: " + summary
+		}
+	}
+	header := []string{ui.PageHeader("Projects", lede, width), m.filterBar(width)}
 	if pills := m.filterPills(); pills != "" {
 		header = append(header, ui.Fit(pills, width))
 	}
-	header = append(header, "")
-	lines, _ := m.sessionLines(width)
+	header = append(header, ui.Fit(m.projectDetails(), width))
+	if m.showPreview && len(m.sessions) > 0 {
+		header = append(header, m.previewLines(width)...)
+	}
+	if width < 110 && m.projectFocus {
+		return strings.Join(header, "\n") + "\n" + m.viewProjectPicker(width)
+	}
+	const sidebar = 28
+	listWidth := width
+	if width >= 110 && (!m.projectHidden || m.projectFocus) {
+		listWidth -= sidebar + 2
+	}
+	lines, _ := m.sessionLines(listWidth)
 	if len(m.sessions) == 0 {
 		note := "No sessions match."
 		if m.sessFilter.active() > 0 {
@@ -257,7 +330,11 @@ func (m Model) viewSessionsPage(width int) string {
 	h := m.listHeight()
 	start := min(m.sessScroll, max(0, len(lines)-h))
 	end := min(len(lines), start+h)
-	return strings.Join(append(header, lines[start:end]...), "\n")
+	body := strings.Join(lines[start:end], "\n")
+	if listWidth < width {
+		body = lipgloss.JoinHorizontal(lipgloss.Top, m.viewProjectPicker(sidebar), "  ", lipgloss.NewStyle().Width(listWidth).Render(body))
+	}
+	return strings.Join(header, "\n") + "\n" + body
 }
 
 func (m Model) filterBar(width int) string {
@@ -274,10 +351,11 @@ func (m Model) filterBar(width int) string {
 		return ui.Faint("□ " + label)
 	}
 	title := val(m.sessFilter.query, "title…")
-	if m.input.active {
+	if m.input.active && !m.projectFocus {
 		title = ui.Ink(m.input.value) + ui.Fg("accent").Render("▏")
 	}
 	parts := []string{
+		ui.Dim("p:") + ui.Faint("projects"),
 		ui.Dim("a:") + val(m.sessFilter.agent, "agents"),
 		ui.Dim("m:") + val(m.sessFilter.model, "models"),
 		ui.Dim("/:") + title,
@@ -295,11 +373,14 @@ func (m Model) filterPills() string {
 	}
 	var pills []string
 	pill := func(s string) { pills = append(pills, ui.Dim("["+s+"]")) }
+	if f.during != "" {
+		pill("messages " + f.during + " UTC")
+	}
 	if f.agent != "" {
 		pill(f.agent)
 	}
 	if f.project != "" {
-		pill(ui.ShortPath(f.project))
+		pill(ui.ClipPath(f.project, max(1, m.width-12)))
 	}
 	if f.model != "" {
 		pill(f.model)
@@ -310,41 +391,100 @@ func (m Model) filterPills() string {
 	return strings.Join(pills, " ") + "  " + ui.Faint("x clear")
 }
 
+const activeGroup = "Active now"
+
+func activeUntil(ts string, now time.Time) time.Time {
+	at, err := time.Parse(time.RFC3339, ts)
+	if err != nil || at.After(now) || now.Sub(at) >= recentlyChanged {
+		return time.Time{}
+	}
+	return at.Add(recentlyChanged)
+}
+
+type activityExpired time.Time
+
+// Expire dots even when there are no new feed events. One timer covers
+// both the filtered sessions and the independent project list.
+func (m Model) scheduleActivityExpiry() (Model, tea.Cmd) {
+	if m.view != viewSessions {
+		return m, nil
+	}
+	now := time.Now()
+	var next time.Time
+	consider := func(ts string) {
+		until := activeUntil(ts, now)
+		if !until.IsZero() && (next.IsZero() || until.Before(next)) {
+			next = until
+		}
+	}
+	for _, s := range m.sessions {
+		consider(s.ModifiedAt)
+	}
+	for _, p := range m.projects {
+		consider(p.LastActive)
+	}
+	if next.IsZero() || (!m.activityDeadline.IsZero() && !next.Before(m.activityDeadline)) {
+		return m, nil
+	}
+	m.activityDeadline = next
+	return m, tea.Tick(time.Until(next), func(time.Time) tea.Msg { return activityExpired(next) })
+}
+
 // sessionLines renders the grouped list and returns the line index of
 // the cursor's row.
 func (m Model) sessionLines(width int) ([]string, int) {
 	var lines []string
 	at := 0
 	inner := max(0, width-2)
+	now := time.Now()
+	// Sessions arrive newest first, so the active group is already at
+	// the top, even across a local midnight.
+	group := func(ts string) string {
+		if !activeUntil(ts, now).IsZero() {
+			return activeGroup
+		}
+		return localDay(ts)
+	}
 	day := ""
+	frame := ui.Fg("edge")
+	border := lipgloss.RoundedBorder()
+	bottom := func() string {
+		return frame.Render(border.BottomLeft + strings.Repeat(border.Bottom, inner) + border.BottomRight)
+	}
 	for i, s := range m.sessions {
-		d := localDay(s.ModifiedAt)
+		d := group(s.ModifiedAt)
 		if d != day {
 			if day != "" {
-				lines = append(lines, ui.Fg("edge").Render("╰"+strings.Repeat("─", inner)+"╯"), "")
+				lines = append(lines, bottom(), "")
 			}
 			day = d
 			n := 0
 			for _, o := range m.sessions[i:] {
-				if localDay(o.ModifiedAt) != d {
+				if group(o.ModifiedAt) != d {
 					break
 				}
 				n++
 			}
-			lines = append(lines, ui.Ink(d)+"  "+ui.Faint(ui.Plural(n, "session")),
-				ui.Fg("edge").Render("╭"+strings.Repeat("─", inner)+"╮"))
+			heading := ui.Ink(d)
+			frame, border = ui.Fg("edge"), lipgloss.RoundedBorder()
+			if d == activeGroup {
+				frame, border = ui.Fg("accent"), lipgloss.ThickBorder()
+				heading = frame.Bold(true).Render(d) + ui.Dim(" · last 2m")
+			}
+			lines = append(lines, ui.Fit(heading+"  "+ui.Faint(ui.Plural(n, "session")), width),
+				frame.Render(border.TopLeft+strings.Repeat(border.Top, inner)+border.TopRight))
 		} else if !m.sessCompact {
-			lines = append(lines, ui.Fg("edge").Render("│"+strings.Repeat("─", inner)+"│"))
+			lines = append(lines, frame.Render(border.Left)+ui.Fg("edge").Render(strings.Repeat("─", inner))+frame.Render(border.Right))
 		}
 		if i == m.cursor {
 			at = len(lines)
 		}
-		for _, row := range m.sessionRow(s, i == m.cursor, inner) {
-			lines = append(lines, ui.Fg("edge").Render("│")+row+ui.Fg("edge").Render("│"))
+		for _, row := range m.sessionRow(s, i == m.cursor, d == activeGroup, inner) {
+			lines = append(lines, frame.Render(border.Left)+row+frame.Render(border.Right))
 		}
 	}
 	if day != "" {
-		lines = append(lines, ui.Fg("edge").Render("╰"+strings.Repeat("─", inner)+"╯"))
+		lines = append(lines, bottom())
 	}
 	return lines, at
 }
@@ -357,8 +497,27 @@ func localDay(ts string) string {
 	return t.Local().Format("2006-01-02")
 }
 
-func activityStrip(kinds []string) string {
+func activityStrip(s query.SessionSummary) string {
+	kinds := s.RecentTools
+	if len(kinds) == 0 {
+		return ui.Faint("—")
+	}
 	var strip strings.Builder
+	if len(s.RecentToolPositions) == len(kinds) {
+		var cells [20]string
+		for i, p := range s.RecentToolPositions {
+			cells[int(p*19+0.5)] = kinds[i]
+		}
+		for _, kind := range cells {
+			if kind == "" {
+				strip.WriteString(ui.Faint("·"))
+			} else {
+				strip.WriteString(ui.Fg(theme.Tool(kind)).Render("▮"))
+			}
+		}
+		return strip.String()
+	}
+	strip.WriteString(ui.Faint("→"))
 	for _, kind := range kinds {
 		strip.WriteString(ui.Fg(theme.Tool(kind)).Render("▮"))
 	}
@@ -375,19 +534,18 @@ func localTime(ts string) string {
 
 // sessionRow is one session's lines inside the group box, inner cells
 // wide. The selected row gets the web page's accent edge.
-func (m Model) sessionRow(s query.SessionSummary, selected bool, inner int) []string {
+func (m Model) sessionRow(s query.SessionSummary, selected, active bool, inner int) []string {
 	edgeMark := " "
 	titleStyle := ui.Fg("ink").Bold(true)
 	if selected {
 		edgeMark = ui.Fg("accent").Render("▌")
 		titleStyle = ui.Fg("accent").Bold(true)
 	}
-	live := " "
-	if at, ok := m.changedAt[sessionRef{s.Agent, s.ID}.key()]; ok && time.Since(at) < recentlyChanged {
-		live = ui.Fg("ok").Render("●")
-	}
 	cost := ui.Cost(s.CostUSD, s.UnpricedTokens > 0)
-	left := edgeMark + ui.Faint(localTime(s.ModifiedAt)) + live + " " + ui.AgentChip(s.Agent) + "  "
+	left := edgeMark + ui.Faint(localTime(s.ModifiedAt)) + "  "
+	if m.sessCompact {
+		left += ui.AgentChip(s.Agent) + "  "
+	}
 	if s.ParentID != "" {
 		sub := ui.Sanitize(s.SubagentType)
 		if sub == "" {
@@ -399,32 +557,52 @@ func (m Model) sessionRow(s query.SessionSummary, selected bool, inner int) []st
 	if s.SubagentCount > 0 {
 		right += ui.Faint("+"+ui.Plural(s.SubagentCount, "subagent")) + "  "
 	}
-	counts := fmt.Sprintf("%s msgs · %s tools · %s tok", ui.Count(s.Messages), ui.Count(s.ToolCalls), ui.Tokens(tokens(s.Tokens)))
+	usage := ui.Dim(ui.Tokens(tokens(s.Tokens))+" tok") + "  " + ui.Ink(cost) + " "
+	tools := ui.Faint(ui.Plural(s.ToolCalls, "tool"))
 	if m.sessCompact {
-		right += ui.Faint(counts) + "  "
+		right += ui.Faint(ui.Plural(s.Messages, "msg")) + "  " + tools + "  " + usage
+	} else {
+		right += ui.Dim(ui.Plural(s.Messages, "message")) + " "
 	}
-	if inner >= 100 && len(s.RecentTools) > 0 {
-		right = ui.Fit(activityStrip(s.RecentTools), 20) + "  " + right
+	if len(s.RecentTools) > 0 && inner-lineWidth(left)-lineWidth(right) >= 46 {
+		right = ui.Fit(activityStrip(s), 21) + "  " + right
 	}
-	right += ui.Ink(cost) + " "
 	title := ui.OneLine(s.Title)
 	if title == "" {
 		title = ui.Faint("(untitled)")
 	} else {
 		title = titleStyle.Render(title)
 	}
+	if active {
+		title = ui.Fg("accent").Render("● ") + title
+	}
+	// The project sidebar can leave too few cells for a title between metadata.
+	if inner-lineWidth(left)-lineWidth(right) < 12 {
+		summary := ui.Faint(ui.Plural(s.Messages, "msg")) + "  " + usage
+		withUsage := func(label string) string {
+			return ui.Fit(ui.Fit(label, inner-lineWidth(summary)-1)+" "+summary, inner)
+		}
+		if m.sessCompact {
+			return []string{withUsage(edgeMark + title)}
+		}
+		return []string{ui.Fit(edgeMark+title, inner), withUsage(ui.AgentChip(s.Agent))}
+	}
 	// Two cells always separate the title from what follows it.
-	titleW := max(4, inner-lineWidth(left)-lineWidth(right)-2)
+	titleW := inner - lineWidth(left) - lineWidth(right) - 2
 	rows := []string{left + ui.Fit(title, titleW) + "  " + right}
 	if m.sessCompact {
 		return rows
 	}
 	meta := ui.ShortPath(s.CWD)
+	if span, ok := durationMs(&s); ok && inner > 76 {
+		meta = ui.Duration(span) + " · " + meta
+	}
 	if s.GitBranch != "" {
 		meta += "  ⎇ " + ui.Sanitize(s.GitBranch)
 	}
-	tail := "  " + counts + " "
-	return append(rows, "  "+ui.Faint(ui.Fit(meta, inner-2-lineWidth(tail))+tail))
+	tail := "  " + tools + "  " + usage
+	info := "  " + ui.AgentChip(s.Agent) + "  " + ui.Faint(meta)
+	return append(rows, ui.Fit(ui.Fit(info, inner-lineWidth(tail))+tail, inner))
 }
 
 func lineWidth(s string) int { return lipgloss.Width(s) }

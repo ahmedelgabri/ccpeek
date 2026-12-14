@@ -79,6 +79,7 @@ func fmtBytes(n int) string {
 
 func (m Model) openArtifact(a query.ArtifactSummary) (Model, tea.Cmd) {
 	m.artReturn = m.view
+	m.artSource = 0
 	m.view, m.artOpen, m.artifact, m.tabScroll = viewArtifact, artifactKey{a.Agent, a.Kind, a.Name}, nil, 0
 	m.artVer++
 	return m, m.loadArtifact(a)
@@ -96,6 +97,10 @@ func (m *Model) previewArtifact() tea.Cmd {
 }
 
 func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
+	if key == "esc" && m.artFilter.project != "" {
+		m.artFilter = artifactsFilter{}
+		return m.enterPage(viewSessions)
+	}
 	switch key {
 	case "p":
 		m.artPreview = !m.artPreview
@@ -172,6 +177,9 @@ func (m Model) viewArtifacts(width int) string {
 	if m.artMore {
 		lede = ui.Count(len(m.artifacts)) + "+ shown"
 	}
+	if f.project != "" {
+		lede += " · esc " + ui.ShortPath(f.project)
+	}
 	header := []string{
 		ui.PageHeader("Artifacts", lede, width),
 		ui.Fit(ui.Dim("a:")+agent+"   "+ui.Dim("k:")+ui.Dim(" ")+strings.Join(append([]string{all}, kinds...), "   ")+"   "+ui.Dim("x:")+ui.Faint("clear"), width),
@@ -216,9 +224,13 @@ func (m Model) viewArtifact(width int) string {
 	if a == nil {
 		return ui.Faint("Loading artifact…")
 	}
+	source := ui.Plural(len(a.SessionIDs), "linked session")
+	if len(a.SessionIDs) > 0 {
+		source += " · s open " + ui.OneLine(a.SessionIDs[m.artSource%len(a.SessionIDs)])
+	}
 	header := []string{
 		ui.Fit(ui.AgentChip(a.Agent)+"  "+ui.Faint(kindLabel(a.Kind))+"  "+ui.Ink(lipgloss.NewStyle().Bold(true).Render(ui.Sanitize(a.Name))), width),
-		ui.Fit(ui.Faint(fmtBytes(a.Size)+"  ·  "+ui.Plural(len(a.SessionIDs), "linked session")), width),
+		ui.Fit(ui.Faint(fmtBytes(a.Size)+"  ·  "+source), width),
 		ui.Fg("edge").Render(strings.Repeat("─", width)),
 	}
 	return strings.Join(append(header, m.artifactBody(width)...), "\n")
@@ -236,6 +248,25 @@ func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
 	if key == "esc" {
 		m.view = m.artReturn
 		return m, nil
+	}
+	if a := m.artifact; a != nil && len(a.SessionIDs) > 0 {
+		n := len(a.SessionIDs)
+		switch key {
+		case "[", "]":
+			step := 1
+			if key == "[" {
+				step = -1
+			}
+			m.artSource = (m.artSource + n + step) % n
+			return m, nil
+		case "s":
+			id := a.SessionIDs[m.artSource%n]
+			ref := sessionRef{a.Agent, id}
+			if seq, ok := a.SessionAnchors[id]; ok {
+				return m.openAt(ref, &seq)
+			}
+			return m.openSession(ref)
+		}
 	}
 	if m.artifact != nil {
 		page := max(1, m.bodyHeight()-3)

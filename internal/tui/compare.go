@@ -11,7 +11,7 @@ import (
 )
 
 // The Compare page mirrors ui/src/pages/Compare.tsx: two sessions side
-// by side with the difference. v on the Sessions page picks them.
+// by side with the difference. v on the Projects page picks them.
 
 type compareMsg struct {
 	refA, refB sessionRef
@@ -37,7 +37,7 @@ func (m Model) loadCompare() tea.Cmd {
 	}
 }
 
-// pickForCompare is v on the Sessions page: the first pick is A, the
+// pickForCompare is v on the Projects page: the first pick is A, the
 // second B, which opens the comparison.
 func (m Model) pickForCompare(ref sessionRef) (Model, tea.Cmd) {
 	if m.compareA.id == "" || m.compareB.id != "" {
@@ -63,7 +63,7 @@ func (m Model) keyCompare(key string) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func durationMs(d *query.SessionDetail) (float64, bool) {
+func durationMs(d *query.SessionSummary) (float64, bool) {
 	start, err1 := time.Parse(time.RFC3339, d.CreatedAt)
 	end, err2 := time.Parse(time.RFC3339, d.ModifiedAt)
 	if err1 != nil || err2 != nil || end.Before(start) {
@@ -86,7 +86,7 @@ func (m Model) viewCompare(width int) string {
 	a, b := m.compare.a, m.compare.b
 	header := []string{ui.PageHeader("Compare sessions", "", width)}
 	if a == nil || b == nil {
-		return strings.Join(append(header, "", ui.Faint("Pick two sessions on the Sessions page (2): v on the first, v on the second.")), "\n")
+		return strings.Join(append(header, "", ui.Faint("Pick two sessions on the Projects page (2): v on the first, v on the second.")), "\n")
 	}
 	name := func(d *query.SessionDetail) string {
 		title := ui.OneLine(d.Title)
@@ -96,7 +96,7 @@ func (m Model) viewCompare(width int) string {
 		return ui.AgentDot(d.Agent) + " " + ui.Ink(title)
 	}
 	header = append(header, ui.Fit(ui.Dim("A ")+name(a), width), ui.Fit(ui.Dim("B ")+name(b), width),
-		ui.Fit(ui.Dim("w:")+ui.Faint("swap")+"   "+ui.Dim("v:")+ui.Faint("on the Sessions page picks again"), width), "")
+		ui.Fit(ui.Dim("w:")+ui.Faint("swap")+"   "+ui.Dim("v:")+ui.Faint("on the Projects page picks again"), width), "")
 
 	var rows [][]string
 	text := func(label, va, vb string) {
@@ -127,7 +127,7 @@ func (m Model) viewCompare(width int) string {
 		left, right := style(va, vb), style(vb, va)
 		if width >= 88 && max(va, vb) > 0 {
 			bar := func(v float64, color string) string {
-				return ui.Fg(color).Render(strings.Repeat("━", int(v/max(va, vb)*8+0.5))) + " "
+				return ui.Fit(ui.Fg(color).Render(strings.Repeat("━", int(v/max(va, vb)*8+0.5))), 9)
 			}
 			left, right = bar(va, "tool-read")+left, bar(vb, "accent")+right
 		}
@@ -135,9 +135,10 @@ func (m Model) viewCompare(width int) string {
 	}
 	count := func(n float64) string { return ui.Count(int(n)) }
 	toks := func(n float64) string { return ui.Tokens(int64(n)) }
+	text("Recent calls", activityStrip(a.SessionSummary), activityStrip(b.SessionSummary))
 	text("Started", ui.When(a.CreatedAt), ui.When(b.CreatedAt))
-	da, okA := durationMs(a)
-	db, okB := durationMs(b)
+	da, okA := durationMs(&a.SessionSummary)
+	db, okB := durationMs(&b.SessionSummary)
 	if okA && okB {
 		num("Duration", da, db, ui.Duration, false)
 	} else {
@@ -155,6 +156,15 @@ func (m Model) viewCompare(width int) string {
 		text("Cost", ui.Cost(a.CostUSD, a.UnpricedTokens > 0), ui.Cost(b.CostUSD, b.UnpricedTokens > 0))
 	} else {
 		num("Cost", a.CostUSD, b.CostUSD, func(n float64) string { return ui.Cost(n, false) }, true)
+	}
+	if a.Lines != nil || b.Lines != nil {
+		files := func(t *query.LineTotals) string {
+			if t == nil {
+				return "—"
+			}
+			return ui.Count(t.Files)
+		}
+		text("Files w/ lines", files(a.Lines), files(b.Lines))
 	}
 	if a.Lines != nil && b.Lines != nil {
 		num("Lines added", float64(a.Lines.Added), float64(b.Lines.Added), count, false)
