@@ -100,6 +100,36 @@ export function Transcript({
     return map;
   }, [tools]);
 
+  // Count only calls in the loaded window. A page may start midway
+  // through a turn, before its first visible prompt.
+  const prompts = useMemo(() => {
+    const turns: {
+      seq: number;
+      text: string;
+      createdAt: string;
+      calls: number;
+      failed: number;
+    }[] = [];
+    for (const m of msgs) {
+      if (m.role === "user" && m.kind === "message") {
+        turns.push({
+          seq: m.seq,
+          text: m.text.trim() || "(no text)",
+          createdAt: m.createdAt,
+          calls: 0,
+          failed: 0,
+        });
+      }
+      const turn = turns.at(-1);
+      const calls = toolsByMsg.get(m.seq);
+      if (turn && calls) {
+        turn.calls += calls.length;
+        for (const c of calls) if (c.status === "error") turn.failed++;
+      }
+    }
+    return turns;
+  }, [msgs, toolsByMsg]);
+
   // Tool-only messages carry no prose: fold them into their tool chips
   // and drop rows that have neither text nor tools (unless deep-linked).
   // Memoized like its two neighbours above: it runs over the whole loaded
@@ -326,6 +356,18 @@ export function Transcript({
     );
   };
 
+  const activeIndex = prompts.findLastIndex(
+    (m) => m.seq <= (visible[rangeStart ?? 0]?.seq ?? 0),
+  );
+  const startPrompt = Math.max(
+    0,
+    Math.min(activeIndex - 3, prompts.length - 8),
+  );
+  const jumpPrompt = (seq: number) => {
+    setLens("all");
+    setFind("");
+    transcript.jumpToSeq(seq);
+  };
   return (
     <div ref={container}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -337,6 +379,23 @@ export function Transcript({
           {filteredOut > 0 && ` · ${fmtCount(filteredOut)} filtered out`}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {prompts.length > 0 && (
+            <select
+              aria-label="Jump to prompt"
+              value=""
+              className="max-w-48 rounded border border-edge bg-surface px-2 py-1.5 font-mono text-xs"
+              onChange={(e) => jumpPrompt(Number(e.currentTarget.value))}
+            >
+              <option value="" disabled>
+                {prompts.length} loaded prompts
+              </option>
+              {prompts.map((m) => (
+                <option key={m.seq} value={m.seq}>
+                  #{m.seq} · {m.text.slice(0, 100)}
+                </option>
+              ))}
+            </select>
+          )}
           <input
             ref={findBox}
             value={find}
@@ -402,6 +461,41 @@ export function Transcript({
       {/* The rail is a sibling in a flex row, not an overlay: it reserves
           its own column so it can never sit on top of the transcript. */}
       <div className="flex gap-3">
+        {prompts.length > 0 && (
+          <nav
+            aria-label="Loaded prompts"
+            className="sticky top-16 hidden max-h-[75vh] w-64 shrink-0 self-start divide-y divide-edge overflow-auto rounded-card border border-edge xl:block"
+          >
+            <h2 className="microlabel p-3">
+              Nearby prompts · {prompts.length} loaded
+            </h2>
+            {prompts.slice(startPrompt, startPrompt + 8).map((m) => (
+              <button
+                type="button"
+                className="trace-row"
+                key={m.seq}
+                aria-pressed={prompts[activeIndex] === m}
+                onClick={() => jumpPrompt(m.seq)}
+              >
+                <span className="mb-1 flex items-center gap-2 font-mono text-xs text-ink-faint">
+                  <span className="text-assistant">#{m.seq}</span>
+                  {localClock(m.createdAt)}
+                  {chipsSettled && m.calls > 0 && (
+                    <span className="ml-auto">{plural(m.calls, "tool")}</span>
+                  )}
+                </span>
+                <span className="line-clamp-2 wrap-anywhere">
+                  {m.text.slice(0, 160)}
+                </span>
+                {chipsSettled && m.failed > 0 && (
+                  <span className="mt-1 block font-mono text-xs text-warn">
+                    {m.failed} failed
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        )}
         <ol
           ref={listRef}
           className="relative min-w-0 flex-1"
@@ -410,7 +504,7 @@ export function Transcript({
           {virtualItems.map((vi) => {
             const m = visible[vi.index];
             const msgTools = toolsByMsg.get(m.seq) ?? [];
-            // Three visual registers: the user's prompts (accent rule,
+            // Three visual registers: the user's prompts (violet rule,
             // raised surface), the assistant's replies (quiet card), and
             // meta entries — system events, summaries, tool-only rows —
             // (compact, dimmed, dashed).
@@ -441,13 +535,13 @@ export function Transcript({
                     m.seq === focusSeq
                       ? "border-accent"
                       : isUser
-                        ? "border-edge border-l-accent"
+                        ? "border-edge border-l-assistant"
                         : isMeta
                           ? "border-edge border-dashed"
-                          : "border-edge border-l-assistant/60"
+                          : "border-edge border-l-accent/60"
                   } ${
                     isUser
-                      ? "bg-[color-mix(in_oklab,var(--color-accent)_7%,var(--color-surface-1))] p-3"
+                      ? "bg-[color-mix(in_oklab,var(--color-assistant)_7%,var(--color-surface-1))] p-3"
                       : isMeta
                         ? "bg-transparent px-3 py-1.5"
                         : "bg-surface-1 p-3"
@@ -484,9 +578,9 @@ export function Transcript({
                     <span
                       className={`shrink-0 ${
                         isAssistant
-                          ? "text-assistant"
+                          ? "text-accent"
                           : isUser
-                            ? "font-medium text-accent"
+                            ? "font-medium text-assistant"
                             : ""
                       }`}
                     >
@@ -830,10 +924,10 @@ function Scrubber({
             b.to > rangeStart &&
             b.from <= rangeEnd;
           const color = b.user
-            ? "var(--color-accent)"
+            ? "var(--color-assistant)"
             : b.tools
               ? "var(--color-tool-shell)"
-              : "var(--color-assistant)";
+              : "var(--color-accent)";
           return (
             <button
               key={i}

@@ -1,4 +1,6 @@
-import { useMemo, type KeyboardEvent } from "react";
+import { Trace } from "./Trace";
+import { LiveInspector } from "./LiveInspector";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { WindowedList } from "../../windowed";
 import { Link } from "@tanstack/react-router";
 import {
@@ -265,7 +267,10 @@ export interface FileGroup {
 }
 
 const countKind = (g: FileGroup, kind: string) =>
-  g.changes.reduce((n, t) => (t.kind === kind ? n + 1 : n), 0);
+  g.changes.reduce(
+    (n, t) => (t.kind === kind && t.status !== "error" ? n + 1 : n),
+    0,
+  );
 
 export function groupFiles(tools: ToolCallRow[]): FileGroup[] {
   const map = new Map<string, FileGroup>();
@@ -294,27 +299,57 @@ export function FilesTab({
 }) {
   // Keyed by path, and owned by the list — see ToolsTab.
   const [open, toggle] = useToggleSet<string>();
+  const [history, setHistory] = useState(false);
+  const changes = useMemo(
+    () => files.flatMap((f) => f.changes).toSorted((a, b) => a.seq - b.seq),
+    [files],
+  );
   if (files.length === 0)
     return <EmptyNote>No files touched in this session.</EmptyNote>;
   return (
     <div className="overflow-hidden rounded-md border border-edge">
-      <WindowedList
-        items={files}
-        getKey={(f) => f.path}
-        estimateSize={32}
-        className="bg-surface-1"
-      >
-        {(f) => (
-          <FileRow
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge p-3">
+        <span className="trace-meta">
+          {plural(files.length, "file")} · {plural(changes.length, "change")}
+        </span>
+        {changes.length > 0 && (
+          <button
+            className="trace-link"
+            aria-pressed={history}
+            onClick={() => setHistory(!history)}
+          >
+            {history ? "Group by file" : "Change history"}
+          </button>
+        )}
+      </div>
+      {history ? (
+        <section aria-label="Change history">
+          <Trace
+            tools={changes}
             agent={agent}
             sessionId={sessionId}
-            f={f}
-            open={open.has(f.path)}
-            onToggle={() => toggle(f.path)}
             onJump={onJump}
           />
-        )}
-      </WindowedList>
+        </section>
+      ) : (
+        <WindowedList
+          items={files}
+          getKey={(f) => f.path}
+          estimateSize={32}
+          className="bg-surface-1"
+        >
+          {(f) => (
+            <FileRow
+              agent={agent}
+              sessionId={sessionId}
+              f={f}
+              open={open.has(f.path)}
+              onToggle={() => toggle(f.path)}
+              onJump={onJump}
+            />
+          )}
+        </WindowedList>
+      )}
     </div>
   );
 }
@@ -335,6 +370,7 @@ function FileRow({
   onJump: (seq: number) => void;
 }) {
   const diffs = f.changes;
+  const failed = diffs.filter((t) => t.status === "error").length;
   const edits = countKind(f, "file_edit");
   const writes = countKind(f, "file_write");
   const summary = (
@@ -358,6 +394,9 @@ function FileRow({
           <span className="text-ok">{plural(writes, "write")}</span>
         )}
         {f.reads > 0 && <span>{plural(f.reads, "read")}</span>}
+        {failed > 0 && (
+          <span className="text-warn">{plural(failed, "failed attempt")}</span>
+        )}
       </span>
     </>
   );
@@ -393,6 +432,9 @@ function FileRow({
                   {e.kind === "file_write" ? "write" : "edit"} #{e.seq} ·{" "}
                   {localClock(e.at ?? "")}
                 </span>
+                {e.status === "error" && (
+                  <span className="text-warn">Failed attempt</span>
+                )}
                 <JumpButton seq={e.messageSeq} onJump={onJump} />
               </div>
               <ToolExpansion agent={agent} sessionId={sessionId} seq={e.seq} />
@@ -452,6 +494,8 @@ export function SubagentsTab({
   subagents: SessionSummary[];
   total?: SubagentTotal;
 }) {
+  const [selected, select] = useState("");
+  const active = subagents.find((s) => s.id === selected) ?? subagents[0];
   if (subagents.length === 0)
     return <EmptyNote>This session spawned no subagents.</EmptyNote>;
   return (
@@ -468,41 +512,50 @@ export function SubagentsTab({
           including nested subagents
         </p>
       )}
-      <ul className="divide-y divide-edge overflow-hidden rounded-md border border-edge">
-        {subagents.map((s) => (
-          <li key={s.id}>
-            <Link
-              to="/sessions/$agent/$sessionId"
-              params={{ agent: s.agent, sessionId: s.id }}
-              className="flex items-baseline gap-3 bg-surface-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
-            >
-              <span
-                title={fullWhen(s.createdAt)}
-                className="shrink-0 font-mono text-meta text-ink-faint tabular-nums"
-              >
-                {localClock(s.createdAt)}
-              </span>
-              <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent">
-                {s.subagentType || "subagent"}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-sm">
-                {s.title || <span className="text-ink-faint">(untitled)</span>}
-              </span>
-              <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
-                {fmtCount(s.messages)} msgs
-                {(s.subagentCount ?? 0) > 0 &&
-                  ` · +${plural(s.subagentCount ?? 0, "subagent")}`}
-              </span>
-              <Money
-                usd={s.costUSD}
-                incomplete={(s.unpricedTokens ?? 0) > 0}
-                className="shrink-0 text-sm"
-                title={`$${s.costUSDExact}`}
-              />
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <div className="trace-split">
+        <div className="trace-list">
+          <div className="microlabel p-3">Direct branches</div>
+          <ul className="divide-y divide-edge">
+            {subagents.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  className="trace-row flex flex-wrap items-baseline gap-2"
+                  aria-pressed={s === active}
+                  onClick={() => select(s.id)}
+                >
+                  <span
+                    title={fullWhen(s.createdAt)}
+                    className="shrink-0 font-mono text-meta text-ink-faint tabular-nums"
+                  >
+                    {localClock(s.createdAt)}
+                  </span>
+                  <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent">
+                    ↳ {s.subagentType || "subagent"}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm">
+                    {s.title || (
+                      <span className="text-ink-faint">(untitled)</span>
+                    )}
+                  </span>
+                  <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
+                    {fmtCount(s.messages)} msgs
+                    {(s.subagentCount ?? 0) > 0 &&
+                      ` · +${plural(s.subagentCount ?? 0, "subagent")}`}
+                  </span>
+                  <Money
+                    usd={s.costUSD}
+                    incomplete={(s.unpricedTokens ?? 0) > 0}
+                    className="shrink-0 text-sm"
+                    title={`$${s.costUSDExact}`}
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <LiveInspector session={active} />
+      </div>
     </div>
   );
 }

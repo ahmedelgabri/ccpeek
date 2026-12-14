@@ -21,13 +21,13 @@ import {
   LoadError,
   Loading,
   Money,
-  Panel,
   Segmented,
   SkeletonRows,
   SkeletonTiles,
   StatTile,
   TokenMixBar,
 } from "../ui";
+import { Trace } from "./session/Trace";
 import { Transcript } from "./session/Transcript";
 import { ContextTab } from "./session/ContextChart";
 import { EventList, groupPRs, PRLink } from "./insights/events";
@@ -43,6 +43,8 @@ import { useSessionTools, useTranscriptWindow } from "./session/useSessionData";
 
 const TABS = [
   "transcript",
+  "trace",
+  "replay",
   "commands",
   "tools",
   "files",
@@ -153,6 +155,11 @@ function SessionContent() {
     queryKey: sessionKey(agent, sessionId),
     queryFn: () => api.session(agent, sessionId),
   });
+  const replay = useQuery({
+    queryKey: [...sessionKey(agent, sessionId), "replay"],
+    queryFn: () => api.replay(agent, sessionId),
+    enabled: tab === "replay",
+  });
   const win = useTranscriptWindow(agent, sessionId, search.seq);
   const {
     rows: toolRows,
@@ -162,7 +169,7 @@ function SessionContent() {
   } = useSessionTools(
     agent,
     sessionId,
-    tab === "commands" || tab === "tools" || tab === "files",
+    tab === "trace" || tab === "commands" || tab === "tools" || tab === "files",
   );
   // Derived above the early returns so they can be memoized. useSessionTools
   // latches once any tool tab has been opened, so without this both ran over
@@ -220,6 +227,8 @@ function SessionContent() {
   };
   const counts: Record<Tab, number | null> = {
     transcript: null,
+    trace: null,
+    replay: null,
     commands: toolCountsKnown ? commands.length : null,
     tools: toolCountsKnown ? toolRows.length : null,
     files: toolCountsKnown ? files.length : null,
@@ -236,6 +245,7 @@ function SessionContent() {
     return true;
   });
   const activeTab: Tab = tabs.includes(tab) ? tab : "transcript";
+  const compact = activeTab === "trace" || activeTab === "replay";
   // The subagent_of edges are the subagents tab; only the outgoing one (a
   // subagent naming its parent) belongs beside the models.
   const relations = s.relations?.filter(
@@ -246,11 +256,14 @@ function SessionContent() {
     <div>
       <div className="mb-1 flex items-baseline gap-3">
         <AgentChip agent={s.agent} />
-        <h1 className="min-w-0 flex-1 truncate text-xl font-semibold">
+        <h1
+          title={s.title}
+          className="line-clamp-2 min-w-0 flex-1 text-lg font-semibold wrap-anywhere sm:truncate sm:text-xl"
+        >
           {s.title || "(untitled)"}
         </h1>
       </div>
-      <p className="mb-4 font-mono text-xs text-ink-faint">
+      <p className="mb-2 font-mono text-xs text-ink-faint wrap-anywhere">
         {s.cwd && (
           <Link
             to="/sessions"
@@ -263,12 +276,9 @@ function SessionContent() {
         {s.gitBranch && <> · ⎇ {s.gitBranch}</>} · {s.id}
       </p>
 
-      {/* Token facets that are zero are dropped rather than tiled. Most
-          sessions report no cache or no output, and six tiles of which
-          four read "0" is a row of chrome saying nothing — the figures
-          that DO exist get the space instead. */}
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-5 gap-y-1">
         <StatTile
+          inline
           label="Cost"
           value={
             <Money
@@ -278,55 +288,78 @@ function SessionContent() {
             />
           }
         />
-        {s.tokens.input > 0 && (
-          <StatTile label="Input" value={fmtTokens(s.tokens.input)} />
-        )}
-        {s.tokens.output > 0 && (
-          <StatTile label="Output" value={fmtTokens(s.tokens.output)} />
-        )}
-        {s.tokens.cacheRead > 0 && (
-          <StatTile label="Cache read" value={fmtTokens(s.tokens.cacheRead)} />
-        )}
-        <StatTile label="Messages" value={fmtCount(s.messages)} />
-        <StatTile label="Tool calls" value={fmtCount(s.toolCalls)} />
-        {s.lines && (
-          <StatTile
-            label="Lines changed"
-            value={
-              <span className="tabular-nums">
-                <span className="text-ok">+{fmtCount(s.lines.added)}</span>{" "}
-                <span className="text-warn">−{fmtCount(s.lines.removed)}</span>
-              </span>
-            }
-            detail={plural(s.lines.files, "file")}
-          />
-        )}
-        {s.subagentTotal && (
-          <StatTile
-            label="Subagent cost"
-            value={
-              <Money
-                usd={s.subagentTotal.costUSD}
-                incomplete={(s.subagentTotal.unpricedTokens ?? 0) > 0}
-                title={`$${s.subagentTotal.costUSDExact} across ${s.subagentTotal.sessions} subagent sessions`}
+        <StatTile inline label="Messages" value={fmtCount(s.messages)} />
+        <StatTile inline label="Tool calls" value={fmtCount(s.toolCalls)} />
+        {!compact && (
+          <>
+            {s.tokens.input > 0 && (
+              <StatTile
+                inline
+                label="Input"
+                value={fmtTokens(s.tokens.input)}
               />
-            }
-          />
+            )}
+            {s.tokens.output > 0 && (
+              <StatTile
+                inline
+                label="Output"
+                value={fmtTokens(s.tokens.output)}
+              />
+            )}
+            {s.tokens.cacheRead > 0 && (
+              <StatTile
+                inline
+                label="Cache read"
+                value={fmtTokens(s.tokens.cacheRead)}
+              />
+            )}
+            {s.lines && (
+              <StatTile
+                inline
+                label="Lines changed"
+                value={
+                  <span className="tabular-nums">
+                    <span className="text-ok">+{fmtCount(s.lines.added)}</span>{" "}
+                    <span className="text-warn">
+                      −{fmtCount(s.lines.removed)}
+                    </span>
+                  </span>
+                }
+                detail={plural(s.lines.files, "file")}
+              />
+            )}
+            {s.subagentTotal && (
+              <StatTile
+                inline
+                label="Subagent cost"
+                value={
+                  <Money
+                    usd={s.subagentTotal.costUSD}
+                    incomplete={(s.subagentTotal.unpricedTokens ?? 0) > 0}
+                    title={`$${s.subagentTotal.costUSDExact} across ${s.subagentTotal.sessions} subagent sessions`}
+                  />
+                }
+              />
+            )}
+          </>
         )}
       </div>
 
-      {s.tokens.input +
-        s.tokens.output +
-        s.tokens.cacheRead +
-        s.tokens.cacheWrite >
-        0 && (
-        <Panel label="Token mix" className="mb-4">
-          <div className="px-3 py-2.5">
-            <TokenMixBar tokens={s.tokens} fmt={fmtTokens} />
-          </div>
-        </Panel>
-      )}
-
+      {!compact &&
+        s.tokens.input +
+          s.tokens.output +
+          s.tokens.cacheRead +
+          s.tokens.cacheWrite >
+          0 && (
+          <details className="mb-2">
+            <summary className="trace-link w-fit cursor-pointer text-xs">
+              Token mix
+            </summary>
+            <div className="py-2">
+              <TokenMixBar tokens={s.tokens} fmt={fmtTokens} />
+            </div>
+          </details>
+        )}
       {s.unpricedTokens ? (
         <p className="mb-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
           {fmtTokens(s.unpricedTokens)} tokens have no resolvable model or
@@ -414,6 +447,31 @@ function SessionContent() {
           tool fetch used to reach the tabs as an empty row set, which they
           reported as "No tool calls recorded" — the archive blamed for the
           request. */}
+      {activeTab === "trace" &&
+        toolPanel(
+          <Trace
+            key={JSON.stringify([agent, sessionId, search.call])}
+            initialCall={search.call}
+            agent={agent}
+            sessionId={sessionId}
+            tools={toolRows}
+            onJump={win.jumpToSeq}
+          />,
+        )}
+      {activeTab === "replay" &&
+        (replay.isLoading ? (
+          <SkeletonRows rows={6} />
+        ) : replay.error ? (
+          <LoadError error={replay.error} />
+        ) : (
+          <Trace
+            replay
+            agent={agent}
+            sessionId={sessionId}
+            tools={replay.data ?? []}
+            onJump={win.jumpToSeq}
+          />
+        ))}
       {activeTab === "commands" &&
         toolPanel(<CommandsTab commands={commands} onJump={win.jumpToSeq} />)}
       {activeTab === "tools" &&

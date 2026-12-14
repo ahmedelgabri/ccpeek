@@ -174,6 +174,12 @@ function Chart({
       ),
     );
   };
+  const [selected, select] = useState<number | null>(null);
+  const index = Math.min(
+    hover ?? selected ?? points.length - 1,
+    points.length - 1,
+  );
+  const current = points[index];
   const h = hover === null ? null : points[hover];
 
   return (
@@ -236,26 +242,24 @@ function Chart({
           strokeLinejoin="round"
           strokeLinecap="round"
         />
-        {h && hover !== null && (
-          <g>
-            <line
-              x1={x(hover)}
-              x2={x(hover)}
-              y1={PAD.top}
-              y2={PAD.top + innerH}
-              stroke="var(--color-edge-strong)"
-              strokeWidth={1}
-            />
-            <circle
-              cx={x(hover)}
-              cy={y(h.promptTokens)}
-              r={4}
-              fill="var(--color-accent)"
-              stroke="var(--color-surface-1)"
-              strokeWidth={2}
-            />
-          </g>
-        )}
+        <g>
+          <line
+            x1={x(index)}
+            x2={x(index)}
+            y1={PAD.top}
+            y2={PAD.top + innerH}
+            stroke="var(--color-edge-strong)"
+            strokeWidth={1}
+          />
+          <circle
+            cx={x(index)}
+            cy={y(current.promptTokens)}
+            r={4}
+            fill="var(--color-accent)"
+            stroke="var(--color-surface-1)"
+            strokeWidth={2}
+          />
+        </g>
         <text
           x={PAD.left}
           y={HEIGHT - 6}
@@ -272,6 +276,36 @@ function Chart({
           request {points.length}
         </text>
       </svg>
+      <input
+        type="range"
+        min={1}
+        max={points.length}
+        aria-label="Model request"
+        className="w-full accent-accent"
+        value={index + 1}
+        onChange={(e) => select(e.currentTarget.valueAsNumber - 1)}
+      />
+      <div className="trace-meta mt-3 flex flex-wrap items-center gap-4">
+        <strong className="text-ink">
+          Request {index + 1} / {points.length}
+        </strong>
+        <span>
+          {fmtTokens(current.promptTokens)} prompt ·{" "}
+          {fmtTokens(current.outputTokens)} output
+        </span>
+        <button
+          className="trace-link"
+          onClick={() => select(points.indexOf(peak))}
+        >
+          Peak {fmtTokens(peak.promptTokens)}
+        </button>
+        <button
+          className="trace-link ml-auto"
+          onClick={() => onJump(current.seq)}
+        >
+          Open request in transcript
+        </button>
+      </div>
       {h && hover !== null && (
         <div
           className="pointer-events-none absolute top-2 rounded-md border border-edge bg-surface-1 px-2.5 py-1.5 shadow-sm"

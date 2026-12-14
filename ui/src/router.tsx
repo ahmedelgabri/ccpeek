@@ -581,7 +581,13 @@ const routeTree = rootRoute.addChildren([
     validateSearch: (s: Record<string, unknown>) => {
       // "transcript" is the default tab and stays out of the URL.
       const { tab } = pickStrings(s, ["tab"]);
-      const out: { tab?: string; seq?: number } = {};
+      const out: { tab?: string; seq?: number; call?: number } = {};
+      if (
+        typeof s.call === "number" &&
+        Number.isSafeInteger(s.call) &&
+        s.call >= 0
+      )
+        out.call = s.call;
       if (tab !== undefined && tab !== "transcript") out.tab = tab;
       if (
         typeof s.seq === "number" &&

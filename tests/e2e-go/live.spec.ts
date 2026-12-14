@@ -87,7 +87,7 @@ test("an open transcript shows appended messages without a reload", async ({
     });
     await page.goto(`${origin}/sessions/claude-code/${SESSION}`);
     await expect(
-      page.getByText("Done, this looks solid. Thanks!"),
+      page.locator("[id^=seq-]").getByText("Done, this looks solid. Thanks!"),
     ).toBeVisible();
 
     // From here on, only the changed suffix may be fetched: a refetch
@@ -112,7 +112,9 @@ test("an open transcript shows appended messages without a reload", async ({
       }) + "\n",
     );
 
-    await expect(page.getByText("A live line from the e2e test")).toBeVisible({
+    await expect(
+      page.locator("[id^=seq-]").getByText("A live line from the e2e test"),
+    ).toBeVisible({
       timeout: 30_000,
     });
     expect(navigations).toBe(1);

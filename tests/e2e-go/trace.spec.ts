@@ -1,0 +1,126 @@
+import { test, expect } from "@playwright/test";
+
+const session = "/sessions/claude-code/11111111-aaaa-bbbb-cccc-111111111111";
+
+test("prompt rail shows turn activity and opens the corresponding transcript row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 840 });
+  await page.goto(session);
+  const rail = page.getByRole("navigation", { name: "Loaded prompts" });
+  const turn = rail.getByRole("button", { name: /Looks good, go ahead/ });
+  await expect(turn).toContainText(/\d+ tool/);
+  await turn.click();
+  await expect(page.locator("#seq-3")).toBeInViewport();
+  await expect(page).toHaveURL(/seq=3/);
+});
+
+test("a session title and its trace link both fit on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/sessions");
+  const title = page.getByText("profile-login-performance", { exact: true });
+  await expect(title).toBeVisible();
+  expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await expect(
+    page.getByRole("link", { name: "Trace: profile-login-performance" }),
+  ).toBeInViewport({ ratio: 1 });
+});
+
+test("direct links keep the selected tab visible on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666?tab=context",
+  );
+  await expect(
+    page.getByRole("tab", { name: "context", selected: true }),
+  ).toBeInViewport({ ratio: 1 });
+});
+
+test("trace tracks select the nearest call and cycle through calls of one kind", async ({
+  page,
+}) => {
+  await page.goto(session + "?tab=trace");
+  const writes = page.getByRole("button", { name: "Next file write" });
+  await expect(writes).toBeVisible();
+  const position = page.getByRole("slider", { name: "Tool call" });
+  await writes.press("Enter");
+  await expect(position).toHaveValue("3");
+  await writes.press("Enter");
+  await expect(position).toHaveValue("5");
+  await writes.click({ position: { x: 1, y: 8 } });
+  await expect(position).toHaveValue("3");
+  await expect(
+    page.getByRole("region", { name: "Selected call" }),
+  ).toContainText("Write");
+});
+
+test("replay includes prompts, tool calls and responses in transcript order", async ({
+  page,
+}) => {
+  await page.goto(session + "?tab=replay");
+  const seek = page.getByRole("slider", { name: "Replay event" });
+  await expect(seek).toBeVisible();
+  const inspector = page.getByRole("region", { name: "Selected call" });
+  await expect(inspector).toContainText("Prompt");
+  await expect(inspector).toContainText("JWT");
+  await expect(page.getByRole("button", { name: "Show tracks" })).toBeVisible();
+  await seek.press("End");
+  await page.getByRole("button", { name: "First event" }).click();
+  await expect(seek).toHaveValue("1");
+  await page.getByRole("button", { name: "Show tracks" }).click();
+  await expect(page.getByRole("button", { name: "Next prompt" })).toBeVisible();
+  await page
+    .getByRole("button", { name: /Edit.*middleware\/auth.go/ })
+    .first()
+    .click();
+  await expect(
+    inspector.locator("diffs-container [data-line]").first(),
+  ).toBeVisible();
+  await inspector.getByRole("button", { name: /↗ #/ }).click();
+  await expect(page).toHaveURL(/seq=\d+/);
+});
+
+test("chronological edits and request samples link to their source messages", async ({
+  page,
+}) => {
+  await page.goto(session + "?tab=files");
+  await page.getByRole("button", { name: "Change history" }).click();
+  const changes = page.getByRole("region", { name: "Change history" });
+  await expect(
+    changes.locator("diffs-container [data-line]").first(),
+  ).toBeVisible();
+  await changes.getByRole("button", { name: /↗ #/ }).click();
+  await expect(page).toHaveURL(/seq=\d+/);
+  await page.goto(
+    "/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666?tab=context",
+  );
+  await expect(
+    page.getByRole("slider", { name: "Model request" }),
+  ).toBeVisible();
+  const request = page.getByRole("slider", { name: "Model request" });
+  await request.press("Home");
+  await page
+    .getByRole("button", { name: "Open request in transcript" })
+    .click();
+  await expect(page).toHaveURL(/seq=\d+/);
+});
+
+test("a failed edit is identified as an attempt in the trace and file history", async ({
+  page,
+}) => {
+  const pi = "/sessions/pi/9f8e7d6c-1111-2222-3333-444455556666";
+  await page.goto(pi + "?tab=trace");
+  const failure = page.getByRole("button", { name: "Next failure" });
+  await expect(failure).toBeVisible();
+  await failure.click();
+  const call = page.getByRole("region", { name: "Selected call" });
+  await expect(call).toContainText("oldText not found");
+  await page.goto(pi + "?tab=files");
+  await expect(page.getByText("1 failed attempt")).toBeVisible();
+});

@@ -117,6 +117,26 @@ export function PageHeader({
   );
 }
 
+export function ActivityStrip({ kinds = [] }: { kinds?: string[] }) {
+  if (!kinds.length) return null;
+  return (
+    <span
+      className="flex w-36 items-center gap-0.5"
+      role="img"
+      aria-label={`Latest calls: ${kinds.map(kindLabel).join(", ")}`}
+      title={kinds.map(kindLabel).join(" → ")}
+    >
+      {kinds.map((kind, i) => (
+        <span
+          key={i}
+          className="h-2 min-w-0 max-w-6 flex-1 rounded-xs"
+          style={{ backgroundColor: toolColor(kind) }}
+        />
+      ))}
+    </span>
+  );
+}
+
 // Money renders a cost figure. Cost is deliberately NOT green: green
 // reads as "good", and it collided with the ok/warn semantics the scan
 // findings depend on. The number carries itself in tabular mono; warn is
@@ -158,7 +178,9 @@ export function StatTile({
   to,
   tone,
   spark,
+  inline = false,
 }: {
+  inline?: boolean;
   label: string;
   value: ReactNode;
   detail?: string;
@@ -167,6 +189,14 @@ export function StatTile({
   tone?: "warn";
   spark?: ReactNode;
 }) {
+  if (inline)
+    return (
+      <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
+        <span className="trace-meta">{label}</span>
+        <span className="font-mono text-data tabular-nums">{value}</span>
+        {detail && <span className="trace-meta">{detail}</span>}
+      </span>
+    );
   const body = (
     <>
       <div className="microlabel">{label}</div>

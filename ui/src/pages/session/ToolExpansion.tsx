@@ -29,10 +29,12 @@ export function ToolExpansion({
   agent,
   sessionId,
   seq,
+  showResult = false,
 }: {
   agent: string;
   sessionId: string;
   seq: number;
+  showResult?: boolean;
 }) {
   const q = useQuery({
     queryKey: [...sessionKey(agent, sessionId), "tooldetail", seq],
@@ -58,28 +60,44 @@ export function ToolExpansion({
     return <p className="font-mono text-meta text-ink-dim">Loading…</p>;
   const d = q.data;
   if (!d) return <LoadError error={q.error ?? "not found"} compact />;
-  if ((d.kind === "file_edit" || d.kind === "file_write") && (d.old || d.new)) {
-    // For file kinds detail IS the path (the list query coalesces
-    // command → file_path), which is the new-file view's language signal.
-    return (
-      <Suspense
-        fallback={<p className="font-mono text-meta text-ink-dim">Loading…</p>}
-      >
-        <DiffView old={d.old ?? ""} new={d.new ?? ""} path={d.detail} />
-      </Suspense>
-    );
-  }
+  const diff =
+    (d.kind === "file_edit" || d.kind === "file_write") && (d.old || d.new);
   return (
-    <div ref={body}>
-      <pre
-        className={`${isScript ? "max-h-[32rem]" : "max-h-64"} overflow-auto rounded-md border border-edge bg-surface px-3 py-2 text-meta leading-relaxed`}
-      >
-        <code
-          className={`block whitespace-pre-wrap ${CODE_LANGUAGE[d.kind] ?? ""}`}
+    <div ref={body} className="space-y-3">
+      {diff ? (
+        <Suspense
+          fallback={
+            <p className="font-mono text-meta text-ink-dim">Loading…</p>
+          }
         >
-          {isScript ? (script.data ?? d.detail) : d.detail}
-        </code>
-      </pre>
+          <DiffView old={d.old ?? ""} new={d.new ?? ""} path={d.detail} />
+        </Suspense>
+      ) : d.detail ? (
+        <pre
+          className={`${isScript ? "max-h-[32rem]" : "max-h-64"} overflow-auto rounded-md border border-edge bg-surface px-3 py-2 text-meta leading-relaxed`}
+        >
+          <code
+            className={`block whitespace-pre-wrap ${CODE_LANGUAGE[d.kind] ?? ""}`}
+          >
+            {isScript ? (script.data ?? d.detail) : d.detail}
+          </code>
+        </pre>
+      ) : (
+        <p className="text-sm text-ink-faint">No detail recorded.</p>
+      )}
+      {showResult && (d.resultExcerpt || d.durationMs != null) && (
+        <div>
+          <div className="microlabel flex justify-between">
+            {d.resultExcerpt && <span>Result excerpt</span>}
+            {d.durationMs != null && <span>{d.durationMs} ms</span>}
+          </div>
+          {d.resultExcerpt && (
+            <pre className="mt-1 max-h-56 overflow-auto font-mono text-data wrap-anywhere whitespace-pre-wrap">
+              {d.resultExcerpt}
+            </pre>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ import {
   FilterBar,
   groupRuns,
   inputCls,
+  ActivityStrip,
   LoadError,
   Loading,
   Money,
@@ -78,6 +79,7 @@ export function SessionsPage() {
         since,
         until,
         subagents: subagents ? "true" : "",
+        activity: "true",
         limit: String(PAGE),
         offset: String(offset),
       }),
@@ -240,6 +242,24 @@ export function SessionsPage() {
       )}
 
       <div className="space-y-3">
+        {groups.length > 0 && (
+          <div
+            aria-hidden
+            className="microlabel hidden items-center border-y border-edge py-2 xl:flex"
+          >
+            <div className="session-columns flex-1 px-4">
+              <span>Updated</span>
+              <span>Agent</span>
+              <span>Session</span>
+              <span>Project</span>
+              <span className="text-right">Messages</span>
+              <span className="text-right">Tools</span>
+              <span className="text-right">Tokens</span>
+              <span className="text-right">Cost</span>
+            </div>
+            <span className="w-60 pl-3">Recent calls</span>
+          </div>
+        )}
         {groups.map((g) => (
           <section key={g.key}>
             <SectionHeading count={plural(g.items.length, "session")}>
@@ -247,7 +267,12 @@ export function SessionsPage() {
             </SectionHeading>
             <ul className="divide-y divide-edge overflow-hidden rounded-md border border-edge">
               {g.items.map((s) => (
-                <SessionRow key={`${s.agent}/${s.id}`} s={s} dense={dense} />
+                <SessionRow
+                  key={`${s.agent}/${s.id}`}
+                  s={s}
+                  dense={dense}
+                  columns
+                />
               ))}
             </ul>
           </section>
@@ -284,66 +309,133 @@ function FilterPill({
   );
 }
 
-function SessionRow({ s, dense }: { s: SessionSummary; dense: boolean }) {
+export function SessionRow({
+  s,
+  dense,
+  columns = false,
+}: {
+  columns?: boolean;
+  s: SessionSummary;
+  dense: boolean;
+}) {
   const tokens = totalTokens(s.tokens);
   return (
-    <li>
+    <li className="flex items-stretch bg-surface-1">
       <Link
         to="/sessions/$agent/$sessionId"
         params={{ agent: s.agent, sessionId: s.id }}
-        className={`block border-l-2 border-transparent bg-surface-1 px-4 transition-colors hover:border-accent hover:bg-surface-2/40 ${
+        className={`block min-w-0 flex-1 border-l-2 border-transparent px-4 transition-colors hover:border-accent hover:bg-surface-2/40 ${
           dense ? "py-1.5" : "py-2.5"
         }`}
       >
-        <div className="flex min-w-0 items-baseline gap-3">
+        <div
+          className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap sm:gap-3 ${columns ? "session-columns" : ""}`}
+        >
           <span
             title={fullWhen(s.modifiedAt)}
             className="shrink-0 font-mono text-meta text-ink-faint tabular-nums"
           >
             {localTime(s.modifiedAt)}
           </span>
-          <AgentChip agent={s.agent} />
-          {s.parentId && (
-            <span
-              title={`Subagent of ${s.parentId}`}
-              className="shrink-0 font-mono text-meta text-ink-faint"
-            >
-              ↳ {s.subagentType || "subagent"}
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {s.title || <span className="text-ink-faint">(untitled)</span>}
+          <span className="shrink-0">
+            <AgentChip agent={s.agent} />
           </span>
-          {(s.subagentCount ?? 0) > 0 && (
-            <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
-              +{plural(s.subagentCount ?? 0, "subagent")}
+          <span className="order-last flex min-w-0 basis-full items-baseline gap-2 sm:order-none sm:flex-1">
+            {s.parentId && (
+              <span
+                title={`Subagent of ${s.parentId}`}
+                className="max-w-24 truncate font-mono text-meta text-ink-faint"
+              >
+                ↳ {s.subagentType || "subagent"}
+              </span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">
+              {s.title || <span className="text-ink-faint">(untitled)</span>}
             </span>
+            {(s.subagentCount ?? 0) > 0 && (
+              <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
+                +{plural(s.subagentCount ?? 0, "subagent")}
+              </span>
+            )}
+          </span>
+          {columns && (
+            <>
+              <span
+                className="trace-meta hidden min-w-0 truncate xl:block"
+                title={s.cwd}
+              >
+                {shortPath(s.cwd)}
+                {!dense && s.gitBranch && (
+                  <span className="block truncate text-ink-faint">
+                    ⎇ {s.gitBranch}
+                  </span>
+                )}
+              </span>
+              {[
+                fmtCount(s.messages),
+                fmtCount(s.toolCalls),
+                fmtTokens(tokens),
+              ].map((value, i) => (
+                <span
+                  className="trace-meta hidden text-right tabular-nums xl:block"
+                  key={i}
+                >
+                  {value}
+                </span>
+              ))}
+            </>
           )}
           {dense && (
-            <span className="hidden shrink-0 font-mono text-meta text-ink-faint tabular-nums sm:inline">
+            <span className="hidden shrink-0 font-mono text-meta text-ink-faint tabular-nums sm:inline xl:hidden">
               {fmtCount(s.messages)} msgs · {fmtTokens(tokens)} tok
             </span>
           )}
           <Money
             usd={s.costUSD}
             incomplete={(s.unpricedTokens ?? 0) > 0}
-            className="shrink-0 text-sm"
+            className="shrink-0 text-right text-sm max-sm:ml-auto"
             title={`$${s.costUSDExact}`}
           />
         </div>
         {!dense && (
-          <div className="mt-1 flex min-w-0 items-baseline gap-3 font-mono text-meta text-ink-faint">
-            <span className="min-w-0 truncate">{shortPath(s.cwd)}</span>
+          <div
+            className={`mt-1 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 font-mono sm:flex-nowrap text-meta text-ink-faint ${columns ? "xl:hidden" : ""}`}
+          >
+            <span className="min-w-0 truncate max-sm:flex-1">
+              {shortPath(s.cwd)}
+            </span>
             {s.gitBranch && (
-              <span className="shrink-0 truncate">⎇ {s.gitBranch}</span>
+              <span className="min-w-0 truncate max-sm:flex-1">
+                ⎇ {s.gitBranch}
+              </span>
             )}
-            <span className="ml-auto shrink-0 tabular-nums">
+            <span className="shrink-0 basis-full tabular-nums sm:ml-auto sm:basis-auto">
               {fmtCount(s.messages)} msgs · {fmtCount(s.toolCalls)} tools ·{" "}
               {fmtTokens(tokens)} tok
             </span>
           </div>
         )}
       </Link>
+      {s.toolCalls > 0 ? (
+        <Link
+          to="/sessions/$agent/$sessionId"
+          params={{ agent: s.agent, sessionId: s.id }}
+          search={{ tab: "trace" }}
+          aria-label={`Trace: ${s.title || s.id}`}
+          className={`flex shrink-0 items-center px-3 font-mono text-xs text-accent hover:bg-accent/10 ${columns ? "xl:w-60" : ""}`}
+        >
+          <span className="mr-3 hidden lg:block">
+            <ActivityStrip kinds={s.recentTools} />
+          </span>
+          Trace →
+        </Link>
+      ) : (
+        columns && (
+          <span className="trace-meta hidden w-60 self-center px-3 xl:block">
+            —
+          </span>
+        )
+      )}
     </li>
   );
 }

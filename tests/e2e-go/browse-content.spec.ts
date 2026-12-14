@@ -90,9 +90,10 @@ test.describe("transcript deep-link paging", () => {
 
     // Deep link into the middle: the anchor sits 100 before the target.
     await page.goto(`/sessions/claude-code/${bigSession}?seq=500`);
-    await expect(page.getByText("deep link message 500")).toBeVisible();
+    const target = page.locator("#seq-500").getByText("deep link message 500");
+    await expect(target).toBeVisible();
     // Overscan can mount the target without actually positioning it on screen.
-    await expect(page.getByText("deep link message 500")).toBeInViewport();
+    await expect(target).toBeInViewport();
 
     // The anchored request covers from_seq=400 with a full page limit.
     expect(
@@ -191,6 +192,62 @@ test.describe("lazy tool payloads", () => {
 // semantics — a windowed grid is not a <table>, so the roles carry it.
 test.describe("session tool tabs", () => {
   const editSession = "11111111-aaaa-bbbb-cccc-111111111111";
+
+  test("trace steps through recorded calls and opens the issuing message", async ({
+    page,
+  }) => {
+    await page.goto(`/sessions/claude-code/${editSession}?tab=trace`);
+    const position = page.getByRole("slider", { name: "Tool call" });
+    await expect(position).toHaveValue("1", { timeout: 5000 });
+    await position.press("ArrowRight");
+    await expect(position).toHaveValue("2");
+    const inspector = page.getByRole("region", { name: "Selected call" });
+    await expect(inspector).toContainText("Edit");
+    await expect(
+      inspector.locator("diffs-container [data-line]").first(),
+    ).toBeVisible();
+    const jump = inspector.getByRole("button", { name: /↗ #/ });
+    const seq = (await jump.innerText()).split("#")[1];
+    await jump.click();
+    await expect(page.getByRole("tab", { name: /transcript/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page).toHaveURL(new RegExp(`[?&]seq=${seq}(&|$)`));
+  });
+
+  test("session activity links to the full trace without loading each tool list", async ({
+    page,
+  }) => {
+    const toolRequests: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/tools")) toolRequests.push(r.url());
+    });
+    await page.goto("/sessions");
+    const link = page.locator(`a[href*="${editSession}"][href*="tab=trace"]`);
+    await expect(
+      link.getByRole("img", {
+        name: /file read, file edit, file write, shell, file write/,
+      }),
+    ).toBeVisible({ timeout: 3000 });
+    expect(toolRequests).toEqual([]);
+    await link.click();
+    await expect(
+      page.getByRole("slider", { name: "Tool call" }),
+    ).toHaveAttribute("max", "5");
+  });
+
+  test("trace replay stops at the last recorded call", async ({ page }) => {
+    await page.goto(`/sessions/claude-code/${editSession}?tab=trace`);
+    const position = page.getByRole("slider", { name: "Tool call" });
+    await position.press("End");
+    await position.press("ArrowLeft");
+    await page.getByRole("button", { name: "Play calls" }).click();
+    await expect(position).toHaveValue("5");
+    await expect(
+      page.getByRole("button", { name: "Replay calls" }),
+    ).toBeVisible();
+  });
 
   test("tools tab renders windowed rows that still expand", async ({
     page,
