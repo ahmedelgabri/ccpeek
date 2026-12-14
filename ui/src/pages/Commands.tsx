@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { LoadMore, usePagedList } from "../paged";
 import { Link, useSearch } from "@tanstack/react-router";
 import { api, shortPath, type CommandRow } from "../api";
@@ -31,6 +31,7 @@ export function CommandsPage() {
   // command list is a link you can send or bookmark, and the back button
   // walks back through the narrowing. They used to be component state, so
   // the one thing you could not do with a filtered view was keep it.
+  const [grouped, setGrouped] = useState(false);
   const search = useSearch({ from: "/commands" });
   const setFilter = useSetFilter("/commands");
   const q = search.q ?? "";
@@ -113,6 +114,14 @@ export function CommandsPage() {
             title="Press / to focus"
             className={`w-64 ${inputCls}`}
           />
+          <button
+            type="button"
+            className="trace-link"
+            aria-pressed={grouped}
+            onClick={() => setGrouped(!grouped)}
+          >
+            {grouped ? "Show all runs" : "Group exact matches"}
+          </button>
           <details className="relative">
             <summary className="cursor-pointer list-none rounded-md border border-edge px-3 py-1.5 font-mono text-xs text-ink-dim hover:text-ink">
               export ▾
@@ -146,7 +155,9 @@ export function CommandsPage() {
         <EmptyNote>No commands match.</EmptyNote>
       )}
 
+      {grouped && <CommandGroups rows={rows} />}
       <ul
+        hidden={grouped}
         ref={listRef}
         className="relative overflow-hidden rounded-md border border-edge"
         style={{ height: virtualizer.getTotalSize() }}
@@ -199,6 +210,65 @@ export function CommandsPage() {
         isFetchingNextPage={isFetchingNextPage}
         onLoadMore={fetchNextPage}
       />
+    </div>
+  );
+}
+
+function CommandGroups({ rows }: { rows: CommandRow[] }) {
+  const [selected, select] = useState("");
+  const groups = new Map<string, CommandRow[]>();
+  for (const row of rows) {
+    const runs = groups.get(row.command);
+    if (runs) runs.push(row);
+    else groups.set(row.command, [row]);
+  }
+  const command = groups.has(selected) ? selected : rows[0]?.command;
+  if (!command) return null;
+  return (
+    <div className="trace-split">
+      <div className="trace-list">
+        <div className="microlabel p-3">
+          {groups.size} commands · {rows.length} loaded runs
+        </div>
+        {[...groups].map(([cmd, runs]) => (
+          <button
+            key={cmd}
+            className="trace-row flex items-center gap-2 font-mono"
+            aria-pressed={command === cmd}
+            onClick={() => select(cmd)}
+          >
+            <span className="truncate">{cmd}</span>
+            <span className="trace-meta ml-auto">×{runs.length}</span>
+          </button>
+        ))}
+      </div>
+      <section className="trace-inspector" aria-label="Run history">
+        <div className="flex items-center justify-between">
+          <h2 className="microlabel">Run history</h2>
+          <CopyButton text={command} />
+        </div>
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap text-data">
+          {command}
+        </pre>
+        {groups.get(command)?.map((c) => (
+          <Link
+            className="block border-t border-edge pt-3 hover:text-accent"
+            key={JSON.stringify([c.agent, c.sessionId, c.toolSeq])}
+            to="/sessions/$agent/$sessionId"
+            params={{ agent: c.agent, sessionId: c.sessionId }}
+            search={{ tab: "trace", call: c.toolSeq }}
+          >
+            <div className="flex flex-wrap gap-2 text-sm">
+              <AgentDot agent={c.agent} />
+              {c.agent} · {c.sessionId.slice(0, 8)}
+              <span className="trace-meta ml-auto">
+                {fmtWhen(c.at ?? "")} ↗
+              </span>
+            </div>
+            {c.cwd && <div className="trace-meta mt-1">{shortPath(c.cwd)}</div>}
+          </Link>
+        ))}
+      </section>
     </div>
   );
 }

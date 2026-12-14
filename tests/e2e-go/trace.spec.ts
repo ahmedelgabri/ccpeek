@@ -165,3 +165,14 @@ test("a failed edit is identified as an attempt in the trace and file history", 
   await page.goto(pi + "?tab=files");
   await expect(page.getByText("1 failed attempt")).toBeVisible();
 });
+
+test("command groups expose runs without losing the original history", async ({
+  page,
+}) => {
+  await page.goto("/commands");
+  await page.getByRole("button", { name: "Group exact matches" }).click();
+  const history = page.getByRole("region", { name: "Run history" });
+  await expect(history.getByRole("link").first()).toBeVisible();
+  await history.getByRole("link").first().click();
+  await expect(page).toHaveURL(/sessions\/.*tab=trace/);
+});

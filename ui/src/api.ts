@@ -235,6 +235,7 @@ export interface Stats {
 }
 
 export interface CommandRow {
+  toolSeq: number;
   command: string;
   at?: string;
   agent: string;

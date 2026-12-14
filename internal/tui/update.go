@@ -143,7 +143,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = nil
 			m.commands = msg.rows
 			m.cmdMore = len(msg.rows) == msg.limit && msg.limit < query.CommandsLimit.Max
-			m.cmdList.move(noMotion, len(m.commands), max(1, (m.bodyHeight()-4)/commandRowLines))
+			m.cmdList.move(noMotion, len(m.commandRows()), max(1, (m.bodyHeight()-4)/commandRowLines))
 		}
 		return m, nil
 	case artifactsMsg:

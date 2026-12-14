@@ -41,12 +41,35 @@ func (m Model) loadCommands(limit int) tea.Cmd {
 // context, and a divider.
 const commandRowLines = 3
 
+func (m Model) commandRows() []query.CommandRow {
+	if m.cmdExact == "" {
+		return m.commands
+	}
+	var rows []query.CommandRow
+	for _, c := range m.commands {
+		if c.Command == m.cmdExact {
+			rows = append(rows, c)
+		}
+	}
+	return rows
+}
+
 func (m Model) keyCommands(key string, mo motion) (Model, tea.Cmd) {
+	rows := m.commandRows()
 	switch key {
+	case "u":
+		if m.cmdExact != "" {
+			m.cmdExact = ""
+		} else if m.cmdList.cursor < len(rows) {
+			m.cmdExact = rows[m.cmdList.cursor].Command
+		}
+		m.cmdList = cursorList{}
+		return m, nil
 	case "/":
 		m.input = textInput{active: true, value: m.cmdFilter.query}
 		return m, nil
 	case "a", "d", "x":
+		m.cmdExact = ""
 		switch key {
 		case "a":
 			m.cmdFilter.agent = cycle(m.agentNames(), m.cmdFilter.agent)
@@ -58,14 +81,14 @@ func (m Model) keyCommands(key string, mo motion) (Model, tea.Cmd) {
 		m.cmdList = cursorList{}
 		return m, m.loadCommands(commandsPage)
 	case "enter":
-		if m.cmdList.cursor < len(m.commands) {
-			c := m.commands[m.cmdList.cursor]
+		if m.cmdList.cursor < len(rows) {
+			c := rows[m.cmdList.cursor]
 			return m.openSession(sessionRef{c.Agent, c.SessionID})
 		}
 	}
 	page := max(1, (m.bodyHeight()-4)/commandRowLines)
-	m.cmdList.move(mo, len(m.commands), page)
-	if m.cmdMore && m.cmdList.cursor >= len(m.commands)-5 {
+	m.cmdList.move(mo, len(rows), page)
+	if m.cmdMore && m.cmdList.cursor >= len(rows)-5 {
 		m.cmdMore = false // until the answer says otherwise
 		return m, m.loadCommands(min(len(m.commands)+commandsPage, query.CommandsLimit.Max))
 	}
@@ -96,12 +119,16 @@ func (m Model) viewCommands(width int) string {
 		ui.Fit(ui.Dim("a:")+agent+"   "+ui.Dim("/:")+text+"   "+ui.Dim("d:")+ui.Ink(f.days.label())+"   "+ui.Dim("x:")+ui.Faint("clear"), width),
 		"",
 	}
-	if len(m.commands) == 0 {
+	commands := m.commandRows()
+	if m.cmdExact != "" {
+		header[2] = ui.Fit(ui.Fg("accent").Render("Run history")+" · "+ui.Plural(len(commands), "exact match")+" in loaded rows · u all", width)
+	}
+	if len(commands) == 0 {
 		return strings.Join(append(header, ui.Faint("No commands match.")), "\n")
 	}
 	inner := max(1, width-1)
 	var rows [][]string
-	for _, c := range m.commands {
+	for _, c := range commands {
 		cmd := ui.Fg("tool-shell").Render("$ ") + ui.Ink(ui.OneLine(ui.ShortPath(c.Command)))
 		session := ui.Sanitize(c.SessionID)
 		if len(session) > 8 {

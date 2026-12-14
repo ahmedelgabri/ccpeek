@@ -7,6 +7,14 @@ import (
 	"testing"
 )
 
+func TestLibraryInspectors(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	runs := press(t, press(t, m, "5"), "u")
+	if !strings.Contains(runs.View(), "Run history") {
+		t.Fatal("missing command runs")
+	}
+}
+
 func TestPromptAndContextJumps(t *testing.T) {
 	m := start(t, newFixture(t).svc).m
 	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})

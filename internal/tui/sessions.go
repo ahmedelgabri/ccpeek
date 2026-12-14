@@ -147,7 +147,7 @@ func (m Model) keyInput(key string) (Model, tea.Cmd) {
 		m.input.active = false
 		value := strings.TrimSpace(m.input.value)
 		if m.view == viewCommands {
-			m.cmdFilter.query, m.cmdList = value, cursorList{}
+			m.cmdFilter.query, m.cmdList, m.cmdExact = value, cursorList{}, ""
 			return m, m.loadCommands(commandsPage)
 		}
 		m.sessFilter.query = value

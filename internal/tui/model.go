@@ -108,6 +108,7 @@ type Model struct {
 	cmdFilter  commandsFilter
 	cmdList    cursorList
 	cmdMore    bool
+	cmdExact   string
 	returnView view
 
 	artifacts []query.ArtifactSummary

@@ -353,6 +353,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 
 // CommandRow is one shell command with its session context.
 type CommandRow struct {
+	ToolSeq   int    `json:"toolSeq"`
 	Command   string `json:"command"`
 	At        string `json:"at,omitempty"`
 	Agent     string `json:"agent"`
@@ -386,7 +387,7 @@ const commandsFrom = `
 // One text, so a column added to one reading cannot go missing from the
 // other.
 const commandsSelect = `
-	SELECT tc.command,
+	SELECT tc.seq, tc.command,
 	       COALESCE(tc.started_at, ''),
 	       a.slug, se.external_id, se.cwd` + commandsFrom
 
@@ -433,7 +434,7 @@ func scanCommands(rows *sql.Rows, fn func(CommandRow) error) error {
 	defer rows.Close()
 	for rows.Next() {
 		var c CommandRow
-		if err := rows.Scan(&c.Command, &c.At, &c.Agent, &c.SessionID, &c.CWD); err != nil {
+		if err := rows.Scan(&c.ToolSeq, &c.Command, &c.At, &c.Agent, &c.SessionID, &c.CWD); err != nil {
 			return err
 		}
 		if err := fn(c); err != nil {

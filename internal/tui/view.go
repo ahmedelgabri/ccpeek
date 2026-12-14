@@ -105,7 +105,7 @@ func (m Model) viewFooter() string {
 	case viewInsights:
 		help = "h/l tab · a/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewCommands:
-		help = "j/k ^d/^u gg/G move · enter session · / text · a/d/x filters · q quit"
+		help = "j/k ^d/^u gg/G move · u runs · enter session · / text · a/d/x filters · q quit"
 		if m.input.active {
 			help = "type a command filter · enter apply · esc cancel · ctrl+u clear"
 		}
