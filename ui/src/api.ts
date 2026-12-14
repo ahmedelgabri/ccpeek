@@ -526,8 +526,7 @@ export const api = {
   ) => get<ToolStat[]>("/tool-stats", f),
 };
 
-// The validated per-agent palette (also defined as CSS vars in
-// styles.css) — color follows the agent everywhere in the UI.
+// Charts and DOM labels resolve the same tokens in either color scheme.
 export const AGENT_COLOR: Record<string, string> = {
   "claude-code": "var(--color-agent-claude)",
   pi: "var(--color-agent-pi)",
@@ -569,11 +568,13 @@ export function clipCommand(cmd: string, max = 60): string {
 export function fmtCost(usd: number, incomplete = false): string {
   if (!(usd > 0)) return incomplete ? "—+" : "—";
   const cost =
-    usd >= 1
-      ? `$${usd.toFixed(2)}`
-      : usd >= 0.01
-        ? `$${usd.toFixed(3)}`
-        : "<$0.01";
+    usd >= 1_000_000
+      ? `$${compact.format(usd)}`
+      : usd >= 1
+        ? `$${usd.toFixed(2)}`
+        : usd >= 0.01
+          ? `$${usd.toFixed(3)}`
+          : "<$0.01";
   return incomplete ? `${cost}+` : cost;
 }
 
@@ -589,20 +590,20 @@ export function fmtCostExact(usd: number): string {
   return `$${fmtCostDecimal(usd)}`;
 }
 
-/** fmtTokens abbreviates TOKEN magnitudes, where a thousands suffix is
- *  the conventional and useful reading. */
+// Compact notation promotes a rounded 1000M to 1.0B automatically.
+const compact = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
 export function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
+  return Math.abs(n) >= 1000 ? compact.format(n).replace("K", "k") : String(n);
 }
 
-/** fmtCount formats a COUNT of entities — messages, commands, tool calls,
- *  sessions. These were going through fmtTokens, which rendered 1,413
- *  messages as "1.4k": an abbreviation built for six-figure token totals,
- *  applied to numbers a reader wants exactly. */
+// Keep ordinary entity counts exact, even where we abbreviate tokens.
 export function fmtCount(n: number): string {
-  return n.toLocaleString();
+  return Math.abs(n) >= 1_000_000 ? compact.format(n) : n.toLocaleString();
 }
 
 /** plural picks the noun form for a count, so rows stop reading

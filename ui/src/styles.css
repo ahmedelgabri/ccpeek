@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /* Instrument-panel tokens: ink surfaces, hairline edges, one mint
-   accent, and the validated per-agent palette (worst adjacent CVD ΔE
-   15.7 on surface-1; see CostTimeline). Mono carries data, Sans prose.
+   accent, and one color per agent across charts, tables and chips.
+   Mono carries data, Sans prose.
 
    No font ships in the binary: the stacks name preferred faces (Plex
    first) that render only where locally installed, then fall through
@@ -57,11 +57,11 @@
   --color-ok: light-dark(#21663c, #8ddfa7);
   --color-warn: light-dark(#8b4516, #ffae83);
 
-  --color-agent-claude: light-dark(#2c6ecb, #3987e5);
-  --color-agent-pi: light-dark(#0f7d58, #199e70);
-  --color-agent-codex: light-dark(#9a6700, #c98500);
-  --color-agent-opencode: light-dark(#6d5fc9, #9085e9);
-  --color-agent-cursor: light-dark(#c94f4f, #e66767);
+  --color-agent-claude: light-dark(#6742bb, #b7a3ff);
+  --color-agent-pi: light-dark(#006b55, #71e4bf);
+  --color-agent-codex: light-dark(#165f92, #79bdff);
+  --color-agent-opencode: light-dark(#80540c, #f1bd76);
+  --color-agent-cursor: light-dark(#aa3737, #ff8989);
   --color-agent-antigravity: light-dark(#a82472, #e879b9);
 
   /* Transcript registers: prompts use violet and replies use mint. Identity never rides on color alone — glyphs, labels, and
@@ -96,29 +96,219 @@ body {
   @apply bg-surface font-sans text-ink antialiased;
 }
 
+/* The native arrow ignores inline padding. Keep it in forced-colors mode. */
+@media (forced-colors: none) {
+  select:not([multiple], [size]) {
+    appearance: none;
+    padding-right: 1.875rem;
+    background-image:
+      linear-gradient(
+        45deg,
+        transparent 43%,
+        currentColor 43% 64%,
+        transparent 64%
+      ),
+      linear-gradient(
+        -45deg,
+        transparent 43%,
+        currentColor 43% 64%,
+        transparent 64%
+      );
+    background-size: 0.3125rem 0.3125rem;
+    background-position:
+      right 0.9375rem center,
+      right 0.625rem center;
+    background-repeat: no-repeat;
+  }
+}
+
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
 .session-columns {
-  @apply flex min-w-0 items-center gap-3 xl:grid;
-  grid-template-columns:
-    4.5rem 7rem minmax(0, 1.65fr) minmax(0, 1fr)
-    5rem 4rem 5rem 5rem;
+  @apply grid min-w-0 items-center gap-x-3 gap-y-1;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+@media (width >= 40rem) {
+  .session-columns {
+    grid-template-columns: 4rem minmax(0, 1fr) 11rem;
+  }
 }
 
 /* A short list and its inspector share the same selection treatment
-   across Live, Projects, Commands, Search and Artifacts. */
+   across Projects, Commands, Search and Artifacts. */
+
+.instrument {
+  @apply grid min-w-0 overflow-hidden rounded-card border border-edge;
+  grid-template-columns: minmax(0, 1fr);
+}
+.instrument > * {
+  min-width: 0;
+}
+.instrument > :nth-child(2) {
+  @apply border-t border-edge;
+}
+.instrument[data-layout="library"] {
+  overflow: visible;
+}
+.instrument > section {
+  @apply rounded-none border-x-0 border-b-0;
+}
+.instrument.embedded {
+  border: 0;
+  border-radius: 0;
+}
+.instrument > section:first-child {
+  @apply border-t-0;
+}
+.trace-inspector,
+.instrument-readout {
+  @apply space-y-4 bg-surface-1 p-4 sm:p-5;
+}
+@media (width >= 64rem) {
+  .instrument {
+    grid-template-columns: minmax(0, 1.8fr) minmax(19rem, 1fr);
+  }
+  .instrument > :nth-child(2) {
+    @apply border-t-0 border-l;
+  }
+  .instrument[data-layout="summary"] {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 3.6fr);
+  }
+  .instrument[data-layout="library"] {
+    grid-template-columns: minmax(16rem, 1fr) minmax(0, 2.4fr);
+  }
+}
+.metric-row {
+  @apply grid min-w-0 grid-cols-2 divide-x divide-edge overflow-hidden rounded-card border border-edge bg-surface-1 sm:grid-cols-4;
+}
+.metric-row > * {
+  @apply rounded-none border-y-0 border-l-0 bg-transparent;
+}
+.metric-row > :nth-child(n + 3) {
+  @apply max-sm:border-t;
+}
+.trace-scale {
+  background-image: linear-gradient(
+    to right,
+    var(--color-edge) 1px,
+    transparent 1px
+  );
+  background-size: 25% 100%;
+  box-shadow: inset -1px 0 var(--color-edge);
+}
+.branch-line {
+  @apply grid items-center gap-x-4;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (width >= 40rem) {
+  .branch-line {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+.trace-track {
+  @apply relative min-w-0 overflow-hidden;
+}
+.trace-track::before {
+  content: "";
+  @apply absolute inset-x-0 top-1/2 border-t border-edge/60;
+}
+.trace-axis {
+  @apply flex justify-between font-mono text-micro text-ink-faint tabular-nums;
+}
+.trace-axis > :nth-child(even) {
+  @apply max-sm:hidden;
+}
+.trace-cursor {
+  @apply pointer-events-none absolute inset-y-0 border-l border-dashed border-accent;
+}
+/* Only the project picker owns a scroll area. Browse panes use the document. */
+:root {
+  --page-top: 0px;
+}
+@media (width >= 80rem) {
+  :root {
+    --page-top: 3.5rem;
+  }
+}
 .trace-split {
-  @apply grid min-w-0 overflow-hidden rounded-card border border-edge lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)];
+  @apply grid min-w-0 grid-cols-1 overflow-clip rounded-card border border-edge;
 }
 .trace-list {
-  @apply max-h-80 min-w-0 divide-y divide-edge overflow-auto lg:max-h-[70vh];
+  @apply min-w-0 divide-y divide-edge;
+}
+.page-inspector {
+  scroll-margin-top: var(--page-top);
+}
+@media (width >= 64rem) {
+  .trace-split {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .trace-split[data-layout="list"] {
+    grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
+  }
+  .page-inspector[data-pinned] {
+    position: sticky;
+    top: var(--page-top);
+  }
+}
+.active-sessions {
+  @apply mb-5 overflow-clip rounded-card border border-accent/50;
+  background: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface));
+}
+.active-sessions[data-pinned] {
+  position: sticky;
+  top: var(--page-top);
+  z-index: 10;
 }
 .trace-row {
   @apply block w-full min-w-0 cursor-pointer border-l-2 border-l-transparent px-4 py-3 text-left text-sm hover:bg-surface-2 aria-pressed:border-l-accent aria-pressed:bg-accent/10;
 }
+.matrix-row {
+  @apply grid items-center gap-4 border-l-2 border-l-transparent px-4 py-4;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 3rem;
+}
+.matrix-row:has(button[aria-pressed]:hover) {
+  @apply bg-surface-2;
+}
+.matrix-row[data-selected="true"] {
+  @apply border-l-accent bg-accent/10;
+}
+.matrix-row > :last-child {
+  grid-column: 3;
+}
+@media (width < 40rem) {
+  .matrix-row {
+    grid-template-columns: 1fr auto;
+    gap: 0.5rem;
+  }
+  .matrix-row > :last-child {
+    grid-area: 1 / 2;
+  }
+  .matrix-row > :nth-child(2):not(:last-child) {
+    grid-column: 1 / -1;
+  }
+}
 .trace-inspector {
-  @apply min-w-0 space-y-4 border-t border-edge bg-surface-1 p-5 wrap-anywhere lg:border-t-0 lg:border-l;
+  @apply min-w-0 border-t border-edge wrap-anywhere lg:border-t-0 lg:border-l;
 }
 .trace-link {
   @apply text-sm font-medium text-accent hover:underline;
+}
+.cost-estimated {
+  background: repeating-linear-gradient(
+    120deg,
+    var(--color-ink-faint) 0 2px,
+    var(--color-edge) 2px 4px
+  );
+}
+.series-key {
+  @apply inline-flex items-center gap-2;
+}
+.series-key::before {
+  content: "";
+  @apply size-1.5 bg-current;
 }
 .trace-meta {
   @apply font-mono text-xs text-ink-dim;
@@ -240,9 +430,9 @@ diffs-container {
   --diffs-light: var(--color-ink);
   --diffs-dark: var(--color-ink);
   --diffs-addition-color: var(--color-ok);
-  --diffs-deletion-color: var(--color-agent-cursor);
+  --diffs-deletion-color: var(--color-warn);
   --diffs-font-family: var(--font-mono);
   --diffs-header-font-family: var(--font-sans);
-  --diffs-font-size: var(--text-meta);
-  --diffs-line-height: calc(var(--text-meta) * 1.625);
+  --diffs-font-size: var(--text-data);
+  --diffs-line-height: calc(var(--text-data) * 1.625);
 }

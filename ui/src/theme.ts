@@ -87,7 +87,7 @@ export function useResolvedTheme(): "light" | "dark" {
 export function cssColor(token: string): string {
   const probe = document.createElement("span");
   probe.style.display = "none";
-  probe.style.color = `var(${token})`;
+  probe.style.color = token.startsWith("--") ? `var(${token})` : token;
   document.body.appendChild(probe);
   const color = getComputedStyle(probe).color;
   probe.remove();

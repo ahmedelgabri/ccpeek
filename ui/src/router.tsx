@@ -9,27 +9,14 @@ import {
   useNavigate,
   useSearch,
 } from "@tanstack/react-router";
-import {
-  Suspense,
-  useCallback,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { OverviewPage } from "./pages/Overview";
 import { Palette } from "./Palette";
 import { NAV } from "./nav";
 import { ErrorBoundary, ErrorPanel } from "./ErrorState";
 import { useThemePref, type ThemePref } from "./theme";
-import {
-  Loading,
-  PALETTE_KEY,
-  SkeletonRows,
-  isApple,
-  openPalette,
-  useKeyShortcut,
-} from "./ui";
+import { Loading, PALETTE_KEY, SkeletonRows, openPalette } from "./ui";
 import type { ArchiveStatus } from "./api";
 
 // Keep Overview eager so the landing route renders without an extra chunk
@@ -234,13 +221,11 @@ const THEME_GLYPH: Record<ThemePref, string> = {
   dark: "☾",
 };
 
-function ThemeToggle({ compact = false }: { compact?: boolean }) {
+function ThemeToggle() {
   // Shared state, not a copy per instance — see useThemePref.
   const [pref, setPref] = useThemePref();
   const next = THEME_ORDER[(THEME_ORDER.indexOf(pref) + 1) % 3];
   const label = `Theme: ${pref} — click for ${next}`;
-  // Compact drops the text and leans on the glyph; the accessible name
-  // stays the full label.
   return (
     <button
       onClick={() => setPref(next)}
@@ -251,36 +236,12 @@ function ThemeToggle({ compact = false }: { compact?: boolean }) {
       <span aria-hidden className="text-sm leading-none xl:text-lg">
         {THEME_GLYPH[pref]}
       </span>
-      {!compact && <span className="xl:hidden">theme · {pref}</span>}
+      <span className="xl:hidden">theme · {pref}</span>
     </button>
   );
 }
 
-// The collapsed rail's short forms, keyed by NAV label. Two characters
-// where one is ambiguous: Sessions/Scan and Commands/Compare share
-// initials. Each link keeps its full label as title and aria-label, so
-// only the visible text shrinks.
-const NAV_ABBR: Record<string, string> = {
-  Overview: "O",
-  Sessions: "Se",
-  Live: "L",
-  Projects: "Pr",
-  Find: "F",
-  Usage: "U",
-  Insights: "In",
-  Commands: "Co",
-  Artifacts: "A",
-  Scan: "Sc",
-  Compare: "Cp",
-};
-
-function NavLinks({
-  onNavigate,
-  collapsed = false,
-}: {
-  onNavigate?: () => void;
-  collapsed?: boolean;
-}) {
+function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <>
       {NAV.map((n) => (
@@ -288,8 +249,6 @@ function NavLinks({
           key={n.to}
           to={n.to}
           onClick={onNavigate}
-          title={collapsed ? n.label : undefined}
-          aria-label={collapsed ? n.label : undefined}
           activeProps={{
             className:
               "border-l-2 border-accent bg-surface-2/70 text-ink xl:bg-transparent xl:text-accent",
@@ -299,69 +258,23 @@ function NavLinks({
               "border-l-2 border-transparent text-ink-dim hover:bg-surface-2/40 hover:text-ink",
           }}
           activeOptions={{ exact: n.exact ?? false }}
-          className={`rounded-r py-1.5 font-sans text-data transition-colors xl:flex xl:items-center xl:rounded-none xl:border-b-2 xl:border-l-0 xl:px-2 xl:text-sm ${
-            collapsed ? "px-0 text-center" : "px-3"
-          }`}
+          className="rounded-r px-3 py-1.5 font-sans text-data transition-colors xl:flex xl:items-center xl:rounded-none xl:border-b-2 xl:border-l-0 xl:px-2 xl:text-sm"
         >
-          {collapsed ? (NAV_ABBR[n.label] ?? n.label.slice(0, 2)) : n.label}
+          {n.label}
         </Link>
       ))}
     </>
   );
 }
 
-// The sidebar's collapsed state persists in localStorage — read
-// synchronously in the useState initializer (the getThemePref pattern) so
-// the first paint is already the remembered width, and guarded because
-// storage access can throw (blocked third-party storage, private modes).
-const SIDEBAR_KEY = "ccpeek-sidebar";
-
-function getSidebarCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
-  } catch {
-    return false;
-  }
-}
-
-function storeSidebarCollapsed(collapsed: boolean) {
-  try {
-    if (collapsed) localStorage.setItem(SIDEBAR_KEY, "collapsed");
-    else localStorage.removeItem(SIDEBAR_KEY);
-  } catch {
-    // Unstorable is fine — the toggle still works for the session.
-  }
-}
-
-// The rail is too narrow for "Ctrl K", so the collapsed hint uses the
-// caret notation for Ctrl. Apple platforms keep ⌘K, which already fits.
-const RAIL_PALETTE_KEY = isApple ? "⌘K" : "^K";
-
-function SidebarFooter({
-  collapsed,
-  onToggle,
-}: {
-  collapsed: boolean;
-  onToggle: () => void;
-}) {
+function SidebarFooter() {
   return (
-    <div
-      className={`mt-auto space-y-2 pb-4 xl:mt-0 xl:ml-auto xl:flex xl:flex-row xl:items-center xl:gap-2 xl:space-y-0 xl:pb-0 ${
-        collapsed ? "flex flex-col items-center px-1" : "px-4"
-      }`}
-    >
-      <ThemeToggle compact={collapsed} />
-      {collapsed ? (
-        <span
-          className="inline-block h-1.5 w-1.5 rounded-full bg-ok"
-          title="local · 127.0.0.1"
-        />
-      ) : (
-        <div className="microlabel flex items-center gap-2 xl:hidden min-[1640px]:flex">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-ok" />
-          local · 127.0.0.1
-        </div>
-      )}
+    <div className="mt-auto space-y-2 px-4 pb-4 xl:mt-0 xl:ml-auto xl:flex xl:items-center xl:gap-2 xl:space-y-0 xl:pb-0">
+      <ThemeToggle />
+      <div className="microlabel flex items-center gap-2 xl:hidden min-[1640px]:flex">
+        <span className="inline-block h-1.5 w-1.5 rounded-full bg-ok" />
+        local · 127.0.0.1
+      </div>
       {/* A real button: the hint used to be an inert <kbd> that looked
           exactly like a control, so clicking it did nothing. */}
       <button
@@ -370,32 +283,13 @@ function SidebarFooter({
         aria-label="Search"
         className="inline-flex items-center gap-3 rounded-control border border-edge px-2 py-1 font-mono text-xs text-ink-dim transition-colors hover:border-edge-strong hover:text-ink"
       >
-        {collapsed ? (
-          RAIL_PALETTE_KEY
-        ) : (
-          <>
-            Search <kbd className="text-ink-faint">{PALETTE_KEY}</kbd>
-          </>
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={!collapsed}
-        title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        className="microlabel flex items-center gap-2 transition-colors hover:text-ink"
-      >
-        <span aria-hidden className="text-xs leading-none xl:px-1 xl:text-base">
-          {collapsed ? "»" : "«"}
-        </span>
-        {!collapsed && <span className="xl:hidden">collapse</span>}
+        Search <kbd className="text-ink-faint">{PALETTE_KEY}</kbd>
       </button>
     </div>
   );
 }
 
-function Wordmark({ compact = false }: { compact?: boolean }) {
+function Wordmark() {
   return (
     <span className="inline-flex items-center gap-2 font-sans text-lg font-semibold tracking-tight">
       <svg
@@ -405,49 +299,29 @@ function Wordmark({ compact = false }: { compact?: boolean }) {
       >
         <path d="M0 0h10v5H5v14h5v5H0zM15 0h10v24H15v-5h5V5h-5zM10 10h5v5h-5z" />
       </svg>
-      {!compact && "ccpeek"}
+      ccpeek
     </span>
   );
 }
 
 function Layout() {
   const [menu, setMenu] = useState(false);
-  // The desktop rail collapses to a slim strip of abbreviations, and the
-  // choice survives restarts. Below md the disclosure menu takes over and
-  // this state simply does not apply.
-  const [collapsed, setCollapsed] = useState(getSidebarCollapsed);
-  const toggleSidebar = useCallback(() => setCollapsed((v) => !v), []);
-  useEffect(() => storeSidebarCollapsed(collapsed), [collapsed]);
-  useKeyShortcut("[", toggleSidebar);
   return (
     <div className="flex min-h-screen">
-      <aside
-        className={`fixed inset-y-0 left-0 hidden flex-col border-r border-edge bg-surface-1 overflow-y-auto md:flex xl:bottom-auto xl:z-20 xl:h-14 xl:w-full xl:flex-row xl:items-center xl:gap-1 xl:border-r-0 xl:border-b xl:bg-surface xl:px-4 ${
-          collapsed ? "w-12" : "w-52"
-        }`}
-      >
-        <Link
-          to="/"
-          aria-label={collapsed ? "ccpeek" : undefined}
-          title={collapsed ? "ccpeek" : undefined}
-          className={`flex items-center gap-0 pt-5 pb-4 xl:py-0 ${
-            collapsed ? "justify-center" : "px-4"
-          }`}
-        >
-          <Wordmark compact={collapsed} />
+      <aside className="fixed inset-y-0 left-0 hidden w-52 flex-col border-r border-edge bg-surface-1 overflow-y-auto md:flex xl:bottom-auto xl:z-20 xl:h-14 xl:w-full xl:flex-row xl:items-center xl:gap-1 xl:border-r-0 xl:border-b xl:bg-surface xl:px-4">
+        <Link to="/" className="flex items-center px-4 pt-5 pb-4 xl:py-0">
+          <Wordmark />
         </Link>
         <nav
           aria-label="Main"
-          className={`flex flex-col gap-0.5 xl:h-full xl:flex-row xl:gap-0 ${collapsed ? "px-1" : "px-2"}`}
+          className="flex flex-col gap-0.5 px-2 xl:h-full xl:flex-row xl:gap-0"
         >
-          <NavLinks collapsed={collapsed} />
+          <NavLinks />
         </nav>
-        <SidebarFooter collapsed={collapsed} onToggle={toggleSidebar} />
+        <SidebarFooter />
       </aside>
 
-      <div
-        className={`min-w-0 flex-1 xl:pt-14 xl:pl-0 ${collapsed ? "md:pl-12" : "md:pl-52"}`}
-      >
+      <div className="min-w-0 flex-1 md:pl-52 xl:pt-14 xl:pl-0">
         <div className="mx-auto max-w-[1500px] px-5 py-5">
           {/* Below md the rail becomes a real disclosure menu. The old
               fallback wrapped every link inline around the logo, which

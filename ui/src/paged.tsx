@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 // usePagedList is the offset-paged list every browse page runs on:
@@ -41,6 +41,56 @@ export function usePagedList<T>(
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage,
   };
+}
+
+// A short page keeps a side inspector readable without a second scrollbar.
+export function InspectorPages<T>({
+  rows,
+  label,
+  children,
+  more,
+}: {
+  rows: T[];
+  label: string;
+  children: (visible: T[]) => ReactNode;
+  more?: ReactNode;
+}) {
+  const size = 4;
+  const [offset, setOffset] = useState(0);
+  const start = Math.min(
+    offset,
+    Math.max(0, Math.floor((rows.length - 1) / size) * size),
+  );
+  const end = Math.min(start + size, rows.length);
+  return (
+    <>
+      {children(rows.slice(start, end))}
+      {rows.length > size && (
+        <div className="trace-meta flex items-center justify-between gap-2 border-t border-edge pt-3">
+          <button
+            className="hover:text-accent disabled:opacity-40"
+            aria-label={`Previous ${label}`}
+            disabled={!start}
+            onClick={() => setOffset(start - size)}
+          >
+            ← Previous
+          </button>
+          <span>
+            {start + 1}–{end} of {rows.length}
+          </span>
+          <button
+            className="hover:text-accent disabled:opacity-40"
+            aria-label={`Next ${label}`}
+            disabled={end === rows.length}
+            onClick={() => setOffset(end)}
+          >
+            Next →
+          </button>
+        </div>
+      )}
+      {end === rows.length && more}
+    </>
+  );
 }
 
 // LoadMore is the button that goes with it — nothing renders when there is

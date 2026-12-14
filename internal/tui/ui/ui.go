@@ -6,6 +6,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -27,6 +28,49 @@ var (
 )
 
 // Faint, Dim and Ink are the web UI's ink ramp.
+// Axis puts both endpoints on the same columns as the marks above them.
+func Axis(first, last string, width int) string {
+	if Width(first)+Width(last)+1 > width {
+		return Faint(Fit(first, width))
+	}
+	return Faint(Fit(first, width-Width(last)) + last)
+}
+
+func ChangeLines(old, updated string, width, limit int) []string {
+	split := func(text string) []string {
+		if text == "" {
+			return nil
+		}
+		return strings.Split(strings.TrimSuffix(SanitizeMultiline(text), "\n"), "\n")
+	}
+	before, after := split(old), split(updated)
+	// Excerpt numbers are relative to the recording, not the file on disk.
+	start := 0
+	for start < min(len(before), len(after)) && before[start] == after[start] {
+		start++
+	}
+	for len(before) > start && len(after) > start && before[len(before)-1] == after[len(after)-1] {
+		before, after = before[:len(before)-1], after[:len(after)-1]
+	}
+	before, after = before[start:], after[start:]
+	if limit <= 0 {
+		return nil
+	}
+	// Leave room for the replacement even when the deleted block fills the pane.
+	n := min(len(before), max((limit+1)/2, limit-len(after)))
+	var lines []string
+	for _, part := range []struct {
+		sign, tone string
+		rows       []string
+	}{{"− ", "warn", before[:n]}, {"+ ", "ok", after[:min(len(after), limit-n)]}} {
+		for i, line := range part.rows {
+			gutter := Faint(fmt.Sprintf("%4d ", start+i+1))
+			lines = append(lines, Fit(gutter+Fg(part.tone).Render(part.sign+line), width))
+		}
+	}
+	return lines
+}
+
 func Faint(s string) string { return inkFaint.Render(s) }
 func Dim(s string) string   { return inkDim.Render(s) }
 func Ink(s string) string   { return ink.Render(s) }
@@ -271,6 +315,8 @@ func OneLine(s string) string {
 func Cost(usd float64, incomplete bool) string {
 	s := "—"
 	switch {
+	case usd >= 1_000_000:
+		s = "$" + compact(usd)
 	case usd >= 1:
 		s = fmt.Sprintf("$%.2f", usd)
 	case usd >= 0.01:
@@ -284,19 +330,29 @@ func Cost(usd float64, incomplete bool) string {
 	return s
 }
 
-// Tokens abbreviates token magnitudes like the web UI's fmtTokens.
-func Tokens(n int64) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1e3)
+func compact(n float64) string {
+	for _, suffix := range []string{"k", "M", "B", "T"} {
+		n /= 1000
+		rounded := math.Round(n*10) / 10
+		if math.Abs(rounded) < 1000 || suffix == "T" {
+			return fmt.Sprintf("%.1f%s", rounded, suffix)
+		}
 	}
 	return fmt.Sprint(n)
 }
 
-// Count formats an exact count with thousands separators.
+func Tokens(n int64) string {
+	if n >= 1000 || n <= -1000 {
+		return compact(float64(n))
+	}
+	return fmt.Sprint(n)
+}
+
+// Keep ordinary entity counts exact, even where we abbreviate tokens.
 func Count(n int) string {
+	if n >= 1_000_000 || n <= -1_000_000 {
+		return compact(float64(n))
+	}
 	s := fmt.Sprint(n)
 	if n < 0 {
 		return "-" + Count(-n)

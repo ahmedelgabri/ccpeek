@@ -1,5 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
+import { fmtTokens, fmtCount } from "../../ui/src/api";
+
+test("large totals use millions, billions and trillions without rounding to 1000M", () => {
+  expect(fmtTokens(12_500_000)).toBe("12.5M");
+  expect(fmtTokens(999_999_999)).toBe("1.0B");
+  expect(fmtTokens(3_200_000_000_000)).toBe("3.2T");
+  expect(fmtCount(2_500_000_000)).toBe("2.5B");
+});
 
 // Regression cover for the UI/UX pass. Each test pins a defect that
 // shipped and was found by looking at the running app rather than by
@@ -222,33 +230,16 @@ test.describe("accessibility", () => {
   });
 });
 
-test.describe("sidebar", () => {
-  // The rail collapses to a slim strip of abbreviations. Nothing may be
-  // lost in the shrink: every link keeps its full accessible name, the
-  // choice survives a reload, and `[` toggles it from the keyboard.
-  test("collapses to a rail, persists, and stays operable", async ({
-    page,
-  }) => {
-    await page.goto("/");
-    const aside = page.locator("aside");
-    const sessions = aside.getByRole("link", { name: "Sessions" });
-    await expect(sessions).toHaveText("Sessions");
-
-    await aside.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(sessions).toHaveText("Se");
-    await sessions.click();
-    await expect(page).toHaveURL(/\/sessions/);
-
-    await page.reload();
-    const expand = aside.getByRole("button", { name: "Expand sidebar" });
-    await expect(expand).toBeVisible();
-    await expect(expand).toHaveAttribute("aria-expanded", "false");
-    await expect(sessions).toHaveText("Se");
-
-    await expand.click();
-    await expect(sessions).toHaveText("Sessions");
-
-    await page.keyboard.press("[");
-    await expect(sessions).toHaveText("Se");
-  });
+test("main navigation keeps full labels when pressing [", async ({ page }) => {
+  await page.goto("/");
+  const aside = page.locator("aside");
+  const projects = aside.getByRole("link", { name: "Projects" });
+  await expect(projects).toHaveText("Projects");
+  await page.keyboard.press("[");
+  await expect(projects).toHaveText("Projects");
+  await expect(
+    aside.getByRole("button", { name: /(?:Collapse|Expand) sidebar/ }),
+  ).toHaveCount(0);
+  await projects.click();
+  await expect(page).toHaveURL(/\/sessions/);
 });

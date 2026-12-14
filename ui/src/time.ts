@@ -88,6 +88,15 @@ export function todayUTC(): number {
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
 }
 
+export function durationMs(session: {
+  createdAt: string;
+  modifiedAt: string;
+}): number | null {
+  const start = Date.parse(session.createdAt),
+    end = Date.parse(session.modifiedAt);
+  return end >= start ? end - start : null;
+}
+
 /** fmtDuration renders a span of milliseconds at the precision it
  *  deserves: a tool call reads in ms, a turn in seconds, a session in
  *  hours. Zero stays "0s" — nothing measured, not a fast measurement. */

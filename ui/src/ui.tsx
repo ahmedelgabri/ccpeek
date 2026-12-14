@@ -22,7 +22,7 @@ import { todayUTC, utcDay } from "./time";
 // It lives here, not in the router, because pages reference it — and a
 // page importing the router that imports the page is a cycle waiting to
 // evaluate in the wrong order.
-export const isApple =
+const isApple =
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad/.test(navigator.platform);
 export const PALETTE_KEY = isApple ? "⌘K" : "Ctrl K";
@@ -65,10 +65,74 @@ export function AgentChip({ agent }: { agent: string }) {
   );
 }
 
-// Panel is THE instrument card — hairline border, microlabel header,
-// divider. It is the only card idiom in the app: charts, tables, lists
-// and banners previously each hand-rolled their own heading and radius,
-// which is what made one page read as three.
+// Pin only what fits. Taller content must remain reachable by scrolling the page.
+export function pinWhenFits(fraction: number) {
+  return (element: HTMLElement | null) => {
+    if (!element) return undefined;
+    const measure = () => {
+      const limit = Math.min(
+        window.innerHeight * fraction,
+        window.innerHeight - 80,
+      );
+      element.toggleAttribute("data-pinned", element.offsetHeight <= limit);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  };
+}
+
+const pinInspector = pinWhenFits(1);
+
+export function PageSplit({
+  label,
+  layout = "detail",
+  list,
+  children,
+}: {
+  label?: string;
+  layout?: "list" | "detail";
+  list: ReactNode;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  function reveal(e: MouseEvent) {
+    if (
+      !(e.target instanceof Element) ||
+      !e.target.closest("button[aria-pressed]")
+    )
+      return;
+    // The new selection can be too tall to pin, even on a wide screen.
+    requestAnimationFrame(() => {
+      const detail = panel.current?.firstElementChild;
+      if (!detail) return;
+      if (
+        window.matchMedia("(width < 64rem)").matches ||
+        detail.getBoundingClientRect().top < 0
+      ) {
+        detail.scrollIntoView({ block: "start" });
+      }
+    });
+  }
+  return (
+    <section aria-label={label} className="trace-split" data-layout={layout}>
+      <div className="trace-list" onClick={reveal}>
+        {list}
+      </div>
+      <div ref={panel} className="min-w-0 bg-surface-1">
+        <div ref={pinInspector} className="page-inspector">
+          {children}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function Panel({
   label,
   action,
@@ -85,7 +149,7 @@ export function Panel({
       className={`overflow-hidden rounded-md border border-edge bg-surface-1 ${className}`}
     >
       {(label || action) && (
-        <header className="flex items-center gap-3 border-b border-edge px-3 py-2">
+        <header className="flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2.5">
           {label && <h2 className="microlabel">{label}</h2>}
           {action && <div className="ml-auto">{action}</div>}
         </header>
@@ -117,20 +181,37 @@ export function PageHeader({
   );
 }
 
-export function ActivityStrip({ kinds = [] }: { kinds?: string[] }) {
+export function ActivityStrip({
+  kinds = [],
+  positions,
+}: {
+  kinds?: string[];
+  positions?: number[];
+}) {
   if (!kinds.length) return null;
+  const timed = positions?.length === kinds.length;
+  const mode = timed
+    ? "Positions within recorded session span"
+    : "Call order, not elapsed time";
   return (
     <span
-      className="flex w-36 items-center gap-0.5"
+      className="relative flex h-2 w-36 items-center gap-0.5 rounded-xs bg-surface-2"
       role="img"
-      aria-label={`Latest calls: ${kinds.map(kindLabel).join(", ")}`}
-      title={kinds.map(kindLabel).join(" → ")}
+      aria-label={`Latest calls: ${kinds.map(kindLabel).join(", ")} · ${mode}`}
+      title={mode + " · " + kinds.map(kindLabel).join(" → ")}
     >
       {kinds.map((kind, i) => (
         <span
           key={i}
-          className="h-2 min-w-0 max-w-6 flex-1 rounded-xs"
-          style={{ backgroundColor: toolColor(kind) }}
+          className={
+            timed
+              ? "absolute h-2 w-1 rounded-xs"
+              : "h-2 min-w-0 max-w-6 flex-1 rounded-xs"
+          }
+          style={{
+            backgroundColor: toolColor(kind),
+            left: timed ? `calc((100% - 4px) * ${positions[i]})` : undefined,
+          }}
         />
       ))}
     </span>
@@ -168,6 +249,112 @@ export function Money({
     >
       {fmtCost(usd, incomplete)}
     </span>
+  );
+}
+
+export function useChartWidth() {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(800);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    const measure = () => setWidth(el.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  return { box, width };
+}
+
+export function TimeAxis({ label }: { label: (fraction: number) => string }) {
+  return (
+    <span aria-hidden className="trace-axis">
+      {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+        <span key={f}>{label(f)}</span>
+      ))}
+    </span>
+  );
+}
+
+export function heatRamp(token: "accent" | "warn" | "tool-shell", steps = 4) {
+  return Array.from({ length: steps + 1 }, (_, i) => (100 * i) / steps).map(
+    (level) =>
+      `color-mix(in oklab, var(--color-${token}) ${level}%, var(--color-surface-2))`,
+  );
+}
+
+export function HeatLegend({
+  colors,
+  low = "less",
+  high = "more",
+  values,
+}: {
+  colors: string[];
+  low?: string;
+  high?: string;
+  values?: string[];
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5 font-mono text-micro text-ink-faint">
+      {!values && low}
+      {colors.map((color, i) => (
+        <span key={color} className="inline-flex items-center gap-1">
+          <span
+            aria-hidden
+            className="inline-block size-2.5 rounded-[2px]"
+            style={{ backgroundColor: color }}
+          />
+          {values?.[i]}
+        </span>
+      ))}
+      {!values && high}
+    </span>
+  );
+}
+
+export function ChartPanel({
+  label,
+  controls,
+  children,
+  summary,
+  summaryLabel,
+  footer,
+}: {
+  label: string;
+  controls: ReactNode;
+  children: ReactNode;
+  summary: ReactNode;
+  summaryLabel: string;
+  footer?: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={label}
+      className="grid min-w-0 overflow-hidden rounded-card border border-edge xl:grid-cols-[minmax(0,2.2fr)_minmax(21rem,1fr)]"
+    >
+      <div className="min-w-0 p-4 sm:px-5">
+        <header className="mb-3 flex flex-wrap items-center gap-3">
+          <h2 className="microlabel">{label}</h2>
+          {controls}
+        </header>
+        {children}
+      </div>
+      <section
+        aria-label={summaryLabel}
+        className="flex flex-col justify-between gap-4 border-edge bg-surface-1 p-4 sm:px-5 max-xl:border-t xl:border-l"
+      >
+        <h2 className="microlabel">{summaryLabel}</h2>
+        <div className="grid flex-1 grid-cols-2 items-center gap-4 sm:max-xl:grid-cols-4 [&>*]:border-0 [&>*]:p-0">
+          {summary}
+        </div>
+        {footer && (
+          <div className="trace-meta flex flex-wrap gap-x-4 gap-y-1 border-t border-edge pt-3">
+            {footer}
+          </div>
+        )}
+      </section>
+    </section>
   );
 }
 
@@ -218,7 +405,10 @@ export function StatTile({
   const cls =
     "block overflow-hidden rounded-md border border-edge bg-surface-1 px-3 py-2.5 transition-colors";
   return to ? (
-    <Link to={to} className={`${cls} hover:border-edge-strong`}>
+    <Link
+      to={to}
+      className={`${cls} hover:border-edge-strong hover:bg-surface-2/50`}
+    >
       {body}
     </Link>
   ) : (
@@ -567,20 +757,22 @@ export function useSlashFocus(ref: RefObject<HTMLInputElement | null>) {
   }, [ref]);
 }
 
-/** useKeyShortcut runs an action on a bare press of `key` — the `[`
- *  sidebar toggle — under the same rules as `/`: modified presses pass
- *  through, and typing contexts keep the key to themselves. */
-export function useKeyShortcut(key: string, action: () => void) {
+export function useSidebar(key: string) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "collapsed";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = useCallback(() => setCollapsed((v) => !v), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== key || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (inTypingContext(e)) return;
-      e.preventDefault();
-      action();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [key, action]);
+    try {
+      if (collapsed) localStorage.setItem(key, "collapsed");
+      else localStorage.removeItem(key);
+    } catch {}
+  }, [collapsed, key]);
+  return [collapsed, toggle] as const;
 }
 
 // LoadError is the query-failure line. It carries role="alert" so a failed
@@ -929,8 +1121,7 @@ export function Segmented<T extends string>({
 // FilterBar: the shared date-range + agent (+ model) row every data view
 // carries. Values are controlled by the page (URL or state).
 // FILTER_AGENTS is the roster every agent picker offers — the leading ""
-// is "all agents". Exported so the palette's picker cannot drift from the
-// FilterBar's.
+// is "all agents".
 export const FILTER_AGENTS = [
   "",
   "claude-code",
@@ -960,6 +1151,7 @@ export const inputCls =
 // work. The custom inputs stay, one disclosure away, for the rest.
 const PRESETS: { label: string; days: number | "month" | "all" }[] = [
   { label: "7d", days: 7 },
+  { label: "14d", days: 14 },
   { label: "30d", days: 30 },
   { label: "90d", days: 90 },
   { label: "month", days: "month" },

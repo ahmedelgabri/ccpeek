@@ -1,6 +1,16 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestChangeLinesKeepsBothSidesVisible(t *testing.T) {
+	lines := ChangeLines("same\nold\nmore\nlast\nend", "same\nnew\nend", 40, 2)
+	if len(lines) != 2 || !strings.Contains(lines[0], "− old") || !strings.Contains(lines[1], "+ new") {
+		t.Fatalf("short diff lost the change: %q", lines)
+	}
+}
 
 // TestDurationMatchesTheWebUI: the same spans read the same as
 // ui/src/time.ts's fmtDuration.
@@ -13,6 +23,17 @@ func TestDurationMatchesTheWebUI(t *testing.T) {
 		if got := Duration(ms); got != want {
 			t.Errorf("Duration(%v) = %q, want %q", ms, got, want)
 		}
+	}
+}
+
+func TestLargeTotals(t *testing.T) {
+	for n, want := range map[int64]string{12_500_000: "12.5M", 999_999_999: "1.0B", 3_200_000_000_000: "3.2T"} {
+		if got := Tokens(n); got != want {
+			t.Errorf("Tokens(%d) = %q, want %q", n, got, want)
+		}
+	}
+	if got := Count(2_500_000); got != "2.5M" {
+		t.Errorf("Count = %q", got)
 	}
 }
 
