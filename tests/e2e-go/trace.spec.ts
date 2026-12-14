@@ -176,3 +176,16 @@ test("command groups expose runs without losing the original history", async ({
   await history.getByRole("link").first().click();
   await expect(page).toHaveURL(/sessions\/.*tab=trace/);
 });
+
+test("preview an indexed artifact without leaving the library", async ({
+  page,
+}) => {
+  await page.goto("/artifacts");
+  await page
+    .getByRole("button", { name: /Preview / })
+    .first()
+    .click();
+  const preview = page.getByRole("region", { name: "Artifact preview" });
+  await expect(preview.getByRole("link", { name: "raw" })).toBeVisible();
+  await expect(page).toHaveURL(/\/artifacts$/);
+});

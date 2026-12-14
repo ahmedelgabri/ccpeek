@@ -118,15 +118,16 @@ type Model struct {
 	cmdExact   string
 	returnView view
 
-	artifacts []query.ArtifactSummary
-	artKinds  []query.KindCount
-	artFilter artifactsFilter
-	artList   cursorList
-	artMore   bool
-	artOpen   artifactKey
-	artReturn view
-	artifact  *query.ArtifactDetail
-	artVer    int
+	artifacts  []query.ArtifactSummary
+	artKinds   []query.KindCount
+	artFilter  artifactsFilter
+	artList    cursorList
+	artMore    bool
+	artOpen    artifactKey
+	artPreview bool
+	artReturn  view
+	artifact   *query.ArtifactDetail
+	artVer     int
 
 	scan     scanMsg
 	scanAll  bool

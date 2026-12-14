@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { ArtifactContent } from "./ArtifactDetail";
 import { useQuery } from "@tanstack/react-query";
 import { LoadMore, usePagedList } from "../paged";
 import { Link, useSearch } from "@tanstack/react-router";
@@ -58,6 +60,7 @@ const KIND_BLURB: Record<string, string> = {
 // them. The counts come from /stats, so the shape of the corpus is on
 // screen before any choice is made.
 export function ArtifactsPage() {
+  const [preview, select] = useState("");
   const search = useSearch({ from: "/artifacts" });
   const setFilter = useSetFilter("/artifacts");
   const kind = search.kind ?? "";
@@ -193,34 +196,68 @@ export function ArtifactsPage() {
                   <ul className="divide-y divide-edge overflow-hidden rounded-md border border-edge">
                     {g.items.map((a) => (
                       <li key={`${a.agent}/${a.kind}/${a.name}`}>
-                        <Link
-                          to="/artifacts/$agent/$kind/$name"
-                          params={{
-                            agent: a.agent,
-                            kind: a.kind,
-                            name: a.name,
-                          }}
-                          className="flex min-w-0 items-baseline gap-3 bg-surface-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
-                        >
-                          <AgentDot agent={a.agent} />
-                          {/* The name leads. It was third in the row,
+                        <div className="flex bg-surface-1">
+                          <Link
+                            to="/artifacts/$agent/$kind/$name"
+                            params={{
+                              agent: a.agent,
+                              kind: a.kind,
+                              name: a.name,
+                            }}
+                            className="flex min-w-0 flex-1 items-baseline gap-3 bg-surface-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
+                          >
+                            <AgentDot agent={a.agent} />
+                            {/* The name leads. It was third in the row,
                               behind an agent chip and a kind badge that
                               repeated for every row in a filtered list. */}
-                          <span
-                            className="min-w-0 flex-1 truncate font-mono text-sm"
-                            title={a.name}
-                          >
-                            {a.name}
-                          </span>
-                          {a.sessions > 0 && (
-                            <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
-                              {plural(a.sessions, "session")}
+                            <span
+                              className="min-w-0 flex-1 truncate font-mono text-sm"
+                              title={a.name}
+                            >
+                              {a.name}
                             </span>
-                          )}
-                          <span className="w-16 shrink-0 text-right font-mono text-meta text-ink-faint tabular-nums">
-                            {fmtBytes(a.size)}
-                          </span>
-                        </Link>
+                            {a.sessions > 0 && (
+                              <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
+                                {plural(a.sessions, "session")}
+                              </span>
+                            )}
+                            <span className="w-16 shrink-0 text-right font-mono text-meta text-ink-faint tabular-nums">
+                              {fmtBytes(a.size)}
+                            </span>
+                          </Link>
+                          <button
+                            className="trace-link px-3"
+                            aria-label={`Preview ${a.name}`}
+                            aria-expanded={
+                              preview ===
+                              JSON.stringify([a.agent, a.kind, a.name])
+                            }
+                            onClick={() => {
+                              const key = JSON.stringify([
+                                a.agent,
+                                a.kind,
+                                a.name,
+                              ]);
+                              select(preview === key ? "" : key);
+                            }}
+                          >
+                            Preview
+                          </button>
+                        </div>
+                        {preview ===
+                          JSON.stringify([a.agent, a.kind, a.name]) && (
+                          <section
+                            aria-label="Artifact preview"
+                            className="max-h-[55vh] overflow-auto border-y border-accent/40 p-4"
+                          >
+                            <ArtifactContent
+                              agent={a.agent}
+                              kind={a.kind}
+                              name={a.name}
+                              preview
+                            />
+                          </section>
+                        )}
                       </li>
                     ))}
                   </ul>

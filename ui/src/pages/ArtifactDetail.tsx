@@ -16,6 +16,21 @@ export function ArtifactDetailPage() {
   const { agent, kind, name } = useParams({
     from: "/artifacts/$agent/$kind/$name",
   });
+  return <ArtifactContent agent={agent} kind={kind} name={name} />;
+}
+
+export function ArtifactContent({
+  agent,
+  kind,
+  name,
+  preview = false,
+}: {
+  agent: string;
+  kind: string;
+  name: string;
+  preview?: boolean;
+}) {
+  const Heading = preview ? "h2" : "h1";
   const navigate = useNavigate();
 
   const { data, isLoading, error } = useQuery({
@@ -83,7 +98,7 @@ export function ArtifactDetailPage() {
         >
           {kindLabel(a.kind)}
         </Link>
-        <h1 className="truncate text-xl font-semibold">{a.name}</h1>
+        <Heading className="truncate text-xl font-semibold">{a.name}</Heading>
       </div>
       <div className="mb-4 flex items-center gap-2 text-xs text-ink-dim">
         <AgentChip agent={a.agent} />

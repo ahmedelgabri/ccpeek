@@ -84,8 +84,26 @@ func (m Model) openArtifact(a query.ArtifactSummary) (Model, tea.Cmd) {
 	return m, m.loadArtifact(a)
 }
 
+func (m *Model) previewArtifact() tea.Cmd {
+	if m.artList.cursor >= len(m.artifacts) {
+		return nil
+	}
+	a := m.artifacts[m.artList.cursor]
+	m.artOpen = artifactKey{a.Agent, a.Kind, a.Name}
+	m.artifact = nil
+	m.artVer++
+	return m.loadArtifact(a)
+}
+
 func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 	switch key {
+	case "p":
+		m.artPreview = !m.artPreview
+		if !m.artPreview {
+			return m, nil
+		}
+		cmd := m.previewArtifact()
+		return m, cmd
 	case "a", "k", "x":
 		switch key {
 		case "a":
@@ -116,10 +134,19 @@ func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 		}
 		return m, m.loadArtifacts(nextLimit)
 	}
+	if m.artPreview && mo != noMotion {
+		cmd := m.previewArtifact()
+		return m, cmd
+	}
 	return m, nil
 }
 
-func (m Model) artifactsPage() int { return max(1, m.bodyHeight()-6) }
+func (m Model) artifactsPage() int {
+	if m.artPreview {
+		return m.archivePage()
+	}
+	return max(1, m.bodyHeight()-6)
+}
 
 func (m Model) viewArtifacts(width int) string {
 	f := m.artFilter
@@ -153,6 +180,10 @@ func (m Model) viewArtifacts(width int) string {
 	if len(m.artifacts) == 0 {
 		return strings.Join(append(header, ui.Faint("No artifacts.")), "\n")
 	}
+	full := width
+	if m.artPreview && full >= 90 {
+		width /= 2
+	}
 	var rows [][]string
 	for _, a := range m.artifacts {
 		right := ""
@@ -161,9 +192,21 @@ func (m Model) viewArtifacts(width int) string {
 		}
 		right += ui.Dim(fmt.Sprintf("%9s", fmtBytes(a.Size)))
 		left := ui.AgentDot(a.Agent) + " " + ui.Faint(ui.Fit(kindLabel(a.Kind), 16)) + " "
+		if width < 65 {
+			left = ui.AgentDot(a.Agent) + " "
+			right = ""
+		}
 		rows = append(rows, []string{left + ui.Fit(ui.Ink(ui.Sanitize(a.Name)), width-1-ui.Width(left)-ui.Width(right)-2) + "  " + right})
 	}
-	return strings.Join(append(header, m.artList.window(rows, m.artifactsPage())...), "\n")
+	visible := m.artList.window(rows, m.artifactsPage())
+	if m.artPreview {
+		preview := []string{ui.Fg("accent").Render("Preview")}
+		if m.artifact != nil {
+			preview = append(preview, m.artifactBodyAll(max(1, full-full/2-2))...)
+		}
+		return strings.Join(header, "\n") + "\n" + splitPreview(full, visible, preview)
+	}
+	return strings.Join(append(header, visible...), "\n")
 }
 
 // viewArtifact is one artifact: its identity, linked sessions, content

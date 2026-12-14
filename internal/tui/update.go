@@ -197,6 +197,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			maxArt := query.ArtifactsLimit.Max
 			m.artMore = len(msg.rows) == msg.limit && (maxArt <= 0 || msg.limit < maxArt)
 			m.artList.move(noMotion, len(m.artifacts), m.artifactsPage())
+			if m.view == viewArtifacts && m.artPreview {
+				cmd := m.previewArtifact()
+				return m, cmd
+			}
 		}
 		return m, nil
 	case artifactMsg:

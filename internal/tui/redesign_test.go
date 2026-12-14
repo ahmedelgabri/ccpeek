@@ -46,6 +46,10 @@ func TestLibraryInspectors(t *testing.T) {
 	if !strings.Contains(runs.View(), "Run history") {
 		t.Fatal("missing command runs")
 	}
+	art := press(t, press(t, m, "6"), "p")
+	if !strings.Contains(art.View(), "Preview") || art.view != viewArtifacts {
+		t.Fatal("missing inline preview")
+	}
 }
 
 func TestPromptAndContextJumps(t *testing.T) {

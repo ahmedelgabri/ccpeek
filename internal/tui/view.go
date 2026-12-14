@@ -110,7 +110,7 @@ func (m Model) viewFooter() string {
 			help = "type a command filter · enter apply · esc cancel · ctrl+u clear"
 		}
 	case viewArtifacts:
-		help = "j/k ^d/^u gg/G move · enter open · a agent · k kind · x clear · q quit"
+		help = "j/k ^d/^u gg/G move · p preview · enter open · a agent · k kind · x clear · q quit"
 	case viewArtifact:
 		help = "j/k ^d/^u gg/G scroll · esc back · q quit"
 	case viewScan:
