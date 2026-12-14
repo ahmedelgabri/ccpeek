@@ -128,6 +128,50 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.context = msg.ctx
 		}
 		return m, nil
+	case projectsMsg:
+		if m.view == viewProjects {
+			a := &m.archive
+			if a.list.cursor < len(a.projects) {
+				path := a.projects[a.list.cursor].Path
+				for i, p := range msg {
+					if p.Path == path {
+						a.list.cursor = i
+						break
+					}
+				}
+			}
+			a.projects = msg
+			return m.selectArchive(noMotion)
+		}
+		return m, nil
+	case monitorMsg:
+		if m.view == viewLive {
+			m.archive.live = msg
+			m.archive.list = cursorList{}
+			selected := m.archive.selected
+			m.archive.selected = sessionRef{}
+			for i, s := range msg {
+				if (sessionRef{s.Agent, s.ID}) == selected {
+					m.archive.selected = selected
+					m.archive.list.cursor = i
+					break
+				}
+			}
+			return m.selectArchive(noMotion)
+		}
+		return m, nil
+	case hitsMsg:
+		a := &m.archive
+		if m.view == viewFind && a.query == msg.query && a.scope == msg.scope && a.agent == msg.agent {
+			a.hits = msg.hits
+			return m.selectArchive(noMotion)
+		}
+		return m, nil
+	case previewMsg:
+		if m.archive.request == msg.request && m.view == msg.request.page {
+			m.archive.preview = msg.lines
+		}
+		return m, nil
 	case overviewMsg:
 		m.err = nil
 		m.overview = overviewData(msg)
@@ -192,10 +236,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// While a filter is typed, every key is text.
-	if m.input.active && (m.view == viewSessions || m.view == viewCommands) {
+	if m.input.active && (m.view == viewSessions || m.view == viewCommands || m.view == viewFind) {
 		return m.keyInput(msg.String())
 	}
 	switch msg.String() {
+	case "P":
+		return m.enterPage(viewProjects)
+	case "L":
+		return m.enterPage(viewLive)
+	case "F":
+		return m.enterPage(viewFind)
 	case "q", "ctrl+c":
 		return m, tea.Quit
 	case "tab", "shift+tab":
@@ -229,6 +279,10 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	page := m.bodyHeight()
 	switch m.view {
 	case viewOverview:
+		if msg.String() == "enter" && len(m.overview.recent) > 0 {
+			s := m.overview.recent[0]
+			return m.openTrace(sessionRef{s.Agent, s.ID})
+		}
 		switch mo {
 		case toTop:
 			m.pageScroll = 0
@@ -237,6 +291,8 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		default:
 			m.pageScroll = max(0, min(m.pageScroll, m.overviewMaxScroll())+mo.step(page))
 		}
+	case viewProjects, viewLive, viewFind:
+		return m.keyArchive(msg.String(), mo)
 	case viewSessions:
 		return m.keySessions(msg.String(), mo)
 	case viewTail:
@@ -265,6 +321,11 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // if a broad refresh arrived while they were off-screen.
 func (m Model) enterPage(v view) (Model, tea.Cmd) {
 	m.view, m.pageScroll, m.err = v, 0, nil
+	m.input = textInput{}
+	if v == viewProjects || v == viewLive || v == viewFind {
+		m.archive = archiveState{}
+		m.input.active = v == viewFind
+	}
 	switch v {
 	case viewOverview:
 		if m.dirtyOverview {
@@ -288,6 +349,8 @@ func (m Model) enterPage(v view) (Model, tea.Cmd) {
 // pageLoad is the open page's own load, for the pages that load on entry.
 func (m Model) pageLoad() tea.Cmd {
 	switch m.view {
+	case viewProjects, viewLive, viewFind:
+		return m.loadArchive()
 	case viewInsights:
 		return m.loadInsights()
 	case viewCommands:

@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
-	"github.com/ahmedelgabri/ccpeek/internal/tui/theme"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
 
@@ -16,10 +15,7 @@ import (
 // feed last touched it.
 const recentlyChanged = 2 * time.Minute
 
-// sidebarW is the nav column's width, as the web UI's sidebar.
-const sidebarW = 16
-
-// View renders the whole screen: the sidebar, the page, a footer, and
+// View renders the navigation bar, the page, a footer, and
 // the image uploads in the first line (see charts.Canvas).
 func (m Model) View() string {
 	if m.width == 0 {
@@ -28,6 +24,8 @@ func (m Model) View() string {
 	h := m.bodyHeight()
 	var body string
 	switch m.view {
+	case viewProjects, viewLive, viewFind:
+		body = m.viewArchive(m.bodyWidth())
 	case viewOverview:
 		lines := strings.Split(m.viewOverview(m.bodyWidth()), "\n")
 		scroll := min(m.pageScroll, max(0, len(lines)-h))
@@ -58,50 +56,52 @@ func (m Model) View() string {
 		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
 	}
 	body = lipgloss.NewStyle().Width(m.bodyWidth()).Height(h).MaxHeight(h).Render(body)
-	main := lipgloss.JoinHorizontal(lipgloss.Top, m.viewSidebar(h), " ", body)
-	return m.canvas.FlushUploads() + lipgloss.JoinVertical(lipgloss.Left, main, m.viewFooter())
+	return m.canvas.FlushUploads() + lipgloss.JoinVertical(lipgloss.Left, m.viewNavigation(), body, m.viewFooter())
 }
 
-func (m Model) bodyHeight() int { return max(1, m.height-1) }
-func (m Model) bodyWidth() int {
-	if w := m.width - sidebarW - 2; w > 0 {
-		return w
-	}
-	return max(1, m.width)
-}
+func (m Model) bodyHeight() int { return max(1, m.height-2) }
+func (m Model) bodyWidth() int  { return max(1, m.width) }
 
-func (m Model) viewSidebar(height int) string {
+func (m Model) viewNavigation() string {
 	brand := ui.Ink(lipgloss.NewStyle().Bold(true).Render("ccpeek"))
 	if !m.lastFeed.IsZero() && time.Since(m.lastFeed) < recentlyChanged {
 		brand += " " + ui.Fg("ok").Render("●")
 	}
-	lines := []string{" " + brand, " " + ui.Faint("experimental"), ""}
+	items := []string{" " + brand}
+	current := ""
 	for i, n := range nav {
 		active := n.view == m.view || (n.view == viewSessions && m.view == viewTail) ||
 			(n.view == viewArtifacts && m.view == viewArtifact)
-		label := fmt.Sprintf("%d %s", i+1, n.label)
+		label := fmt.Sprintf("%c %s", "12345678PLF"[i], n.label)
 		if active {
-			lines = append(lines, ui.Fg("accent").Render("▌")+ui.Fg("accent").Bold(true).Render(label))
+			current = ui.Fg("accent").Bold(true).Render("▸ " + label)
+			items = append(items, current)
 		} else {
-			lines = append(lines, " "+ui.Dim(label))
+			items = append(items, ui.Dim(label))
 		}
 	}
-	for len(lines) < height-1 {
-		lines = append(lines, "")
+	bar := strings.Join(items, "  ")
+	if lipgloss.Width(bar) > m.width {
+		bar = " " + brand + "  " + current + ui.Faint("  ·  1–8 pages  P projects  L live  F find")
 	}
-	updated := ""
 	if !m.lastFeed.IsZero() {
-		updated = " updated " + ago(m.lastFeed)
+		bar += ui.Faint("  updated " + ago(m.lastFeed))
 	}
-	lines = append(lines, ui.Faint(updated))
-	return lipgloss.NewStyle().Width(sidebarW).Height(height).MaxHeight(height).
-		BorderStyle(lipgloss.NormalBorder()).BorderRight(true).BorderForeground(theme.C("edge")).
-		Render(strings.Join(lines, "\n"))
+	return ui.Fit(bar, m.width)
 }
 
 func (m Model) viewFooter() string {
 	help := "1-8 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
+	case viewProjects:
+		help = "j/k project · enter sessions · esc overview"
+	case viewLive:
+		help = "j/k session · f newest · enter transcript · t trace · esc overview"
+	case viewFind:
+		help = "j/k result · enter source · h/l scope · a agent · / search"
+		if m.input.active {
+			help = "type search text · enter apply · esc cancel"
+		}
 	case viewInsights:
 		help = "h/l tab · a/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewCommands:

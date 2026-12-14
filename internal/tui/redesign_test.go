@@ -7,6 +7,39 @@ import (
 	"testing"
 )
 
+func TestArchiveViews(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	for _, tc := range []struct{ key, heading string }{{"P", "Projects"}, {"L", "Live monitor"}, {"F", "Search archive"}} {
+		cur := press(t, m, tc.key)
+		if !strings.Contains(cur.View(), tc.heading) {
+			t.Fatalf("%s did not open %s", tc.key, tc.heading)
+		}
+		if tc.key == "L" && !strings.Contains(cur.View(), "LATEST MESSAGE") {
+			t.Fatal("monitor needs message activity even without tools")
+		}
+		if tc.key == "F" {
+			for _, r := range "login" {
+				cur = press(t, cur, string(r))
+			}
+			cur = press(t, cur, "enter")
+			if !strings.Contains(strings.ToLower(cur.View()), "rate limiting") {
+				t.Fatal("missing search preview")
+			}
+		}
+		for _, width := range []int{120, 60, 24} {
+			cur.width = width
+			fitsScreen(t, cur, tc.heading)
+		}
+		cur = press(t, cur, "enter")
+		if tc.key == "P" {
+			cur = press(t, cur, "enter")
+		}
+		if cur.view != viewTail || cur.detail == nil {
+			t.Errorf("%s did not open session", tc.heading)
+		}
+	}
+}
+
 func TestLibraryInspectors(t *testing.T) {
 	m := start(t, newFixture(t).svc).m
 	runs := press(t, press(t, m, "5"), "u")

@@ -27,11 +27,14 @@ const (
 	viewArtifacts
 	viewScan
 	viewCompare
+	viewProjects
+	viewLive
+	viewFind
 	viewTail     // a session's page, opened from a list; not in the nav
 	viewArtifact // one artifact, opened from Artifacts; not in the nav
 )
 
-// nav is the sidebar, in order; its index+1 is the page's number key.
+// nav is the navigation bar, in order; its index+1 is the page's number key.
 var nav = []struct {
 	view  view
 	label string
@@ -44,6 +47,9 @@ var nav = []struct {
 	{viewArtifacts, "Artifacts"},
 	{viewScan, "Scan"},
 	{viewCompare, "Compare"},
+	{viewProjects, "Projects"},
+	{viewLive, "Live"},
+	{viewFind, "Find"},
 }
 
 // Page sizes. The sessions list holds what fits a tall terminal; the tail
@@ -63,6 +69,7 @@ type Model struct {
 	pageScroll    int  // lines scrolled down on a scrolling page
 	pendingG      bool // the first g of gg
 
+	archive  archiveState
 	overview overviewData
 	canvas   *charts.Canvas
 	cache    *renderCache
@@ -117,6 +124,7 @@ type Model struct {
 	artList   cursorList
 	artMore   bool
 	artOpen   artifactKey
+	artReturn view
 	artifact  *query.ArtifactDetail
 	artVer    int
 

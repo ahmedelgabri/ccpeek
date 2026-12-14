@@ -38,7 +38,7 @@ func (m Model) loadOverview() tea.Cmd {
 		if err != nil {
 			return errMsg{err}
 		}
-		recent, err := m.svc.Sessions(m.ctx, query.SessionsFilter{Limit: 18})
+		recent, err := m.svc.Sessions(m.ctx, query.SessionsFilter{Limit: 18, Activity: true})
 		if err != nil {
 			return errMsg{err}
 		}
@@ -89,6 +89,7 @@ func (m Model) viewOverview(width int) string {
 		ui.PageHeader("Overview", fmt.Sprintf("all time · %s across %s",
 			ui.Plural(st.Sessions, "session"), ui.Plural(len(st.Agents), "agent")), width),
 		m.overviewTiles(st, width, sessionsSeries, costSeries),
+		ui.Fit(ui.Fg("accent").Render(" L  Live monitor     P  Projects     F  Search archive")+"    "+ui.Faint("enter  latest trace"), width),
 		ui.Panel("Activity — sessions per UTC day, last 52 weeks",
 			m.canvas.Heatmap(imgHeatmap, heatDays(st.Activity), width-4, today), width),
 	}
@@ -165,7 +166,11 @@ func (m Model) overviewRecent(width int) string {
 		if title == "" {
 			title = ui.Faint("(untitled)")
 		}
-		rows = append(rows, ui.AgentDot(s.Agent)+" "+ui.Fit(title, inner-3-ui.Width(cost))+" "+ui.Ink(cost))
+		strip := ""
+		if inner >= 58 && len(s.RecentTools) > 0 {
+			strip = activityStrip(s.RecentTools) + "  "
+		}
+		rows = append(rows, ui.AgentDot(s.Agent)+" "+ui.Fit(title, inner-3-ui.Width(cost)-ui.Width(strip))+" "+strip+ui.Ink(cost))
 		meta := fmt.Sprintf("%s · %s tok", ui.Plural(s.Messages, "msg"), ui.Tokens(tokens(s.Tokens)))
 		when := ui.When(s.ModifiedAt)
 		path := ui.ClipPath(s.CWD, max(4, inner-2-ui.Width(when)-ui.Width(meta)-4))

@@ -22,13 +22,13 @@ import (
 const sessionsPage = 100
 
 type sessionFilter struct {
-	agent, model, query string
-	subagents           bool
+	agent, model, query, project string
+	subagents                    bool
 }
 
 func (f sessionFilter) active() int {
 	n := 0
-	for _, s := range []string{f.agent, f.model, f.query} {
+	for _, s := range []string{f.agent, f.model, f.query, f.project} {
 		if s != "" {
 			n++
 		}
@@ -55,7 +55,7 @@ func (m Model) loadSessions() tea.Cmd {
 func (m Model) querySessions(f sessionFilter, limit int) tea.Cmd {
 	return func() tea.Msg {
 		rows, err := m.svc.Sessions(m.ctx, query.SessionsFilter{
-			Agent: f.agent, Model: f.model, Query: f.query, Subagents: f.subagents, Activity: true, Limit: limit,
+			Agent: f.agent, Model: f.model, Query: f.query, Project: f.project, Subagents: f.subagents, Activity: true, Limit: limit,
 		})
 		if err != nil {
 			return errMsg{err}
@@ -146,6 +146,10 @@ func (m Model) keyInput(key string) (Model, tea.Cmd) {
 	case "enter":
 		m.input.active = false
 		value := strings.TrimSpace(m.input.value)
+		if m.view == viewFind {
+			m.archive.query, m.archive.list = value, cursorList{}
+			return m, m.loadArchive()
+		}
 		if m.view == viewCommands {
 			m.cmdFilter.query, m.cmdList, m.cmdExact = value, cursorList{}, ""
 			return m, m.loadCommands(commandsPage)
@@ -293,6 +297,9 @@ func (m Model) filterPills() string {
 	pill := func(s string) { pills = append(pills, ui.Dim("["+s+"]")) }
 	if f.agent != "" {
 		pill(f.agent)
+	}
+	if f.project != "" {
+		pill(ui.ShortPath(f.project))
 	}
 	if f.model != "" {
 		pill(f.model)

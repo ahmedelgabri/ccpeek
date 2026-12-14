@@ -77,6 +77,13 @@ func fmtBytes(n int) string {
 	return fmt.Sprintf("%d B", n)
 }
 
+func (m Model) openArtifact(a query.ArtifactSummary) (Model, tea.Cmd) {
+	m.artReturn = m.view
+	m.view, m.artOpen, m.artifact, m.tabScroll = viewArtifact, artifactKey{a.Agent, a.Kind, a.Name}, nil, 0
+	m.artVer++
+	return m, m.loadArtifact(a)
+}
+
 func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 	switch key {
 	case "a", "k", "x":
@@ -97,10 +104,7 @@ func (m Model) keyArtifacts(key string, mo motion) (Model, tea.Cmd) {
 		return m, m.loadArtifacts(artifactsPage)
 	case "enter":
 		if m.artList.cursor < len(m.artifacts) {
-			a := m.artifacts[m.artList.cursor]
-			m.view, m.artOpen, m.artifact, m.tabScroll = viewArtifact, artifactKey{a.Agent, a.Kind, a.Name}, nil, 0
-			m.artVer++
-			return m, m.loadArtifact(a)
+			return m.openArtifact(m.artifacts[m.artList.cursor])
 		}
 	}
 	m.artList.move(mo, len(m.artifacts), m.artifactsPage())
@@ -187,7 +191,7 @@ func (m Model) artifactBody(width int) []string {
 
 func (m Model) keyArtifact(key string, mo motion) (Model, tea.Cmd) {
 	if key == "esc" {
-		m.view = viewArtifacts
+		m.view = m.artReturn
 		return m, nil
 	}
 	if m.artifact != nil {
