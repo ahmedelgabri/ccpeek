@@ -1,5 +1,15 @@
 # Trace redesign
 
+## Session controls, inspectors, chart tokens and final audit
+
+- Committed the preceding dialog, search and terminal tab work in five local changes (`0a2bc620` through `939e87dc`). The pricing snapshot remains separate.
+- Trace, Replay, Context and Transcript share one-based position controls. The displayed position is independent of the recorded message or call ID. Replay buttons and shortcuts use the same playback actions. Terminal movement starts from the visible position after resizing, including in the transcript.
+- Shared inspector rows and headings keep selection and metadata consistent. Keyboard selection moves focus into a stacked inspector. Escape returns to the row. Shared call links preserve the exact tool sequence. Find in both clients keeps an explicitly selected result when a live update changes its rank.
+- `ui/src/chartTokens.json` supplies agent and tool color roles, effort ordering and token-mix weights to both clients. Run `go generate ./internal/tui/theme` after changing those mappings or the CSS palette. Terminal token bars no longer assign rounding leftovers to missing categories. Daily legends wrap instead of losing agents and incomplete-price warnings.
+- Compared all 17 reference states with current web and terminal captures, including the selected Overall heatmap. Checked 170 web layouts across five widths and both themes, plus 120×40 and 60×16 terminals. The 60-column Usage capture exposed a clipped legend. Verified the fix in a fresh capture. The comparison uses an isolated fixture archive, not personal history.
+- Differences from the concepts remain visible in the comparison. Live and Sessions now share Projects. Context shows recorded request sizes, not an assumed model capacity. Terminal Insights uses active days while the web shows consecutive dates. Narrow terminals omit the transcript rail and side-by-side command history; the corresponding navigation remains available.
+- Verification: 125 browser tests passed. Go tests passed on the final run and in a separate copy with the checked-in pricing snapshot. Embedded UI tests, vet, TypeScript, production build and formatting passed. Oxlint retains the existing `useSessionData.ts` loop warning. Earlier Go runs each hit an ingest timeout: `TestFollowPricingReloadsARunningProcess` also failed on the pre-redesign code with `GOMAXPROCS=1`; `TestHotFileWatchReattachesAfterNoChangeRename` passed ten isolated repetitions. No ingest changes were made.
+
 ## Dialogs, search and terminal tabs
 
 - Committed the preceding report and navigation work in five local changes (`aff457e6` through `e576455b`). The pricing snapshot remains separate.
