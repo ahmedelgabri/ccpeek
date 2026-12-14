@@ -111,6 +111,47 @@ test("chronological edits and request samples link to their source messages", as
   await expect(page).toHaveURL(/seq=\d+/);
 });
 
+test("project drilldown and live monitor open archive sessions", async ({
+  page,
+}) => {
+  await page.goto("/workspaces");
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await page
+    .getByRole("button", { name: /test-project/ })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("link", { name: /All sessions in .*test-project/ }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: /All sessions in/ }).click();
+  await expect(page).toHaveURL(/sessions\?.*project=/);
+  await page.goto("/live");
+  await expect(
+    page.getByRole("heading", { name: "Live monitor" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Latest message/ }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Open transcript" }).click();
+  await expect(page.getByRole("tab", { name: "transcript" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
+test("archive finder previews a match and opens its source", async ({
+  page,
+}) => {
+  await page.goto("/find");
+  await page
+    .getByRole("searchbox", { name: "Search archive" })
+    .fill("middleware");
+  const preview = page.getByRole("region", { name: "Match preview" });
+  await expect(preview.locator("mark").first()).toBeVisible();
+  await preview.getByRole("link", { name: "Open source" }).click();
+  await expect(page).toHaveURL(/\/(sessions|artifacts)\//);
+});
+
 test("a failed edit is identified as an attempt in the trace and file history", async ({
   page,
 }) => {

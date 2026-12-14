@@ -36,6 +36,15 @@ import type { ArchiveStatus } from "./api";
 // waterfall; lazy-load secondary routes via TanStack Router's lazyRouteComponent
 // so chunks preload before navigation commits and the previous route never
 // lingers in the DOM after the URL changes.
+const LivePage = lazyRouteComponent(
+  () => import("./pages/Archive"),
+  "LivePage",
+);
+const ProjectsPage = lazyRouteComponent(
+  () => import("./pages/Archive"),
+  "ProjectsPage",
+);
+const FindPage = lazyRouteComponent(() => import("./pages/Find"), "FindPage");
 const SessionsPage = lazyRouteComponent(
   () => import("./pages/Sessions"),
   "SessionsPage",
@@ -254,6 +263,9 @@ function ThemeToggle({ compact = false }: { compact?: boolean }) {
 const NAV_ABBR: Record<string, string> = {
   Overview: "O",
   Sessions: "Se",
+  Live: "L",
+  Projects: "Pr",
+  Find: "F",
   Usage: "U",
   Insights: "In",
   Commands: "Co",
@@ -557,6 +569,24 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: "/",
     component: OverviewPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/live",
+    component: LivePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/workspaces",
+    component: ProjectsPage,
+    validateSearch: (s: Record<string, unknown>) => pickStrings(s, ["project"]),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/find",
+    component: FindPage,
+    validateSearch: (s: Record<string, unknown>) =>
+      pickStrings(s, ["q", "agent", "kind", "project"]),
   }),
   createRoute({
     getParentRoute: () => rootRoute,

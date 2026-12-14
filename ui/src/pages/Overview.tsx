@@ -1,3 +1,4 @@
+import { ActivityStrip } from "../ui";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -40,7 +41,7 @@ export function OverviewPage() {
   });
   const recent = useQuery({
     queryKey: ["sessions", "recent"],
-    queryFn: () => api.sessions({ limit: "18" }),
+    queryFn: () => api.sessions({ limit: "18", activity: "true" }),
   });
   // Workspaces ranked by spend, not by session count: "where does the
   // money go" is the question this panel is on the page to answer, and a
@@ -93,8 +94,19 @@ export function OverviewPage() {
             {plural((st.agents ?? []).length, "agent")}
           </span>
         }
-      />
-
+      >
+        <div className="ml-auto flex flex-wrap items-center gap-4">
+          <Link className="trace-link" to="/live">
+            Open live monitor
+          </Link>
+          <Link className="trace-link" to="/workspaces">
+            Browse projects
+          </Link>
+          <Link className="trace-link" to="/find">
+            Search archive
+          </Link>
+        </div>
+      </PageHeader>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <StatTile
           label="Sessions"
@@ -155,11 +167,11 @@ export function OverviewPage() {
           ) : (
             <ul className="divide-y divide-edge">
               {(recent.data ?? []).map((s) => (
-                <li key={`${s.agent}/${s.id}`}>
+                <li key={`${s.agent}/${s.id}`} className="flex items-stretch">
                   <Link
                     to="/sessions/$agent/$sessionId"
                     params={{ agent: s.agent, sessionId: s.id }}
-                    className="block px-3 py-2 transition-colors hover:bg-surface-2/40"
+                    className="block min-w-0 flex-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
                   >
                     {/* min-w-0 on the flex child is what lets `truncate`
                         actually truncate. Without it the title kept its
@@ -194,6 +206,20 @@ export function OverviewPage() {
                       </span>
                     </div>
                   </Link>
+                  {s.toolCalls > 0 && (
+                    <Link
+                      className="trace-link flex items-center gap-2 px-2 hover:bg-accent/10"
+                      aria-label={`Trace: ${s.title || s.id}`}
+                      to="/sessions/$agent/$sessionId"
+                      params={{ agent: s.agent, sessionId: s.id }}
+                      search={{ tab: "trace" }}
+                    >
+                      <span className="hidden 2xl:block">
+                        <ActivityStrip kinds={s.recentTools} />
+                      </span>
+                      ↗
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>

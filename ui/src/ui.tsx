@@ -467,7 +467,13 @@ export function dropEmpty(
 
 /** The routes whose search IS their filter state. */
 type FilterRoute =
-  "/sessions" | "/commands" | "/usage" | "/artifacts" | "/insights";
+  | "/find"
+  | "/workspaces"
+  | "/sessions"
+  | "/commands"
+  | "/usage"
+  | "/artifacts"
+  | "/insights";
 
 /** useSetFilter is the one way those routes change a filter: merge the
  *  patch into the URL's search through dropEmpty, and REPLACE rather than
