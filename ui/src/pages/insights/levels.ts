@@ -2,7 +2,7 @@
 // dark, and "not recorded" sits outside the scale in neutral gray.
 // Unknown levels sort after the known ones, before "not recorded".
 // Pi's thinking levels start at off and minimal; Codex's at minimal.
-const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+import { effortLevels as LEVELS } from "../../chartTokens.json";
 
 export const NOT_RECORDED = "not recorded";
 

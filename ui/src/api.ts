@@ -528,16 +528,6 @@ export const api = {
   ) => get<ToolStat[]>("/tool-stats", f),
 };
 
-// Charts and DOM labels resolve the same tokens in either color scheme.
-export const AGENT_COLOR: Record<string, string> = {
-  "claude-code": "var(--color-agent-claude)",
-  pi: "var(--color-agent-pi)",
-  codex: "var(--color-agent-codex)",
-  opencode: "var(--color-agent-opencode)",
-  cursor: "var(--color-agent-cursor)",
-  antigravity: "var(--color-agent-antigravity)",
-};
-
 export function shortPath(p: string): string {
   return p.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
 }

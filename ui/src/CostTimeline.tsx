@@ -1,16 +1,16 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AGENT_COLOR, api, fmtCost, fmtCostDecimal, fmtCostExact } from "./api";
+import { api, fmtCost, fmtCostDecimal, fmtCostExact } from "./api";
 import {
   StackedTimeline,
   type TimelinePoint,
   type TimelineSeries,
   type TimelineSelection,
 } from "./StackedTimeline";
-import { cssColor } from "./theme";
+import { cssColor, agentColor } from "./theme";
 
-function agentColor(agent: string) {
-  return cssColor(AGENT_COLOR[agent] ?? "--color-ink-faint");
+function seriesColor(agent: string) {
+  return cssColor(agentColor(agent));
 }
 
 interface TimelineFilters {
@@ -78,7 +78,7 @@ export function CostTimeline({
       error={error}
       emptyText="No cost recorded in this range."
       ariaLabel="Daily API-equivalent cost stacked by agent; drag across the plot to zoom into a time range; warning markers indicate incomplete cost coverage; the table below holds the same data"
-      colorOf={agentColor}
+      colorOf={seriesColor}
       valueFormat={fmtCostExact}
       axisFormat={fmtAxisDollars}
       csv={{

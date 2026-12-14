@@ -40,7 +40,10 @@
      rounded-md and rounded-lg with no rule deciding which. */
   --radius-card: 0.375rem;
   --radius-control: 0.25rem;
+}
 
+/* Chart roles resolve some names at runtime, outside Tailwind's source scan. */
+@theme static {
   --color-surface: light-dark(#f6f8fa, #101419);
   --color-surface-1: light-dark(#ffffff, #151b22);
   --color-surface-2: light-dark(#e6edf0, #222b34);

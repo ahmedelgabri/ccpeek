@@ -1,5 +1,19 @@
 import { useEffect, useState } from "react";
 
+import chartTokens from "./chartTokens.json";
+
+function roleColor(roles: Record<string, string>, key: string) {
+  return `var(--color-${Object.hasOwn(roles, key) ? roles[key] : "ink-faint"})`;
+}
+
+export const agentColor = (agent: string) =>
+  roleColor(chartTokens.agents, agent);
+export const toolColor = (kind: string) => roleColor(chartTokens.tools, kind);
+
+export function surfaceMix(token: string, weight: number) {
+  return `color-mix(in oklab, var(--color-${token}) ${weight * 100}%, var(--color-surface-2))`;
+}
+
 // Theme preference: the system scheme by default, pinnable to light or
 // dark. The choice lives in localStorage and lands on the root element
 // as data-theme, which flips color-scheme (styles.css) and with it every

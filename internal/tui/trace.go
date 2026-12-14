@@ -227,7 +227,7 @@ func (m Model) traceLines(width, height int) []string {
 		}
 	}
 	if strings.ContainsRune(string(prompts), '◆') {
-		tracks = append(tracks, ui.Fg("assistant").Render(ui.Fit("prompts", label)+string(prompts)))
+		tracks = append(tracks, ui.Fg(theme.Tool("prompt")).Render(ui.Fit("prompts", label)+string(prompts)))
 	}
 	selected := len(tracks)
 	for i, kind := range order {
@@ -238,7 +238,7 @@ func (m Model) traceLines(width, height int) []string {
 		tracks = append(tracks, ui.Fg(theme.Tool(kind)).Render(ui.Fit(name, label)+string(lanes[kind])))
 	}
 	if failed > 0 {
-		tracks = append(tracks, ui.Fg("warn").Render(ui.Fit("failures", label)+string(failures)))
+		tracks = append(tracks, ui.Fg(theme.Tool("failures")).Render(ui.Fit("failures", label)+string(failures)))
 	}
 	// A long excerpt must not push the selected lane off screen.
 	count := min(len(tracks), max(1, height-len(lines)))

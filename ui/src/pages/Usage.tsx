@@ -2,8 +2,8 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TimelineRange } from "../StackedTimeline";
 import { Link, useSearch } from "@tanstack/react-router";
+import { agentColor } from "../theme";
 import {
-  AGENT_COLOR,
   api,
   fmtCount,
   fmtCost,
@@ -406,7 +406,7 @@ function UsageTable({
                   }
                   style={
                     group === "agent"
-                      ? { color: AGENT_COLOR[r.group] }
+                      ? { color: agentColor(r.group) }
                       : undefined
                   }
                 >

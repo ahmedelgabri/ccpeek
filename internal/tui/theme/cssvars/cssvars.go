@@ -5,6 +5,7 @@ package cssvars
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/format"
 	"regexp"
@@ -23,8 +24,16 @@ func Parse(css []byte) map[string][2]string {
 	return out
 }
 
-// Render returns the generated Go file for package pkg.
-func Render(pkg, source string, tokens map[string][2]string) []byte {
+// Render resolves chart roles against the same palette the browser uses.
+func Render(pkg, source string, tokens map[string][2]string, charts []byte) ([]byte, error) {
+	var roles struct {
+		Agents, Tools map[string]string
+		EffortLevels  []string
+		TokenMix      map[string]float64
+	}
+	if err := json.Unmarshal(charts, &roles); err != nil {
+		return nil, err
+	}
 	names := make([]string, 0, len(tokens))
 	for name := range tokens {
 		names = append(names, name)
@@ -39,9 +48,14 @@ func Render(pkg, source string, tokens map[string][2]string) []byte {
 		fmt.Fprintf(&b, "\t%q: {%q, %q},\n", name, v[0], v[1])
 	}
 	b.WriteString("}\n")
-	// gofmt aligns the map values, as the repo's formatter expects.
-	if out, err := format.Source(b.Bytes()); err == nil {
-		return out
+	for _, set := range []map[string]string{roles.Agents, roles.Tools} {
+		for role, name := range set {
+			if _, ok := tokens[name]; !ok {
+				return nil, fmt.Errorf("%s uses unknown color token %q", role, name)
+			}
+		}
 	}
-	return b.Bytes()
+	fmt.Fprintf(&b, "\nvar agentTokens = %#v\nvar toolTokens = %#v\n", roles.Agents, roles.Tools)
+	fmt.Fprintf(&b, "var EffortLevels = %#v\nvar TokenMix = %#v\n", roles.EffortLevels, roles.TokenMix)
+	return format.Source(b.Bytes())
 }

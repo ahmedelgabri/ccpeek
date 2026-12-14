@@ -11,7 +11,9 @@ import {
   type RefObject,
 } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AGENT_COLOR, fmtCost } from "./api";
+import { fmtCost } from "./api";
+import { agentColor, surfaceMix, toolColor } from "./theme";
+import { tokenMix } from "./chartTokens.json";
 import { markSnippet, stripMarkers } from "./snippet";
 import { DAY_MS, todayUTC, utcDay } from "./time";
 
@@ -112,7 +114,7 @@ export function AgentDot({ agent }: { agent: string }) {
     <span
       aria-hidden
       className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
-      style={{ background: AGENT_COLOR[agent] ?? "var(--color-ink-faint)" }}
+      style={{ background: agentColor(agent) }}
     />
   );
 }
@@ -448,9 +450,8 @@ export function TimeAxis({ label }: { label: (fraction: number) => string }) {
 }
 
 export function heatRamp(token: "accent" | "warn" | "tool-shell", steps = 4) {
-  return Array.from({ length: steps + 1 }, (_, i) => (100 * i) / steps).map(
-    (level) =>
-      `color-mix(in oklab, var(--color-${token}) ${level}%, var(--color-surface-2))`,
+  return Array.from({ length: steps + 1 }, (_, i) =>
+    surfaceMix(token, i / steps),
   );
 }
 
@@ -1049,25 +1050,10 @@ export function Sparkline({
 // sequential steps of the accent hue (magnitude of one whole, not
 // separate identities), labeled by the legend beneath it.
 const MIX = [
-  { key: "input", label: "input", color: "var(--color-accent)" },
-  {
-    key: "output",
-    label: "output",
-    color:
-      "color-mix(in oklab, var(--color-accent) 65%, var(--color-surface-2))",
-  },
-  {
-    key: "cacheRead",
-    label: "cache read",
-    color:
-      "color-mix(in oklab, var(--color-accent) 35%, var(--color-surface-2))",
-  },
-  {
-    key: "cacheWrite",
-    label: "cache write",
-    color:
-      "color-mix(in oklab, var(--color-accent) 18%, var(--color-surface-2))",
-  },
+  { key: "input", label: "input" },
+  { key: "output", label: "output" },
+  { key: "cacheRead", label: "cache read" },
+  { key: "cacheWrite", label: "cache write" },
 ] as const;
 
 export function TokenMixBar({
@@ -1079,10 +1065,14 @@ export function TokenMixBar({
 }) {
   const total = MIX.reduce((acc, m) => acc + tokens[m.key], 0);
   if (total === 0) return null;
+  const parts = MIX.filter((m) => tokens[m.key] > 0).map((m) => ({
+    ...m,
+    color: surfaceMix("accent", tokenMix[m.key]),
+  }));
   return (
     <div>
       <div className="flex h-2 gap-[2px] overflow-hidden rounded">
-        {MIX.filter((m) => tokens[m.key] > 0).map((m) => (
+        {parts.map((m) => (
           <div
             key={m.key}
             style={{
@@ -1093,7 +1083,7 @@ export function TokenMixBar({
         ))}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-micro text-ink-faint">
-        {MIX.filter((m) => tokens[m.key] > 0).map((m) => (
+        {parts.map((m) => (
           <span key={m.key} className="inline-flex items-center gap-1.5">
             <span
               className="inline-block h-2 w-2 rounded-[2px]"
@@ -1107,27 +1097,7 @@ export function TokenMixBar({
   );
 }
 
-// TOOL_COLOR maps tool-call kinds to their fixed hues (CSS vars from
-// styles.css). Chips and badges always pair the color with the kind or
-// tool name as text.
-const TOOL_COLOR: Record<string, string> = {
-  prompt: "var(--color-assistant)",
-  failures: "var(--color-warn)",
-  reply: "var(--color-accent)",
-  shell: "var(--color-tool-shell)",
-  file_edit: "var(--color-tool-edit)",
-  file_write: "var(--color-tool-write)",
-  file_read: "var(--color-tool-read)",
-  search: "var(--color-tool-search)",
-  discovery: "var(--color-tool-discovery)",
-  web: "var(--color-tool-web)",
-  subagent: "var(--color-tool-subagent)",
-  script: "var(--color-tool-script)",
-};
-
-export function toolColor(kind: string): string {
-  return TOOL_COLOR[kind] ?? "var(--color-ink-faint)";
-}
+export { toolColor };
 
 /** kindLabel renders a tool kind for reading: the stored slug is
  *  snake_case, and half the UI un-slugged it while the other half showed

@@ -17,7 +17,14 @@ func TestPaletteMatchesTheWebUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := cssvars.Render("theme", "ui/src/styles.css", cssvars.Parse(css))
+	charts, err := os.ReadFile("../../../ui/src/chartTokens.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := cssvars.Render("theme", "ui/src/styles.css and chartTokens.json", cssvars.Parse(css), charts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := os.ReadFile("palette_gen.go")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +51,7 @@ func TestMixMatchesItsEndpoints(t *testing.T) {
 
 // TestToolColoursCoverEveryKind: every canonical tool kind but "other"
 // has its own colour token in the palette, as on the web UI. The kinds
-// are canon's names; the web UI's TOOL_COLOR keys are the same.
+// are canon's names; the web UI's chart token keys are the same.
 func TestToolColoursCoverEveryKind(t *testing.T) {
 	kinds := []canon.ToolKind{
 		canon.ToolShell, canon.ToolFileRead, canon.ToolFileWrite, canon.ToolFileEdit,

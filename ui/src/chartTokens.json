@@ -1,0 +1,31 @@
+{
+  "agents": {
+    "claude-code": "agent-claude",
+    "pi": "agent-pi",
+    "codex": "agent-codex",
+    "opencode": "agent-opencode",
+    "cursor": "agent-cursor",
+    "antigravity": "agent-antigravity"
+  },
+  "tools": {
+    "prompt": "assistant",
+    "failures": "warn",
+    "reply": "accent",
+    "shell": "tool-shell",
+    "file_edit": "tool-edit",
+    "file_write": "tool-write",
+    "file_read": "tool-read",
+    "search": "tool-search",
+    "discovery": "tool-discovery",
+    "web": "tool-web",
+    "subagent": "tool-subagent",
+    "script": "tool-script"
+  },
+  "effortLevels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  "tokenMix": {
+    "input": 1,
+    "output": 0.65,
+    "cacheRead": 0.35,
+    "cacheWrite": 0.18
+  }
+}

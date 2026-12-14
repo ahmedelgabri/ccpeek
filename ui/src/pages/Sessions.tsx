@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { LiveInspector } from "./session/LiveInspector";
 import { LoadMore, usePagedList } from "../paged";
 import { Link, useSearch } from "@tanstack/react-router";
+import { agentColor } from "../theme";
 import {
-  AGENT_COLOR,
   api,
   fmtCount,
   fmtTokens,
@@ -391,7 +391,7 @@ export function ProjectsPage() {
                     key={name}
                     style={{
                       flex: n,
-                      background: AGENT_COLOR[name] ?? "var(--color-ink-faint)",
+                      background: agentColor(name),
                     }}
                   />
                 ))}

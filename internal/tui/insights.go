@@ -645,20 +645,16 @@ func insightsChanges(d insightsMsg, width, inner int) []string {
 	}
 }
 
-// effortLevels and levelShade follow ui/src/pages/insights/levels.ts:
-// higher levels carry more of the accent; "not recorded" is neutral.
-var effortLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-
 func levelRank(level string) int {
 	if level == "" {
 		return 99
 	}
-	for i, l := range effortLevels {
+	for i, l := range theme.EffortLevels {
 		if l == level {
 			return i
 		}
 	}
-	return len(effortLevels)
+	return len(theme.EffortLevels)
 }
 
 func levelShade(level string) charts.Series {
@@ -666,8 +662,8 @@ func levelShade(level string) charts.Series {
 		return charts.Series{Name: "not recorded", Token: "edge-strong"}
 	}
 	weight := 0.5
-	if i := levelRank(level); i < len(effortLevels) {
-		weight = 0.2 + float64(i)/float64(len(effortLevels)-1)*0.8
+	if i := levelRank(level); i < len(theme.EffortLevels) {
+		weight = 0.2 + float64(i)/float64(len(theme.EffortLevels)-1)*0.8
 	}
 	return charts.Series{Name: level, Color: theme.Mix(theme.RGB("accent"), theme.RGB("surface-1"), weight)}
 }

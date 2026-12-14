@@ -3,7 +3,7 @@
 // draw with the same tokens.
 package theme
 
-//go:generate go run ./gen ../../../ui/src/styles.css palette_gen.go
+//go:generate go run ./gen ../../../ui/src/styles.css ../../../ui/src/chartTokens.json palette_gen.go
 
 import (
 	"fmt"
@@ -38,27 +38,10 @@ func RGB(name string) color.RGBA {
 
 // Agent is the token name of an agent's colour.
 func Agent(slug string) string {
-	switch slug {
-	case "claude-code":
-		return "agent-claude"
-	case "pi", "codex", "opencode", "cursor", "antigravity":
-		return "agent-" + slug
+	if token, ok := agentTokens[slug]; ok {
+		return token
 	}
 	return "ink-faint"
-}
-
-// toolTokens is ui/src/ui.tsx's TOOL_COLOR: canonical tool kind → token.
-var toolTokens = map[string]string{
-	"prompt": "assistant", "reply": "accent",
-	"shell":      "tool-shell",
-	"file_edit":  "tool-edit",
-	"file_write": "tool-write",
-	"file_read":  "tool-read",
-	"search":     "tool-search",
-	"discovery":  "tool-discovery",
-	"web":        "tool-web",
-	"subagent":   "tool-subagent",
-	"script":     "tool-script",
 }
 
 // Tool is the token name of a canonical tool kind's colour.
