@@ -161,7 +161,6 @@
             lefthook
             nixd
             nodejs
-            oxlint
             pnpm
             tsx
             typescript
