@@ -432,14 +432,46 @@ test("a failed edit is identified as an attempt in the trace and file history", 
   await expect(page.getByText("1 failed attempt")).toBeVisible();
 });
 
+test("Commands scrolls the page and keeps the selected run in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 480 });
+  await page.goto("/commands");
+  const history = page.getByRole("region", { name: "Run history" });
+  await expect(
+    history.getByRole("link", { name: "Replay" }).first(),
+  ).toBeVisible();
+  const command = page.getByRole("button", { name: /-bench/ }).first();
+  await command.hover();
+  await page.mouse.wheel(0, 350);
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(0);
+  await expect(
+    history.getByText("Run history", { exact: false }).first(),
+  ).toBeInViewport();
+});
+
 test("command groups expose runs without losing the original history", async ({
   page,
 }) => {
   await page.goto("/commands");
-  await page.getByRole("button", { name: "Group exact matches" }).click();
   const history = page.getByRole("region", { name: "Run history" });
-  await expect(history.getByRole("link").first()).toBeVisible();
-  await history.getByRole("link").first().click();
+  await expect(
+    history.getByRole("link", { name: "Replay" }).first(),
+  ).toHaveAttribute("href", /tab=replay.*call=/);
+  await page.getByRole("searchbox", { name: "Filter commands" }).fill("-bench");
+  await expect(history).toContainText("-bench");
+  await expect(
+    history.getByRole("link", { name: /Inspect in Trace/ }).first(),
+  ).toHaveAttribute("href", /tab=trace.*call=/);
+  await page.getByRole("button", { name: "Show all runs" }).click();
+  await expect(page.locator("ul li pre").first()).toContainText("-bench");
+  await page.getByRole("button", { name: "Group exact matches" }).click();
+  await history
+    .getByRole("link", { name: /Inspect in Trace/ })
+    .first()
+    .click();
   await expect(page).toHaveURL(/sessions\/.*tab=trace/);
 });
 

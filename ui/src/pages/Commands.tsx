@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import { LoadMore, usePagedList } from "../paged";
+import { InspectorPages, LoadMore, usePagedList } from "../paged";
 import { Link, useSearch } from "@tanstack/react-router";
-import { api, shortPath, type CommandRow } from "../api";
+import { api, plural, shortPath, type CommandRow } from "../api";
 import { fmtWhen, fullWhen } from "../time";
 import { useHighlight } from "../highlight";
 import { useRowWindow } from "../windowed";
@@ -14,6 +14,7 @@ import {
   LoadError,
   Loading,
   PageHeader,
+  PageSplit,
   SkeletonRows,
   useSetFilter,
   useSlashFocus,
@@ -31,7 +32,7 @@ export function CommandsPage() {
   // command list is a link you can send or bookmark, and the back button
   // walks back through the narrowing. They used to be component state, so
   // the one thing you could not do with a filtered view was keep it.
-  const [grouped, setGrouped] = useState(false);
+  const [grouped, setGrouped] = useState(true);
   const search = useSearch({ from: "/commands" });
   const setFilter = useSetFilter("/commands");
   const q = search.q ?? "";
@@ -55,9 +56,10 @@ export function CommandsPage() {
     isFetchingNextPage,
     fetchNextPage,
   } = usePagedList(
-    ["commands", q, agent, since, until],
+    ["commands", q, agent, since, until, grouped],
     (offset) =>
       api.commands({
+        grouped: grouped ? "true" : undefined,
         query: q,
         agent,
         since,
@@ -106,6 +108,7 @@ export function CommandsPage() {
           onAgent={(v) => setFilter({ agent: v })}
         >
           <input
+            type="search"
             ref={filterBox}
             value={qInput}
             onChange={(e) => setQInput(e.target.value)}
@@ -117,7 +120,6 @@ export function CommandsPage() {
           <button
             type="button"
             className="trace-link"
-            aria-pressed={grouped}
             onClick={() => setGrouped(!grouped)}
           >
             {grouped ? "Show all runs" : "Group exact matches"}
@@ -155,7 +157,12 @@ export function CommandsPage() {
         <EmptyNote>No commands match.</EmptyNote>
       )}
 
-      {grouped && <CommandGroups rows={rows} />}
+      {grouped && rows[0]?.runs && (
+        <CommandGroups
+          rows={rows}
+          filters={{ agent, since, until, query: q }}
+        />
+      )}
       <ul
         hidden={grouped}
         ref={listRef}
@@ -193,6 +200,9 @@ export function CommandsPage() {
                 >
                   {fmtWhen(c.at ?? "")}
                 </span>
+                <span className={c.status === "error" ? "text-warn" : ""}>
+                  {c.status || "—"}
+                </span>
                 <CopyButton text={c.command} />
               </div>
               <pre className="overflow-x-auto text-xs leading-relaxed">
@@ -214,61 +224,188 @@ export function CommandsPage() {
   );
 }
 
-function CommandGroups({ rows }: { rows: CommandRow[] }) {
+type Filters = Parameters<typeof api.commands>[0];
+function CommandGroups({
+  rows,
+  filters,
+}: {
+  rows: CommandRow[];
+  filters: Filters;
+}) {
   const [selected, select] = useState("");
-  const groups = new Map<string, CommandRow[]>();
-  for (const row of rows) {
-    const runs = groups.get(row.command);
-    if (runs) runs.push(row);
-    else groups.set(row.command, [row]);
-  }
-  const command = groups.has(selected) ? selected : rows[0]?.command;
+  const group = rows.find((c) => c.command === selected) ?? rows[0];
+  const command = group?.command;
   if (!command) return null;
+  const maxRuns = Math.max(1, ...rows.map((c) => c.runs ?? 0));
   return (
-    <div className="trace-split">
-      <div className="trace-list">
-        <div className="microlabel p-3">
-          {groups.size} commands · {rows.length} loaded runs
-        </div>
-        {[...groups].map(([cmd, runs]) => (
-          <button
-            key={cmd}
-            className="trace-row flex items-center gap-2 font-mono"
-            aria-pressed={command === cmd}
-            onClick={() => select(cmd)}
-          >
-            <span className="truncate">{cmd}</span>
-            <span className="trace-meta ml-auto">×{runs.length}</span>
-          </button>
-        ))}
-      </div>
-      <section className="trace-inspector" aria-label="Run history">
+    <PageSplit
+      layout="list"
+      list={
+        <>
+          <div className="sticky top-(--page-top) z-10 bg-surface">
+            <div className="trace-meta px-4 py-3">
+              {plural(rows.length, "command")} shown ·{" "}
+              {plural(
+                rows.reduce((sum, c) => sum + (c.runs ?? 0), 0),
+                "run",
+              )}{" "}
+              · by frequency
+            </div>
+            <div className="microlabel flex gap-2 border-t border-edge px-4 py-2">
+              <span className="flex-1">Command</span>
+              <span className="sm:w-32">Runs</span>
+              <span className="hidden sm:block w-32 text-right">Last used</span>
+            </div>
+          </div>
+          {rows.map(({ command: cmd, runs, at }) => (
+            <button
+              key={cmd}
+              className="trace-row font-mono"
+              title={cmd}
+              aria-pressed={command === cmd}
+              onClick={() => select(cmd)}
+            >
+              <span className="flex items-center gap-2">
+                <span className="truncate flex-1">{cmd}</span>
+                <span className="trace-meta shrink-0 sm:w-10 text-right tabular-nums">
+                  ×{runs}
+                </span>
+                <span
+                  className="hidden sm:block shrink-0 w-20 h-1.5 bg-surface-2"
+                  aria-hidden
+                >
+                  <span
+                    className="block h-full bg-accent"
+                    style={{ width: `${((runs ?? 0) * 100) / maxRuns}%` }}
+                  />
+                </span>
+                <span
+                  className="trace-meta shrink-0 w-32 text-right hidden sm:block"
+                  title={fullWhen(at ?? "")}
+                >
+                  {fmtWhen(at ?? "") || "—"}
+                </span>
+              </span>
+            </button>
+          ))}
+        </>
+      }
+    >
+      <section
+        className="trace-inspector"
+        aria-label="Run history"
+        key={command}
+      >
         <div className="flex items-center justify-between">
-          <h2 className="microlabel">Run history</h2>
+          <h2 className="microlabel">
+            Run history · {plural(group.runs ?? 0, "run")}
+          </h2>
           <CopyButton text={command} />
         </div>
-        <pre className="max-h-60 overflow-auto whitespace-pre-wrap text-data">
+        <pre className="whitespace-pre-wrap wrap-anywhere text-sm text-accent">
           {command}
         </pre>
-        {groups.get(command)?.map((c) => (
-          <Link
-            className="block border-t border-edge pt-3 hover:text-accent"
-            key={JSON.stringify([c.agent, c.sessionId, c.toolSeq])}
-            to="/sessions/$agent/$sessionId"
-            params={{ agent: c.agent, sessionId: c.sessionId }}
-            search={{ tab: "trace", call: c.toolSeq }}
-          >
-            <div className="flex flex-wrap gap-2 text-sm">
-              <AgentDot agent={c.agent} />
-              {c.agent} · {c.sessionId.slice(0, 8)}
-              <span className="trace-meta ml-auto">
-                {fmtWhen(c.at ?? "")} ↗
-              </span>
-            </div>
-            {c.cwd && <div className="trace-meta mt-1">{shortPath(c.cwd)}</div>}
-          </Link>
-        ))}
+        <CommandRuns
+          key={JSON.stringify([group.runId, filters])}
+          group={group}
+          filters={filters}
+        />
       </section>
-    </div>
+    </PageSplit>
+  );
+}
+function CommandRuns({
+  group,
+  filters,
+}: {
+  group: CommandRow;
+  filters: Filters;
+}) {
+  const {
+    rows,
+    error,
+    isLoading,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = usePagedList(
+    ["commands", "runs", filters, group.runId],
+    (offset) =>
+      api.commands({
+        ...filters,
+        same_as: group.runId,
+        limit: String(PAGE),
+        offset: String(offset),
+      }),
+    PAGE,
+  );
+  if (error) return <LoadError error={error} />;
+  if (isLoading) return <SkeletonRows rows={3} />;
+  return (
+    <InspectorPages
+      label="runs"
+      rows={rows.filter((c) => c.command === group.command)}
+      more={
+        <LoadMore
+          hasNextPage={hasNextPage}
+          isFetchingNextPage={isFetchingNextPage}
+          onLoadMore={fetchNextPage}
+        />
+      }
+    >
+      {(runs) =>
+        runs.map((c) => (
+          <div key={c.runId} className="space-y-1 border-t border-edge pt-3">
+            <div className="flex items-center gap-2 text-sm">
+              <AgentDot agent={c.agent} />
+              <Link
+                className="truncate hover:text-accent"
+                title={c.sessionTitle}
+                to="/sessions/$agent/$sessionId"
+                params={{ agent: c.agent, sessionId: c.sessionId }}
+              >
+                {c.sessionTitle || c.sessionId.slice(0, 8)}
+              </Link>
+              <span className="trace-meta ml-auto shrink-0">{c.agent}</span>
+            </div>
+            <div className="trace-meta flex gap-2">
+              <span className="shrink-0" title={fullWhen(c.at ?? "")}>
+                {fmtWhen(c.at ?? "") || "—"}
+              </span>
+              {c.cwd && (
+                <span className="truncate" title={c.cwd}>
+                  {shortPath(c.cwd)}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <span
+                className={c.status === "error" ? "text-warn" : "text-ink-dim"}
+              >
+                {c.status || "Outcome not recorded"}
+              </span>
+              <Link
+                className="trace-link ml-auto"
+                to="/sessions/$agent/$sessionId"
+                params={{ agent: c.agent, sessionId: c.sessionId }}
+                search={{ tab: "trace", call: c.toolSeq }}
+              >
+                {c.status === "error"
+                  ? "Inspect failed run"
+                  : "Inspect in Trace"}
+              </Link>
+              <Link
+                className="trace-link"
+                to="/sessions/$agent/$sessionId"
+                params={{ agent: c.agent, sessionId: c.sessionId }}
+                search={{ tab: "replay", call: c.toolSeq }}
+              >
+                Replay
+              </Link>
+            </div>
+          </div>
+        ))
+      }
+    </InspectorPages>
   );
 }

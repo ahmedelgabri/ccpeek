@@ -127,7 +127,8 @@ test.describe("SPA", () => {
     await page.goto("/commands");
     await expect(
       page
-        .locator("ul li pre")
+        .getByRole("region", { name: "Run history" })
+        .locator("pre")
         .first()
         .or(page.getByText("No commands match.")),
     ).toBeVisible();
