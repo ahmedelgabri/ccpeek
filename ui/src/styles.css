@@ -172,11 +172,9 @@ html:has(dialog:modal) {
   }
 }
 
-/* A short list and its inspector share the same selection treatment
-   across Projects, Commands, Search and Artifacts. */
-
+.trace-split,
 .instrument {
-  @apply grid min-w-0 overflow-hidden rounded-card border border-edge;
+  @apply grid min-w-0 overflow-clip rounded-card border border-edge;
   grid-template-columns: minmax(0, 1fr);
 }
 .instrument > * {
@@ -185,12 +183,10 @@ html:has(dialog:modal) {
 .instrument > :nth-child(2) {
   @apply border-t border-edge;
 }
-.instrument[data-layout="library"] {
-  overflow: visible;
-}
 .instrument > section {
   @apply rounded-none border-x-0 border-b-0;
 }
+.trace-split.embedded,
 .instrument.embedded {
   border: 0;
   border-radius: 0;
@@ -212,7 +208,7 @@ html:has(dialog:modal) {
   .instrument[data-layout="summary"] {
     grid-template-columns: minmax(15rem, 1fr) minmax(0, 3.6fr);
   }
-  .instrument[data-layout="library"] {
+  .trace-split[data-layout="library"] {
     grid-template-columns: minmax(16rem, 1fr) minmax(0, 2.4fr);
   }
 }
@@ -268,8 +264,8 @@ html:has(dialog:modal) {
     --page-top: 3.5rem;
   }
 }
-.trace-split {
-  @apply grid min-w-0 grid-cols-1 overflow-clip rounded-card border border-edge;
+.trace-split[data-layout="library"] > :last-child {
+  @apply max-lg:order-first max-lg:border-b lg:border-l border-edge;
 }
 .trace-list {
   @apply min-w-0 divide-y divide-edge;
@@ -284,7 +280,8 @@ html:has(dialog:modal) {
   .trace-split[data-layout="list"] {
     grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
   }
-  .page-inspector[data-pinned] {
+  .page-inspector[data-pinned],
+  .page-rail[data-pinned] {
     position: sticky;
     top: var(--page-top);
   }
@@ -401,7 +398,7 @@ html:has(dialog:modal) {
 
 /* Rendered markdown inside transcript bubbles and artifact bodies. */
 .prose-msg {
-  @apply text-sm leading-relaxed;
+  @apply text-sm leading-relaxed wrap-anywhere;
 }
 .prose-msg p {
   @apply mb-2 last:mb-0;

@@ -13,6 +13,8 @@ import {
   LoadError,
   Loading,
   PageHeader,
+  PageSplit,
+  pinPagePanel,
   Panel,
   SectionHeading,
   SkeletonRows,
@@ -148,7 +150,8 @@ export function ArtifactsPage() {
       <div className="grid gap-4 lg:grid-cols-[12rem_minmax(0,1fr)]">
         <nav
           aria-label="Artifact kinds"
-          className="lg:sticky lg:top-5 lg:self-start"
+          ref={pinPagePanel}
+          className="page-rail self-start"
         >
           <Panel label="Kinds">
             <ul className="divide-y divide-edge">
@@ -180,106 +183,105 @@ export function ArtifactsPage() {
           </Panel>
         </nav>
 
-        <div className="instrument" data-layout="library">
-          <div className="min-w-0 p-2">
-            {error && <LoadError error={error} />}
-            {isLoading && (
-              <Loading label="Loading artifacts…">
-                <SkeletonRows rows={8} />
-              </Loading>
-            )}
-            {!isLoading && !error && artifacts.length === 0 && (
-              <div role="status">
-                <EmptyNote
-                  hint={
-                    kind || agent
-                      ? "Nothing matches this filter — try another kind, or all agents."
-                      : "Artifacts appear here as your agents write plans, todos and memories."
-                  }
-                >
-                  No artifacts.
-                </EmptyNote>
-              </div>
-            )}
+        <PageSplit
+          layout="library"
+          list={
+            <div className="min-w-0 p-2">
+              {error && <LoadError error={error} />}
+              {isLoading && (
+                <Loading label="Loading artifacts…">
+                  <SkeletonRows rows={8} />
+                </Loading>
+              )}
+              {!isLoading && !error && artifacts.length === 0 && (
+                <div role="status">
+                  <EmptyNote
+                    hint={
+                      kind || agent
+                        ? "Nothing matches this filter — try another kind, or all agents."
+                        : "Artifacts appear here as your agents write plans, todos and memories."
+                    }
+                  >
+                    No artifacts.
+                  </EmptyNote>
+                </div>
+              )}
 
-            {groups.length > 0 && (
-              <div className="space-y-4">
-                {groups.map((g) => (
-                  <section key={g.key}>
-                    <SectionHeading
-                      count={
-                        counts.has(g.key) &&
-                        counts.get(g.key) !== g.items.length
-                          ? `${fmtCount(g.items.length)} of ${fmtCount(counts.get(g.key) ?? 0)}`
-                          : fmtCount(g.items.length)
-                      }
-                    >
-                      {kindLabel(g.key)}
-                    </SectionHeading>
-                    <ul className="divide-y divide-edge overflow-hidden rounded-md border border-edge">
-                      {g.items.map((a) => (
-                        <li key={`${a.agent}/${a.kind}/${a.name}`}>
-                          <div
-                            className={`flex ${active === a ? "bg-accent/10 border-l-2 border-accent" : "bg-surface-1"}`}
-                          >
-                            <Link
-                              to="/artifacts/$agent/$kind/$name"
-                              params={{
-                                agent: a.agent,
-                                kind: a.kind,
-                                name: a.name,
-                              }}
-                              className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
-                            >
-                              <AgentDot agent={a.agent} />
-                              {/* The name leads. It was third in the row,
+              {groups.length > 0 && (
+                <div className="space-y-4">
+                  {groups.map((g) => (
+                    <section key={g.key}>
+                      <SectionHeading
+                        count={
+                          counts.has(g.key) &&
+                          counts.get(g.key) !== g.items.length
+                            ? `${fmtCount(g.items.length)} of ${fmtCount(counts.get(g.key) ?? 0)}`
+                            : fmtCount(g.items.length)
+                        }
+                      >
+                        {kindLabel(g.key)}
+                      </SectionHeading>
+                      <ul className="trace-card trace-list overflow-hidden">
+                        {g.items.map((a) => (
+                          <li key={`${a.agent}/${a.kind}/${a.name}`}>
+                            <div className="flex border-l-2 border-transparent bg-surface-1 has-aria-pressed:border-accent has-aria-pressed:bg-accent/10">
+                              <Link
+                                to="/artifacts/$agent/$kind/$name"
+                                params={{
+                                  agent: a.agent,
+                                  kind: a.kind,
+                                  name: a.name,
+                                }}
+                                className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
+                              >
+                                <AgentDot agent={a.agent} />
+                                {/* The name leads. It was third in the row,
                               behind an agent chip and a kind badge that
                               repeated for every row in a filtered list. */}
-                              <span
-                                className="min-w-0 flex-1 truncate font-mono text-sm"
-                                title={a.name}
-                              >
-                                {a.name}
-                              </span>
-                              <span className="col-span-2 flex items-center justify-between gap-2">
-                                {a.sessions > 0 && (
-                                  <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
-                                    {plural(a.sessions, "session")}
-                                  </span>
-                                )}
-                                <span className="w-16 shrink-0 text-right font-mono text-meta text-ink-faint tabular-nums">
-                                  {fmtBytes(a.size)}
+                                <span
+                                  className="min-w-0 flex-1 truncate font-mono text-sm"
+                                  title={a.name}
+                                >
+                                  {a.name}
                                 </span>
-                              </span>
-                            </Link>
-                            <button
-                              className="trace-link px-3"
-                              aria-label={`Preview ${a.name}`}
-                              aria-pressed={a === active}
-                              onClick={() =>
-                                select(a === active ? "" : artifactKey(a))
-                              }
-                            >
-                              Preview
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
-              </div>
-            )}
-            <LoadMore
-              hasNextPage={hasNextPage}
-              isFetchingNextPage={isFetchingNextPage}
-              onLoadMore={fetchNextPage}
-            />
-          </div>
-          <section
-            aria-label="Artifact preview"
-            className="instrument-readout sticky top-16 self-start max-h-[72dvh] overflow-auto max-lg:order-first max-lg:top-0 max-lg:max-h-[45dvh] max-lg:z-10"
-          >
+                                <span className="col-span-2 flex items-center justify-between gap-2">
+                                  {a.sessions > 0 && (
+                                    <span className="shrink-0 font-mono text-meta text-ink-faint tabular-nums">
+                                      {plural(a.sessions, "session")}
+                                    </span>
+                                  )}
+                                  <span className="w-16 shrink-0 text-right font-mono text-meta text-ink-faint tabular-nums">
+                                    {fmtBytes(a.size)}
+                                  </span>
+                                </span>
+                              </Link>
+                              <button
+                                className="trace-link px-3"
+                                aria-label={`Preview ${a.name}`}
+                                aria-pressed={a === active}
+                                onClick={() =>
+                                  select(a === active ? "" : artifactKey(a))
+                                }
+                              >
+                                Preview
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              )}
+              <LoadMore
+                hasNextPage={hasNextPage}
+                isFetchingNextPage={isFetchingNextPage}
+                onLoadMore={fetchNextPage}
+              />
+            </div>
+          }
+        >
+          <section aria-label="Artifact preview" className="instrument-readout">
             {active ? (
               <div key={preview}>
                 <div className="mb-4 flex justify-between">
@@ -311,7 +313,7 @@ export function ArtifactsPage() {
               </EmptyNote>
             )}
           </section>
-        </div>
+        </PageSplit>
       </div>
     </div>
   );

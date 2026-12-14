@@ -28,6 +28,7 @@ import {
   kindLabel,
   Money,
   onDisclosureKey,
+  PageSplit,
   Panel,
   toolColor,
   useToggleSet,
@@ -324,6 +325,26 @@ export function FilesTab({
   const history = !grouped && changes.length > 0;
   if (files.length === 0)
     return <EmptyNote>No files touched in this session.</EmptyNote>;
+  const list = (
+    <WindowedList
+      items={files}
+      getKey={(f) => f.path}
+      estimateSize={history ? 68 : 32}
+      className="bg-surface-1"
+    >
+      {(f) => (
+        <FileRow
+          agent={agent}
+          sessionId={sessionId}
+          f={f}
+          split={history}
+          open={history ? f.path === path : open.has(f.path)}
+          onToggle={() => (history ? setPath(f.path) : toggle(f.path))}
+          onJump={onJump}
+        />
+      )}
+    </WindowedList>
+  );
   return (
     <div className="rounded-md border border-edge">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge p-3">
@@ -333,7 +354,7 @@ export function FilesTab({
         {history && (
           <select
             aria-label="File history"
-            className="max-w-full rounded border border-edge bg-surface-1 p-1 text-sm"
+            className="trace-field"
             value={path}
             onChange={(e) => setPath(e.target.value)}
           >
@@ -369,33 +390,9 @@ export function FilesTab({
           </button>
         )}
       </div>
-      <div
-        className={history ? "instrument embedded" : ""}
-        data-layout="library"
-      >
-        <WindowedList
-          items={files}
-          getKey={(f) => f.path}
-          estimateSize={history ? 68 : 32}
-          className="bg-surface-1"
-        >
-          {(f) => (
-            <FileRow
-              agent={agent}
-              sessionId={sessionId}
-              f={f}
-              split={history}
-              open={history ? f.path === path : open.has(f.path)}
-              onToggle={() => (history ? setPath(f.path) : toggle(f.path))}
-              onJump={onJump}
-            />
-          )}
-        </WindowedList>
-        {history && (
-          <section
-            aria-label="Change history"
-            className="lg:sticky lg:top-16 self-start max-lg:order-first max-lg:border-b max-lg:border-edge"
-          >
+      {history ? (
+        <PageSplit layout="library" embedded list={list}>
+          <section aria-label="Change history">
             <Trace
               key={path}
               history
@@ -407,8 +404,10 @@ export function FilesTab({
               onJump={onJump}
             />
           </section>
-        )}
-      </div>
+        </PageSplit>
+      ) : (
+        list
+      )}
     </div>
   );
 }
@@ -531,7 +530,7 @@ export function ArtifactsTab({
   if (artifacts.length === 0)
     return <EmptyNote>No artifacts linked to this session.</EmptyNote>;
   return (
-    <ul className="divide-y divide-edge overflow-hidden rounded-md border border-edge">
+    <ul className="trace-card trace-list overflow-hidden">
       {artifacts.map((a) => (
         <li key={`${a.kind}-${a.name}`}>
           <Link
@@ -633,89 +632,96 @@ export function SubagentsTab({
           including nested subagents
         </p>
       )}
-      <div className="instrument">
-        <div className="max-h-[70vh] overflow-y-auto">
-          <div className="sticky top-0 z-20 border-b border-edge bg-surface-1">
-            <div className="branch-line border-b border-edge p-3">
-              <div className="microlabel">Agent tree · recorded spans</div>
-              {Number.isFinite(start) && (
-                <div
-                  className="mr-16"
-                  title={
-                    fmtWhen(new Date(start).toISOString()) +
-                    " – " +
-                    fmtWhen(new Date(end).toISOString())
-                  }
-                >
-                  <TimeAxis label={(f) => elapsedTick((end - start) * f)} />
-                </div>
-              )}
-            </div>
-            <div className="branch-line p-3">
-              <div className="min-w-0">
-                <span className="microlabel">Parent</span>
-                <span className="block truncate text-sm">{parent.title}</span>
-              </div>
-              {interval(parent)}
-            </div>
-          </div>
-          <ul className="divide-y divide-edge">
-            {rows.map(({ s, depth }) => (
-              <li key={s.id} className="relative">
-                {!!s.children?.length && (
-                  <button
-                    type="button"
-                    className="trace-link absolute z-10 left-1 top-1 p-2"
-                    aria-label={`${folded.has(s.id) ? "Expand" : "Collapse"} ${s.title || s.id}`}
-                    aria-expanded={!folded.has(s.id)}
-                    onClick={() => {
-                      toggle(s.id);
-                      select(s.id);
-                    }}
+      <PageSplit
+        layout="list"
+        list={
+          <>
+            <div className="sticky top-(--page-top) z-10 border-edge bg-surface-1">
+              <div className="branch-line border-b border-edge p-3">
+                <div className="microlabel">Agent tree · recorded spans</div>
+                {Number.isFinite(start) && (
+                  <div
+                    className="mr-16"
+                    title={
+                      fmtWhen(new Date(start).toISOString()) +
+                      " – " +
+                      fmtWhen(new Date(end).toISOString())
+                    }
                   >
-                    {folded.has(s.id) ? "▸" : "▾"}
-                  </button>
+                    <TimeAxis label={(f) => elapsedTick((end - start) * f)} />
+                  </div>
                 )}
-                <button
-                  type="button"
-                  className="trace-row"
-                  aria-pressed={s === active}
-                  onClick={() => select(s.id)}
-                >
-                  <span className="branch-line">
-                    <span
-                      className="min-w-0"
-                      style={{
-                        paddingLeft: `${1 + Math.min(depth, 5) * 0.75}rem`,
+              </div>
+              <div className="branch-line p-3">
+                <div className="min-w-0">
+                  <span className="microlabel">Parent</span>
+                  <span className="block truncate text-sm">{parent.title}</span>
+                </div>
+                {interval(parent)}
+              </div>
+            </div>
+            <ul className="divide-y divide-edge">
+              {rows.map(({ s, depth }) => (
+                <li key={s.id} className="relative">
+                  {!!s.children?.length && (
+                    <button
+                      type="button"
+                      className="trace-link absolute z-10 left-1 top-1 p-2"
+                      aria-label={`${folded.has(s.id) ? "Expand" : "Collapse"} ${s.title || s.id}`}
+                      aria-expanded={!folded.has(s.id)}
+                      onClick={() => {
+                        toggle(s.id);
+                        select(s.id);
                       }}
                     >
-                      <span className="block truncate text-sm" title={s.title}>
-                        {depth > 0 && "└ "}
-                        {s.title || "(untitled)"}
-                      </span>
+                      {folded.has(s.id) ? "▸" : "▾"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="trace-row"
+                    aria-pressed={s === active}
+                    onClick={() => select(s.id)}
+                  >
+                    <span className="branch-line">
                       <span
-                        className="trace-meta block truncate"
-                        title={fullWhen(s.createdAt)}
+                        className="min-w-0"
+                        style={{
+                          paddingLeft: `${1 + Math.min(depth, 5) * 0.75}rem`,
+                        }}
                       >
-                        {s.subagentType || "subagent"} ·{" "}
-                        {localClock(s.createdAt)} · {fmtCount(s.messages)} msgs
-                        ·{" "}
-                        <Money
-                          usd={s.costUSD}
-                          incomplete={(s.unpricedTokens ?? 0) > 0}
-                          title={`$${s.costUSDExact}`}
-                        />
+                        <span
+                          className="block truncate text-sm"
+                          title={s.title}
+                        >
+                          {depth > 0 && "└ "}
+                          {s.title || "(untitled)"}
+                        </span>
+                        <span
+                          className="trace-meta block truncate"
+                          title={fullWhen(s.createdAt)}
+                        >
+                          {s.subagentType || "subagent"} ·{" "}
+                          {localClock(s.createdAt)} · {fmtCount(s.messages)}{" "}
+                          msgs ·{" "}
+                          <Money
+                            usd={s.costUSD}
+                            incomplete={(s.unpricedTokens ?? 0) > 0}
+                            title={`$${s.costUSDExact}`}
+                          />
+                        </span>
                       </span>
+                      {interval(s)}
                     </span>
-                    {interval(s)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        }
+      >
         <LiveInspector session={active} />
-      </div>
+      </PageSplit>
     </div>
   );
 }

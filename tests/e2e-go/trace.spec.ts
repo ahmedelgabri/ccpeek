@@ -483,6 +483,26 @@ test("command groups expose runs without losing the original history", async ({
   await expect(page).toHaveURL(/sessions\/.*tab=trace/);
 });
 
+test("a long artifact preview scrolls with the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 480 });
+  await page.goto("/artifacts?kind=plan");
+  await page
+    .getByRole("button", { name: /^Preview .*auth-system-plan/ })
+    .click();
+  const preview = page.getByRole("region", { name: "Artifact preview" });
+  await expect(preview.getByRole("link", { name: "raw" })).toBeVisible();
+  expect(
+    await preview.evaluate((e) => e.scrollHeight - e.clientHeight),
+  ).toBeLessThanOrEqual(1);
+  await expect(preview.getByRole("table").first()).toBeVisible();
+  for (const width of [1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    expect(
+      await preview.evaluate((e) => e.scrollWidth - e.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+});
+
 test("preview an indexed artifact without leaving the library", async ({
   page,
 }) => {

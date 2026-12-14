@@ -87,16 +87,18 @@ export function pinWhenFits(fraction: number) {
   };
 }
 
-const pinInspector = pinWhenFits(1);
+export const pinPagePanel = pinWhenFits(1);
 
 export function PageSplit({
   label,
   layout = "detail",
+  embedded = false,
   list,
   children,
 }: {
   label?: string;
-  layout?: "list" | "detail";
+  layout?: "list" | "detail" | "library";
+  embedded?: boolean;
   list: ReactNode;
   children: ReactNode;
 }) {
@@ -120,12 +122,16 @@ export function PageSplit({
     });
   }
   return (
-    <section aria-label={label} className="trace-split" data-layout={layout}>
+    <section
+      aria-label={label}
+      className={embedded ? "trace-split embedded" : "trace-split"}
+      data-layout={layout}
+    >
       <div className="trace-list" onClick={reveal}>
         {list}
       </div>
       <div ref={panel} className="min-w-0 bg-surface-1">
-        <div ref={pinInspector} className="page-inspector">
+        <div ref={pinPagePanel} className="page-inspector">
           {children}
         </div>
       </div>
