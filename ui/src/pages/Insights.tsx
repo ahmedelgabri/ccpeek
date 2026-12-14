@@ -6,15 +6,20 @@ import {
   fmtCount,
   fmtTokens,
   shortPath,
+  plural,
+  type EventStat,
   type InsightFilters,
 } from "../api";
 import {
   AgentChip,
   EmptyNote,
   FilterBar,
+  heatRamp,
+  HeatLegend,
   KindBars,
   LoadError,
   PageHeader,
+  PageSplit,
   Panel,
   Segmented,
   SkeletonRows,
@@ -22,7 +27,8 @@ import {
   useSetFilter,
 } from "../ui";
 import { Link } from "@tanstack/react-router";
-import { fmtDuration, fmtWhen, fullWhen } from "../time";
+import { InspectorPages } from "../paged";
+import { fmtDuration, fmtWhen, fullWhen, utcDay } from "../time";
 import { EventList, groupPRs, PRLink } from "./insights/events";
 import { EffortTab } from "./insights/effort";
 import { TABLE_BODY, TableHead } from "./insights/table";
@@ -71,7 +77,7 @@ export function InsightsPage() {
           onChange={(t) => setFilter({ tab: t === TABS[0] ? "" : t })}
         />
       </div>
-      {tab === "errors" && <ErrorsTab f={f} />}
+      {tab === "errors" && <ErrorsTab key={JSON.stringify(f)} f={f} />}
       {tab === "prs" && <PRsTab f={f} />}
       {tab === "timing" && <TimingTab f={f} />}
       {tab === "compaction" && <CompactionTab f={f} />}
@@ -92,44 +98,285 @@ const TAB_LABEL: Record<Tab, string> = {
   effort: "effort",
 };
 
+function errorKey(r: EventStat) {
+  return r.kind + " · " + r.group;
+}
+
+function classNameFor(r: EventStat) {
+  const name = r.group.replaceAll("_", " ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function ErrorMatrix({
+  rows,
+  classes,
+  selected,
+  day,
+  choose,
+  f,
+}: {
+  rows: EventStat[];
+  classes: EventStat[];
+  selected: string;
+  day: string;
+  choose: (key: string, date?: string) => void;
+  f: InsightFilters;
+}) {
+  const dates = rows.flatMap((r) => (r.day ? [r.day] : [])).toSorted();
+  const [end, setEnd] = useState("");
+  const first = f.since || dates[0];
+  const last = f.until || dates.at(-1) || "";
+  const dayMs = 86_400_000;
+  const through = Date.parse(end || last);
+  const days = Number.isFinite(through)
+    ? Array.from({ length: 14 }, (_, i) =>
+        utcDay(new Date(through - (13 - i) * dayMs)),
+      ).filter((d) => d >= first)
+    : [];
+  const cells = new Map(rows.map((r) => [errorKey(r) + "/" + r.day, r.count]));
+  const peak = rows.reduce((n, r) => Math.max(n, r.count), 1);
+  const steps = Math.min(peak, 3);
+  const colors = heatRamp("tool-shell", steps);
+  const levels = colors.map((_, i) => {
+    const high = Math.floor((i * peak) / steps);
+    const low = i === 0 ? 0 : Math.floor(((i - 1) * peak) / steps) + 1;
+    return low === high ? String(high) : low + "–" + high;
+  });
+  function shift(n: number) {
+    setEnd(
+      utcDay(new Date(Math.min(Date.parse(last), through + n * 14 * dayMs))),
+    );
+    choose(selected);
+  }
+  return (
+    <>
+      <div className="matrix-row microlabel">
+        <span>Error class</span>
+        {days.length > 0 && (
+          <span className="flex items-center justify-between gap-1">
+            <button
+              aria-label="Previous 14 days"
+              disabled={days[0] <= first}
+              className="disabled:invisible"
+              onClick={() => shift(-1)}
+            >
+              ←
+            </button>
+            <span title={days[0] + " – " + days.at(-1) + " UTC"}>
+              {days[0].slice(5)} – {days.at(-1)?.slice(5)}
+            </span>
+            <button
+              aria-label="Next 14 days"
+              disabled={!end || end >= last}
+              className="disabled:invisible"
+              onClick={() => shift(1)}
+            >
+              →
+            </button>
+          </span>
+        )}
+        <span
+          className="text-right"
+          title="Class total across all filtered dates"
+        >
+          Total
+        </span>
+      </div>
+      {classes.map((r) => {
+        const key = errorKey(r);
+        return (
+          <div
+            key={key}
+            className="matrix-row text-sm"
+            data-selected={selected === key}
+          >
+            <button
+              aria-pressed={selected === key && !day}
+              aria-label={key}
+              title={key}
+              className="min-w-0 flex gap-3 items-center text-left"
+              onClick={() => choose(key)}
+            >
+              <span className="trace-meta w-9 shrink-0">
+                {(r.kind === "api_error" && r.status) ||
+                  (r.kind === "api_error"
+                    ? "API"
+                    : r.kind === "aborted"
+                      ? "Turn"
+                      : "Tool")}
+              </span>
+              <strong className="min-w-0 wrap-anywhere font-semibold">
+                {classNameFor(r)}
+              </strong>
+            </button>
+            <span className="flex gap-1">
+              {days.map((date) => {
+                const count = cells.get(key + "/" + date) ?? 0;
+                const label =
+                  key + " · " + date + " · " + plural(count, "event");
+                return (
+                  <button
+                    key={date}
+                    title={label}
+                    aria-label={label}
+                    disabled={!count}
+                    aria-pressed={selected === key && day === date}
+                    className="h-6 flex-1 rounded-[2px] enabled:hover:outline aria-pressed:outline-2 outline-accent"
+                    style={{
+                      background: colors[Math.ceil((count * steps) / peak)],
+                    }}
+                    onClick={() => choose(key, date)}
+                  />
+                );
+              })}
+            </span>
+            <span className="text-right font-mono text-meta">
+              {fmtCount(r.count)}
+            </span>
+          </div>
+        );
+      })}
+      <div className="trace-meta flex flex-wrap items-center gap-3 p-4">
+        {days.length ? (
+          <>
+            Errors per day · UTC <HeatLegend colors={colors} values={levels} />
+          </>
+        ) : (
+          "No recorded dates"
+        )}
+        <button
+          className="ml-auto hover:text-accent"
+          aria-pressed={!selected}
+          onClick={() => choose("")}
+        >
+          All classes
+        </button>
+      </div>
+    </>
+  );
+}
+
 const ERROR_KINDS = "api_error,aborted,tool_denied";
 
 // ErrorsTab: failed model requests, interrupted turns, refused tool
 // calls, and which tools fail — each event a link into its transcript.
 function ErrorsTab({ f }: { f: InsightFilters }) {
-  const [selected, select] = useState("");
+  const [selection, select] = useState<string>();
+  const summary = useQuery({
+    queryKey: ["eventStats", ERROR_KINDS, "class", f],
+    queryFn: () => api.eventStats({ ...f, kind: ERROR_KINDS, group: "class" }),
+  });
+  const [day, setDay] = useState("");
   const stats = useQuery({
-    queryKey: ["eventStats", ERROR_KINDS, "label", f],
-    queryFn: () => api.eventStats({ ...f, kind: ERROR_KINDS, group: "label" }),
+    queryKey: ["eventStats", ERROR_KINDS, "class-day", f],
+    queryFn: () =>
+      api.eventStats({ ...f, kind: ERROR_KINDS, group: "class-day" }),
   });
   const tools = useQuery({
     queryKey: ["toolStats", f],
     queryFn: () => api.toolStats({ ...f, limit: 1000 }),
   });
-  const recent = useQuery({
-    queryKey: ["sessionEvents", ERROR_KINDS, f],
-    queryFn: () => api.sessionEvents({ ...f, kind: ERROR_KINDS, limit: 100 }),
-  });
-  const events = recent.data ?? [];
-  const classes = [...new Set(events.map((e) => e.label || e.kind))];
-  const active = classes.includes(selected) ? selected : "";
-  const matches = active
-    ? events.filter((e) => (e.label || e.kind) === active)
-    : events;
-  if (stats.error) return <LoadError error={stats.error} />;
   const rows = stats.data ?? [];
-  const byKind = (kind: string) => rows.filter((r) => r.kind === kind);
+  const classes = summary.data ?? [];
+  const selected = selection ?? (classes.length ? errorKey(classes[0]) : "");
+  const cell = day
+    ? rows.find((r) => errorKey(r) === selected && r.day === day)
+    : undefined;
+  const current = cell ?? classes.find((r) => errorKey(r) === selected);
+  const filter = {
+    ...f,
+    kind: current?.kind ?? ERROR_KINDS,
+    class: current?.group,
+    ...(cell?.day ? { since: cell.day, until: cell.day } : {}),
+  };
+  const recent = useQuery({
+    queryKey: ["sessionEvents", filter, 100],
+    enabled: classes.length > 0,
+    queryFn: () => api.sessionEvents({ ...filter, limit: 100 }),
+  });
+  const matches = recent.data ?? [];
+  if (stats.error || summary.error)
+    return <LoadError error={stats.error ?? summary.error} />;
+  const byKind = (kind: string) => classes.filter((r) => r.kind === kind);
   const total = (kind: string) => byKind(kind).reduce((n, r) => n + r.count, 0);
   const toolRows = tools.data ?? [];
   const calls = toolRows.reduce((n, t) => n + t.calls, 0);
   const failed = toolRows.reduce((n, t) => n + t.errors, 0);
   const failing = toolRows.filter((t) => t.errors > 0).slice(0, 15);
   const bars = (kind: string) =>
-    byKind(kind).map((r) => ({ label: r.group || "(none)", count: r.count }));
-
+    byKind(kind).map((r) => ({ label: r.group, count: r.count }));
+  function choose(key: string, date = "") {
+    select(key);
+    setDay(date);
+  }
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {stats.isLoading || summary.isLoading ? (
+        <SkeletonRows rows={4} />
+      ) : classes.length ? (
+        <PageSplit
+          label="Errors per day"
+          layout="list"
+          list={
+            <ErrorMatrix
+              rows={rows}
+              classes={classes}
+              selected={selected}
+              day={day}
+              choose={choose}
+              f={f}
+            />
+          }
+        >
+          <div className="trace-inspector">
+            {current && (
+              <div>
+                <p className="microlabel">
+                  {current.kind === "api_error" && current.status
+                    ? "HTTP " + current.status
+                    : current.kind.replaceAll("_", " ")}{" "}
+                  · {plural(current.count, "occurrence")}
+                </p>
+                <h2 className="mt-2 text-lg font-semibold">
+                  {classNameFor(current)}
+                </h2>
+                <p className="text-sm text-ink-dim">
+                  {cell?.day && cell.day + " UTC · "}
+                  {plural(current.count, "event")} ·{" "}
+                  {plural(current.sessions, "session")} ·{" "}
+                  {plural(current.projects ?? 0, "project")}
+                </p>
+                <button className="trace-link mt-2" onClick={() => choose("")}>
+                  Clear error selection
+                </button>
+              </div>
+            )}
+            <h3 className="microlabel">
+              {recent.data
+                ? `Latest ${plural(matches.length, "event")}`
+                : "Latest occurrences"}
+            </h3>
+            {recent.error ? (
+              <EmptyNote error={recent.error} />
+            ) : recent.isLoading ? (
+              <SkeletonRows rows={4} />
+            ) : (
+              <InspectorPages
+                rows={matches}
+                key={JSON.stringify(filter)}
+                label="occurrences"
+              >
+                {(visible) => <EventList events={visible} compact />}
+              </InspectorPages>
+            )}
+          </div>
+        </PageSplit>
+      ) : (
+        <EmptyNote>
+          No errors, interrupted turns or refused calls in this range.
+        </EmptyNote>
+      )}
+      <div className="metric-row">
         <StatTile
           label="API errors"
           value={fmtCount(total("api_error"))}
@@ -201,39 +448,6 @@ function ErrorsTab({ f }: { f: InsightFilters }) {
               ))}
             </tbody>
           </table>
-        )}
-      </Panel>
-      <Panel label="Recent">
-        {recent.error ? (
-          <EmptyNote error={recent.error} />
-        ) : recent.isLoading ? (
-          <SkeletonRows rows={5} />
-        ) : (
-          <>
-            <div className="trace-meta flex flex-wrap items-center gap-3 border-b border-edge p-3">
-              <select
-                aria-label="Filter recent errors"
-                value={active}
-                onChange={(e) => select(e.target.value)}
-                className="max-w-full rounded border border-edge bg-surface-1 p-2 text-ink"
-              >
-                <option value="">All recent classes</option>
-                {classes.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              {matches.length} events ·{" "}
-              {
-                new Set(
-                  matches.map((e) => JSON.stringify([e.agent, e.sessionId])),
-                ).size
-              }{" "}
-              sessions
-            </div>
-            <EventList events={matches} />
-          </>
         )}
       </Panel>
     </div>

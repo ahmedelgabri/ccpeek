@@ -87,6 +87,75 @@ test("Scan keeps the selected finding beside a long page of results", async ({
   );
 });
 
+test("Insights selects a class and day before limiting occurrences", async ({
+  page,
+}) => {
+  await withArchive(
+    async (origin) => {
+      await page.goto(origin + "/insights");
+      const grid = page.getByRole("region", { name: "Errors per day" });
+      await expect(
+        grid.getByRole("button", { name: /server_error$/, pressed: true }),
+      ).toBeVisible();
+      await expect(
+        grid.getByText("100 events · 1 session · 1 project"),
+      ).toBeVisible();
+      await grid.getByRole("button", { name: "Previous 14 days" }).click();
+      await expect(
+        grid.getByRole("button", { name: /server_error.*2026-09-30/ }),
+      ).toBeEnabled();
+      await grid.getByRole("button", { name: "Next 14 days" }).click();
+      await expect(
+        grid.getByTitle(/2026-10-05 · 0 events/).first(),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: /rate_limit.*2026-10-01/ })
+        .click();
+      await expect(
+        page.getByText(/1 event · 1 session · 1 project/),
+      ).toBeVisible();
+      await expect(
+        page
+          .getByRole("listitem")
+          .filter({ hasText: "rate_limit" })
+          .getByRole("link")
+          .first(),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Clear error selection" }).click();
+      await expect(page.getByText("Latest 100 events")).toBeVisible();
+      await page.getByRole("button", { name: "Next occurrences" }).click();
+      await expect(page.getByText("5–8 of 100")).toBeVisible();
+    },
+    (fixtures) => {
+      const events = Array.from({ length: 101 }, (_, i) =>
+        JSON.stringify({
+          type: "assistant",
+          sessionId: SESSION,
+          cwd: "/tmp/test-project",
+          timestamp:
+            i === 1
+              ? "2026-09-30T10:00:00Z"
+              : i
+                ? "2026-10-14T10:00:00Z"
+                : "2026-10-01T10:00:00Z",
+          uuid: "err-" + i,
+          isApiErrorMessage: true,
+          error: i ? "server_error" : "rate_limit",
+          message: {
+            id: "err-" + i,
+            role: "assistant",
+            content: [{ type: "text", text: "error" }],
+          },
+        }),
+      );
+      appendFileSync(
+        join(fixtures, "projects/test-project", SESSION + ".jsonl"),
+        "\n" + events.join("\n") + "\n",
+      );
+    },
+  );
+});
+
 async function withArchive(
   use: (origin: string, sessionFile: string) => Promise<void>,
   prepare?: (fixtures: string) => void,
