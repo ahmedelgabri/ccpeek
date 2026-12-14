@@ -116,8 +116,9 @@ type Model struct {
 	sessTab     string
 	tabScroll   int // lines down in a tab other than the transcript
 
-	usage     usageFilter
-	usageData usageMsg
+	usage      usageFilter
+	usageData  usageMsg
+	usageIndex int
 
 	insights      insightsFilter
 	insightsData  insightsMsg

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -90,7 +91,7 @@ func (m Model) keyScan(key string, mo motion) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) scanPage() int { return max(1, m.bodyHeight()-8) }
+func (m Model) scanPage() int { return max(1, m.bodyHeight()-11) }
 
 func (m Model) viewScan(width int) string {
 	shown := m.shownFindings()
@@ -117,10 +118,21 @@ func (m Model) viewScan(width int) string {
 	if m.scan.status.Scan.Pending {
 		summary += ui.Faint("  · a scan is pending")
 	}
+	completed := "Not recorded"
+	if stamp := m.scan.status.Scan.CompletedAt; stamp != "" {
+		completed = ui.When(stamp)
+	}
+	index := "Latest index run · not recorded"
+	if run := m.scan.status.LastRun; run != nil {
+		index = fmt.Sprintf("Latest index run · %s · %d parse failures · %d truncations · %d warnings", run.Status, run.ParseFailures, run.Truncations, run.Warnings)
+	}
 	header := []string{
 		ui.PageHeader("Secret scan", "", width),
 		ui.Fit(ui.Dim("t:")+" "+mode+"   "+ui.Dim("i:")+ui.Faint("ignore/restore")+"   "+ui.Dim("enter:")+ui.Faint("open session"), width),
 		ui.Fit(summary, width),
+		ui.Fit(ui.Dim("Last completed scan · "+completed), width),
+		ui.Fit(ui.Faint(m.scan.status.Scan.Scope), width),
+		ui.Fit(ui.Faint(index), width),
 		"",
 	}
 	if len(shown) == 0 {

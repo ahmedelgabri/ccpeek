@@ -90,6 +90,43 @@ func (m Model) loadUsage() tea.Cmd {
 }
 
 func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
+	rows := m.usageData.rows
+	if len(rows) > 0 && m.usageData.filter == m.usage {
+		i := min(m.usageIndex, len(rows)-1)
+		switch key {
+		case "n", "N":
+			delta := 1
+			if key == "N" {
+				delta = -1
+			}
+			m.usageIndex = (i + delta + len(rows)) % len(rows)
+			m.pageScroll = max(0, m.usageMaxScroll()-(len(rows)-1-m.usageIndex)*2)
+			return m, nil
+		case "enter":
+			group := rows[i].Group
+			if group == "" {
+				return m, nil
+			}
+			f := sessionFilter{agent: m.usage.agent, model: m.usage.model, subagents: true}
+			if since := m.usage.since(); since != "" {
+				f.during = since + ".." + time.Now().UTC().Format(time.DateOnly)
+			}
+			switch m.usage.group {
+			case "day":
+				f.during = group
+			case "agent":
+				f.agent = group
+			case "model":
+				f.model = group
+			case "project":
+				f.project = group
+			}
+			m.sessFilter = f
+			m.cursor, m.sessScroll = 0, 0
+			m.dirtySessions = true
+			return m.enterPage(viewSessions)
+		}
+	}
 	var reload bool
 	switch key {
 	case "h", "[", "l", "]":
@@ -115,6 +152,7 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 		m.usage, reload = usageFilter{group: m.usage.group}, true
 	}
 	if reload {
+		m.usageIndex = 0
 		m.pageScroll = 0
 		return m, m.loadUsage()
 	}
@@ -138,7 +176,8 @@ func (m Model) viewUsage(width int) string {
 	f := m.usage
 	total, incomplete := 0.0, false
 	var reported, estimated float64
-	var tokenCount int64
+	var tokenCount, unpriced int64
+	unknown := false
 	if f.group == "blocks" {
 		for _, b := range m.usageData.blocks {
 			total += b.CostUSD
@@ -146,6 +185,7 @@ func (m Model) viewUsage(width int) string {
 			estimated += b.CostEstimatedUSD
 			tokenCount += tokens(b.Tokens)
 			incomplete = incomplete || b.UnpricedTokens > 0
+			unpriced += b.UnpricedTokens
 		}
 	} else {
 		for _, r := range m.usageData.rows {
@@ -154,6 +194,11 @@ func (m Model) viewUsage(width int) string {
 			estimated += r.CostEstimatedUSD
 			tokenCount += tokens(r.Tokens)
 			incomplete = incomplete || r.HasUnpriced
+			if r.UnpricedTokenTypes != nil {
+				unpriced += tokens(*r.UnpricedTokenTypes)
+			} else if r.HasUnpriced {
+				unknown = true
+			}
 		}
 	}
 	scope := "over the current filters"
@@ -165,8 +210,20 @@ func (m Model) viewUsage(width int) string {
 		m.usageFilterBar(width),
 		ui.Fit(ui.Ink(ui.Tokens(tokenCount)+" tokens  ")+ui.Fg("accent").Render(fmt.Sprintf("■ Reported $%.4f", reported))+ui.Fg("tool-read").Render(fmt.Sprintf("   ■ Estimated $%.4f", estimated)), width),
 	}
+	if incomplete {
+		note := fmt.Sprintf("%d unpriced tokens", unpriced)
+		if unknown {
+			note = "Unpriced token count unavailable"
+		}
+		sections = append(sections, ui.Fit(ui.Fg("warn").Render(note), width))
+	}
 	inner := max(1, width-4)
 	if f.group != "blocks" {
+		if rows := m.usageData.rows; m.bodyHeight() < 20 && len(rows) > 0 {
+			row := rows[min(m.usageIndex, len(rows)-1)]
+			sections = append(sections, ui.Fit(ui.Fg("accent").Render("▸ "+ui.OneLine(row.Group))+"  "+ui.Cost(row.CostUSD, row.HasUnpriced), width),
+				usageSplit(row, width))
+		}
 		sections = append(sections, ui.Panel("Daily cost by agent", m.timeline(inner), width))
 	}
 	label := "Grouped by " + f.group
@@ -216,16 +273,18 @@ func (m Model) timeline(width int) string {
 	if len(data) == 0 {
 		return ui.Faint("No cost recorded in this range.")
 	}
-	first, last := "", time.Now().UTC().Format("2006-01-02")
+	first, last := "", ""
 	for _, a := range data {
 		for d := range a.cost {
+			last = max(last, d)
 			if first == "" || d < first {
 				first = d
 			}
 		}
 	}
-	if s := m.usage.since(); s != "" && s < first {
-		first = s
+	if s := m.usage.since(); s != "" {
+		first = min(first, s)
+		last = max(last, time.Now().UTC().Format(time.DateOnly))
 	}
 	start, errStart := time.Parse("2006-01-02", first)
 	end, errEnd := time.Parse("2006-01-02", last)
@@ -255,14 +314,18 @@ func (m Model) timeline(width int) string {
 		}
 		top = max(top, day)
 	}
-	chart := m.canvas.StackedBars(imgTimeline, series, n, width, 10)
+	chart := m.canvas.StackedBars(imgTimeline, series, n, width, max(1, min(9, m.bodyHeight()-18)))
 	chartW := lipgloss.Width(strings.SplitN(chart, "\n", 2)[0])
-	axis := ui.Faint(ui.Fit(first, chartW-len(last)) + last)
+	axis := ui.Axis(first, last, max(chartW, min(width, 24)))
 	return strings.Join(legend, "   ") + "   " + ui.Faint("max "+ui.Cost(top, false)+"/day") + "\n" + chart + "\n" + axis
 }
 
 // usageTable is the grouped table: the web page's columns, with the
 // cost split as a reported/estimated bar.
+func usageSplit(r query.UsageRow, width int) string {
+	return ui.Fit(ui.Faint("  Reported $"+r.CostReportedUSDExact+" · Estimated $"+r.CostEstimatedUSDExact), width)
+}
+
 func (m Model) usageTable(width int) string {
 	rows := m.usageData.rows
 	if len(rows) == 0 {
@@ -281,7 +344,7 @@ func (m Model) usageTable(width int) string {
 	}
 	reported := ui.Fg("accent")
 	estimated := ui.Fg("tool-read")
-	for _, r := range rows {
+	for i, r := range rows {
 		group := ui.Sanitize(r.Group)
 		switch {
 		case group == "":
@@ -299,9 +362,13 @@ func (m Model) usageTable(width int) string {
 			rep := max(0, min(cells, int(r.CostReportedUSD/r.CostUSD*float64(cells)+0.5)))
 			split = reported.Render(strings.Repeat("█", rep)) + estimated.Render(strings.Repeat("█", cells-rep))
 		}
+		if i == min(m.usageIndex, len(rows)-1) {
+			group = ui.Fg("accent").Render("▸ ") + group
+		}
 		lines = append(lines, ui.Fit(group, groupW)+" "+
 			ui.Dim(fmt.Sprintf("%*s %*s %*s", numW, ui.Count(int(r.Sessions)), numW, ui.Tokens(tokens(r.Tokens)), numW, ui.Tokens(r.Tokens.CacheRead)))+" "+
 			ui.Ink(fmt.Sprintf("%*s", numW, ui.Cost(r.CostUSD, r.HasUnpriced)))+"  "+split)
+		lines = append(lines, usageSplit(r, width))
 	}
 	lines = append(lines, "", reported.Render("■")+ui.Faint(" reported  ")+estimated.Render("■")+ui.Faint(" estimated"))
 	return strings.Join(lines, "\n")

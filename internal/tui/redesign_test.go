@@ -101,6 +101,18 @@ func TestHourlyOverview(t *testing.T) {
 	}
 }
 
+func TestUsageDrillDown(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "3")
+	m.width, m.height = 60, 16
+	if !strings.Contains(m.View(), "▸ "+m.usageData.rows[0].Group) || !strings.Contains(m.View(), "Reported") {
+		t.Fatalf("lost Usage selection:\n%s", m.View())
+	}
+	day := m.usageData.rows[0].Group
+	m = press(t, m, "enter")
+	if m.view != viewSessions || m.sessFilter.during != day || len(m.sessions) == 0 {
+		t.Fatalf("missing usage day %s: %s", day, m.View())
+	}
+}
 func TestErrorGridSelection(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "4")
 	m.width, m.height = 60, 16

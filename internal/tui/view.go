@@ -122,7 +122,7 @@ func (m Model) viewFooter() string {
 	case viewCompare:
 		help = "a/b trace · w swap · v on Projects picks · 1-8 pages · q quit"
 	case viewUsage:
-		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
+		help = "h/l group · n/N row · enter projects · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewSessions:
 		help = "p projects · b sidebar · i preview · f newest · j/k move · enter open · t trace · v compare · a/m/s/c/x filters · / title · q quit"
 		if m.projectFocus {
