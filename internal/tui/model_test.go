@@ -432,6 +432,14 @@ func TestToolTrace(t *testing.T) {
 	}
 }
 
+func TestTokenMixOnlyShowsRecordedCategories(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	mix := m.tokenMix(query.TokenTotals{Input: 2, Output: 1}, 61)
+	if strings.Contains(mix, "cache") || !strings.Contains(mix, "input 2  output 1") || len([]rune(mix)) != 61 {
+		t.Fatalf("unexpected token bar: %q", mix)
+	}
+}
+
 func TestSessionPageTabs(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "2")
 	for i, s := range m.sessions {

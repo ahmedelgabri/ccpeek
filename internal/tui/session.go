@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -548,25 +549,36 @@ func (m Model) tokenMix(t query.TokenTotals, width int) string {
 		label string
 		n     int64
 		mix   float64
-	}{{"input", t.Input, 1}, {"output", t.Output, 0.65}, {"cache read", t.CacheRead, 0.35}, {"cache write", t.CacheWrite, 0.15}}
+	}{
+		{"input", t.Input, theme.TokenMix["input"]},
+		{"output", t.Output, theme.TokenMix["output"]},
+		{"cache read", t.CacheRead, theme.TokenMix["cacheRead"]},
+		{"cache write", t.CacheWrite, theme.TokenMix["cacheWrite"]},
+	}
 	total := t.Input + t.Output + t.CacheRead + t.CacheWrite
 	if total == 0 {
 		return ""
 	}
 	var legend []string
 	for _, p := range parts {
-		legend = append(legend, fmt.Sprintf("%s %s", p.label, ui.Tokens(p.n)))
+		if p.n > 0 {
+			legend = append(legend, fmt.Sprintf("%s %s", p.label, ui.Tokens(p.n)))
+		}
 	}
 	leg := strings.Join(legend, "  ")
 	barW := max(10, width-lipgloss.Width(leg)-2)
 	var bar strings.Builder
+	// Round cumulative boundaries so a zero last category never gets the remainder.
 	used := 0
-	for i, p := range parts {
-		cells := int(float64(p.n) / float64(total) * float64(barW))
-		if i == len(parts)-1 {
-			cells = barW - used
+	var cumulative int64
+	for _, p := range parts {
+		if p.n == 0 {
+			continue
 		}
-		used += cells
+		cumulative += p.n
+		end := int(math.Round(float64(cumulative) / float64(total) * float64(barW)))
+		cells := end - used
+		used = end
 		c := theme.Mix(theme.RGB("accent"), theme.RGB("surface-2"), p.mix)
 		bar.WriteString(theme.FgHex(c).Render(strings.Repeat("█", max(0, cells))))
 	}
