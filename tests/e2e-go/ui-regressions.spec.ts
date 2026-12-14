@@ -20,6 +20,21 @@ const parseUSD = (s: string) => {
 };
 
 test.describe("layout", () => {
+  test("wide reports can scroll to the final column without moving the page", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    for (const route of ["/", "/insights", "/insights?tab=timing", "/usage"]) {
+      await page.goto(route);
+      const table = page.getByRole("table").first();
+      const last = table.locator("tbody tr:first-child td:last-child").first();
+      await table.getByRole("cell").first().hover();
+      await page.mouse.wheel(1200, 0);
+      await expect(last, route).toBeInViewport({ ratio: 0.99 });
+      expect(await page.evaluate(() => window.scrollX)).toBe(0);
+    }
+  });
+
   // The Overview's session titles sat in a flex row with `truncate` but no
   // `min-w-0`, so they kept their full intrinsic width and pushed the
   // document's min-content out to ~1222px. Every viewport narrower than
@@ -76,6 +91,28 @@ test("all usage grouping controls fit inside the panel on a small phone", async 
   await expect(groups.getByRole("radio", { name: "blocks" })).toBeInViewport({
     ratio: 0.99,
   });
+});
+
+test("sorting usage keeps the report columns in place", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 840 });
+  for (const group of ["agent", "blocks"]) {
+    await page.goto("/usage?group=" + group);
+    const table = page.getByRole("table");
+    const tokens = table.getByRole("columnheader", { name: "tokens" });
+    await expect(tokens).toBeVisible();
+    const widths = () =>
+      table
+        .getByRole("columnheader")
+        .evaluateAll((cells) =>
+          cells.map((c) => c.getBoundingClientRect().width),
+        );
+    const before = await widths();
+    for (const order of ["descending", "ascending"]) {
+      await tokens.getByRole("button").click();
+      await expect(tokens).toHaveAttribute("aria-sort", order);
+      expect(await widths()).toEqual(before);
+    }
+  }
 });
 
 test.describe("figures tell the truth", () => {

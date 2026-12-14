@@ -32,7 +32,7 @@ import { InspectorPages } from "../paged";
 import { DAY_MS, fmtDuration, fmtWhen, fullWhen, utcDay } from "../time";
 import { EventList, groupPRs, PRLink } from "./insights/events";
 import { EffortTab } from "./insights/effort";
-import { TABLE_BODY, TableHead } from "./insights/table";
+import { ReportTable, TableHead } from "../ReportTable";
 
 const TABS = [
   "errors",
@@ -411,31 +411,30 @@ function ErrorsTab({ f }: { f: InsightFilters }) {
         ) : failing.length === 0 ? (
           <EmptyNote>No failed tool calls in this range.</EmptyNote>
         ) : (
-          <table className="w-full text-sm">
-            <TableHead
-              labels={["tool"]}
-              numbers={["calls", "failed", "rate", "sessions"]}
-            />
-            <tbody className={TABLE_BODY}>
-              {failing.map((t) => (
-                <tr key={`${t.name}/${t.kind}`}>
-                  <td className="px-3 py-1.5">{t.name}</td>
-                  <td className="px-3 py-1.5 text-right">
-                    {fmtCount(t.calls)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right text-warn">
-                    {fmtCount(t.errors)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    {((t.errors / t.calls) * 100).toFixed(1)}%
-                  </td>
-                  <td className="px-3 py-1.5 text-right text-ink-faint">
-                    {fmtCount(t.sessions)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ReportTable
+            label="Tool failures"
+            compact
+            header={
+              <TableHead
+                labels={["tool"]}
+                numbers={["calls", "failed", "rate", "sessions"]}
+              />
+            }
+          >
+            {failing.map((t) => (
+              <tr key={`${t.name}/${t.kind}`}>
+                <td>{t.name}</td>
+                <td className="text-right">{fmtCount(t.calls)}</td>
+                <td className="text-right text-warn">{fmtCount(t.errors)}</td>
+                <td className="text-right">
+                  {((t.errors / t.calls) * 100).toFixed(1)}%
+                </td>
+                <td className="text-right text-ink-faint">
+                  {fmtCount(t.sessions)}
+                </td>
+              </tr>
+            ))}
+          </ReportTable>
         )}
       </Panel>
     </div>
@@ -520,7 +519,7 @@ function TimingTab({ f }: { f: InsightFilters }) {
   const toolRows = (tools.data ?? []).filter((t) => t.timed > 0);
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="metric-row">
         <StatTile label="Timed turns" value={fmtCount(turns)} />
         <StatTile
           label="Average turn"
@@ -552,35 +551,31 @@ function TimingTab({ f }: { f: InsightFilters }) {
         ) : toolRows.length === 0 ? (
           <EmptyNote>No timed tool calls in this range.</EmptyNote>
         ) : (
-          <table className="w-full text-sm">
-            <TableHead
-              labels={["tool"]}
-              numbers={["timed calls", "total", "avg", "max"]}
-            />
-            <tbody className={TABLE_BODY}>
-              {toolRows.map((t) => (
-                <tr key={`${t.name}/${t.kind}`}>
-                  <td className="px-3 py-1.5">{t.name}</td>
-                  <td className="px-3 py-1.5 text-right">
-                    {fmtCount(t.timed)}
-                    <span className="text-ink-faint">
-                      {" "}
-                      / {fmtCount(t.calls)}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    {fmtDuration(t.totalMs)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    {fmtDuration(t.avgMs)}
-                  </td>
-                  <td className="px-3 py-1.5 text-right text-ink-faint">
-                    {fmtDuration(t.maxMs)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ReportTable
+            label="Tool duration"
+            compact
+            header={
+              <TableHead
+                labels={["tool"]}
+                numbers={["timed calls", "total", "avg", "max"]}
+              />
+            }
+          >
+            {toolRows.map((t) => (
+              <tr key={`${t.name}/${t.kind}`}>
+                <td>{t.name}</td>
+                <td className="text-right">
+                  {fmtCount(t.timed)}
+                  <span className="text-ink-faint"> / {fmtCount(t.calls)}</span>
+                </td>
+                <td className="text-right">{fmtDuration(t.totalMs)}</td>
+                <td className="text-right">{fmtDuration(t.avgMs)}</td>
+                <td className="text-right text-ink-faint">
+                  {fmtDuration(t.maxMs)}
+                </td>
+              </tr>
+            ))}
+          </ReportTable>
         )}
       </Panel>
       <Panel label="Longest turns">
@@ -618,7 +613,7 @@ function CompactionTab({ f }: { f: InsightFilters }) {
   const manual = rows.filter((r) => r.label === "manual").length;
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="metric-row">
         <StatTile label="Compactions" value={fmtCount(rows.length)} />
         <StatTile
           label="Sessions"
@@ -680,7 +675,7 @@ function HooksTab({ f }: { f: InsightFilters }) {
   const commands = byCommand.data ?? [];
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="metric-row">
         <StatTile label="Hook runs" value={fmtCount(runs)} />
         <StatTile
           label="Failed or blocked"
@@ -707,43 +702,35 @@ function HooksTab({ f }: { f: InsightFilters }) {
         ) : commands.length === 0 ? (
           <EmptyNote>No hook runs in this range.</EmptyNote>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <ReportTable
+            label="Hook runs by command"
+            compact
+            header={
               <TableHead
                 labels={["command"]}
                 numbers={["runs", "failed", "avg", "max", "total"]}
               />
-              <tbody className={TABLE_BODY}>
-                {commands.map((c) => (
-                  <tr key={c.group}>
-                    <td
-                      className="max-w-md truncate px-3 py-1.5"
-                      title={c.group}
-                    >
-                      {c.group || "(no command recorded)"}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      {fmtCount(c.count)}
-                    </td>
-                    <td
-                      className={`px-3 py-1.5 text-right ${c.failures > 0 ? "text-warn" : "text-ink-faint"}`}
-                    >
-                      {fmtCount(c.failures)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      {fmtDuration(c.avgMs ?? 0)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right text-ink-faint">
-                      {fmtDuration(c.maxMs ?? 0)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      {fmtDuration(c.totalMs ?? 0)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            }
+          >
+            {commands.map((c) => (
+              <tr key={c.group}>
+                <td className="max-w-md truncate" title={c.group}>
+                  {c.group || "(no command recorded)"}
+                </td>
+                <td className="text-right">{fmtCount(c.count)}</td>
+                <td
+                  className={`text-right ${c.failures > 0 ? "text-warn" : "text-ink-faint"}`}
+                >
+                  {fmtCount(c.failures)}
+                </td>
+                <td className="text-right">{fmtDuration(c.avgMs ?? 0)}</td>
+                <td className="text-right text-ink-faint">
+                  {fmtDuration(c.maxMs ?? 0)}
+                </td>
+                <td className="text-right">{fmtDuration(c.totalMs ?? 0)}</td>
+              </tr>
+            ))}
+          </ReportTable>
         )}
       </Panel>
       <Panel label="Failed and blocked runs">
@@ -782,7 +769,7 @@ function ChangesTab({ f }: { f: InsightFilters }) {
   const fileRows = files.data ?? [];
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="metric-row">
         <StatTile
           label="Lines added"
           value={<span className="text-ok">+{fmtCount(added)}</span>}
@@ -817,40 +804,34 @@ function ChangesTab({ f }: { f: InsightFilters }) {
         ) : fileRows.length === 0 ? (
           <EmptyNote>No sized file changes in this range.</EmptyNote>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <ReportTable
+            label="Most-changed files"
+            compact
+            header={
               <TableHead
                 labels={["file"]}
                 numbers={["changes", "added", "removed", "sessions"]}
               />
-              <tbody className={TABLE_BODY}>
-                {fileRows.map((r) => (
-                  <tr key={r.group}>
-                    <td
-                      className="max-w-lg truncate px-3 py-1.5"
-                      title={r.group}
-                    >
-                      {shortPath(r.group)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      {fmtCount(r.changes)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right text-ok">
-                      +{fmtCount(r.added)}
-                    </td>
-                    <td
-                      className={`px-3 py-1.5 text-right ${r.removed > 0 ? "text-warn" : "text-ink-faint"}`}
-                    >
-                      {r.removed > 0 ? `−${fmtCount(r.removed)}` : "0"}
-                    </td>
-                    <td className="px-3 py-1.5 text-right text-ink-faint">
-                      {fmtCount(r.sessions)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            }
+          >
+            {fileRows.map((r) => (
+              <tr key={r.group}>
+                <td className="max-w-lg truncate" title={r.group}>
+                  {shortPath(r.group)}
+                </td>
+                <td className="text-right">{fmtCount(r.changes)}</td>
+                <td className="text-right text-ok">+{fmtCount(r.added)}</td>
+                <td
+                  className={`text-right ${r.removed > 0 ? "text-warn" : "text-ink-faint"}`}
+                >
+                  {r.removed > 0 ? `−${fmtCount(r.removed)}` : "0"}
+                </td>
+                <td className="text-right text-ink-faint">
+                  {fmtCount(r.sessions)}
+                </td>
+              </tr>
+            ))}
+          </ReportTable>
         )}
       </Panel>
     </div>

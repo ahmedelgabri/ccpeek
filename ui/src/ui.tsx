@@ -442,8 +442,7 @@ export function StatTile({
       )}
     </>
   );
-  const cls =
-    "block overflow-hidden rounded-md border border-edge bg-surface-1 px-3 py-2.5 transition-colors";
+  const cls = "trace-card block overflow-hidden px-3 py-2.5 transition-colors";
   return to ? (
     <Link
       to={to}

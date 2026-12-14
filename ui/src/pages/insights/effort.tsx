@@ -12,7 +12,7 @@ import {
   StatTile,
 } from "../../ui";
 import { levelLabel, levelRank } from "./levels";
-import { TABLE_BODY, TableHead } from "./table";
+import { ReportTable, TableHead } from "../../ReportTable";
 
 // ECharts loads as its own chunk, as on the Usage page.
 const EffortTimeline = lazy(() =>
@@ -45,7 +45,7 @@ export function EffortTab({ f }: { f: InsightFilters }) {
   const top = [...perLevel].toSorted((a, b) => b[1] - a[1])[0];
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="metric-row">
         <StatTile
           label="Requests with a level"
           value={fmtCount(recordedRequests)}
@@ -70,47 +70,42 @@ export function EffortTab({ f }: { f: InsightFilters }) {
         {rows.length === 0 ? (
           <EmptyNote>No model requests in this range.</EmptyNote>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <ReportTable
+            label="Requests by level"
+            compact
+            header={
               <TableHead
                 labels={["agent", "level"]}
                 numbers={["requests", "output", "cost", "per request"]}
               />
-              <tbody className={TABLE_BODY}>
-                {rows.map((r) => (
-                  <tr key={`${r.agent}/${r.level}`}>
-                    <td className="px-3 py-1.5">
-                      <AgentChip agent={r.agent ?? ""} />
-                    </td>
-                    <td
-                      className={`px-3 py-1.5 ${r.level ? "" : "text-ink-faint"}`}
-                    >
-                      {levelLabel(r.level)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      {fmtCount(r.requests)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      {fmtTokens(r.tokens.output)}
-                    </td>
-                    <td className="px-3 py-1.5 text-right">
-                      <Money
-                        usd={r.costUSD}
-                        incomplete={(r.unpricedTokens ?? 0) > 0}
-                        title={`$${r.costUSDExact}`}
-                      />
-                    </td>
-                    <td className="px-3 py-1.5 text-right text-ink-faint">
-                      <Money
-                        usd={r.requests ? r.costUSD / r.requests : 0}
-                        incomplete={(r.unpricedTokens ?? 0) > 0}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            }
+          >
+            {rows.map((r) => (
+              <tr key={`${r.agent}/${r.level}`}>
+                <td>
+                  <AgentChip agent={r.agent ?? ""} />
+                </td>
+                <td className={r.level ? "" : "text-ink-faint"}>
+                  {levelLabel(r.level)}
+                </td>
+                <td className="text-right">{fmtCount(r.requests)}</td>
+                <td className="text-right">{fmtTokens(r.tokens.output)}</td>
+                <td className="text-right">
+                  <Money
+                    usd={r.costUSD}
+                    incomplete={(r.unpricedTokens ?? 0) > 0}
+                    title={`$${r.costUSDExact}`}
+                  />
+                </td>
+                <td className="text-right text-ink-faint">
+                  <Money
+                    usd={r.requests ? r.costUSD / r.requests : 0}
+                    incomplete={(r.unpricedTokens ?? 0) > 0}
+                  />
+                </td>
+              </tr>
+            ))}
+          </ReportTable>
         )}
       </Panel>
     </div>

@@ -10,6 +10,7 @@ import {
   type SessionDetail,
 } from "../api";
 import { durationMs, fmtDuration, fmtWhen } from "../time";
+import { ReportTable } from "../ReportTable";
 import {
   AgentChip,
   AgentDot,
@@ -132,128 +133,121 @@ function ComparisonTable({
   const leftDuration = durationMs(left);
   const rightDuration = durationMs(right);
   return (
-    <div className="overflow-x-auto rounded-md border border-edge">
-      <table className="w-full min-w-[720px] text-sm">
-        <thead className="bg-surface-2 text-left text-xs text-ink-dim">
-          <tr>
-            <th className="px-4 py-2 uppercase tracking-wide">Metric</th>
-            <th className="microlabel text-right text-tool-read px-4">
-              A · {left.agent}
-            </th>
-            <th className="microlabel w-1/4 px-4">Relative size</th>
-            <th className="microlabel text-right text-accent px-4">
-              B · {right.agent}
-            </th>
-            <th className="px-4 py-2 text-right font-mono text-meta uppercase tracking-wide">
-              Δ B−A
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-edge bg-surface-1">
-          <TextRow
-            label="Started"
-            a={fmtWhen(left.createdAt)}
-            b={fmtWhen(right.createdAt)}
-          />
-          {leftDuration === null || rightDuration === null ? (
-            <TextRow
-              label="Duration"
-              a={leftDuration === null ? "—" : fmtDuration(leftDuration)}
-              b={rightDuration === null ? "—" : fmtDuration(rightDuration)}
-            />
-          ) : (
-            <NumericRow
-              label="Duration"
-              a={leftDuration}
-              b={rightDuration}
-              format={fmtDuration}
-              deltaFormat={fmtDuration}
-            />
-          )}
-          <TextRow
-            label="Workspace"
-            a={shortPath(left.cwd)}
-            b={shortPath(right.cwd)}
-            mono
-          />
-          {(left.unpricedTokens ?? 0) > 0 || (right.unpricedTokens ?? 0) > 0 ? (
-            <TextRow
-              label="Cost"
-              mono
-              a={fmtCost(left.costUSD, !!left.unpricedTokens)}
-              b={fmtCost(right.costUSD, !!right.unpricedTokens)}
-            />
-          ) : (
-            <NumericRow
-              label="Cost"
-              a={left.costUSD}
-              b={right.costUSD}
-              formatA={(n) => fmtCost(n, (left.unpricedTokens ?? 0) > 0)}
-              formatB={(n) => fmtCost(n, (right.unpricedTokens ?? 0) > 0)}
-              deltaFormat={(n) => fmtCost(n)}
-              direction="lower"
-              cost
-            />
-          )}
-          {(left.lines || right.lines) && (
-            <TextRow
-              label="Files with line counts"
-              a={left.lines ? fmtCount(left.lines.files) : "—"}
-              b={right.lines ? fmtCount(right.lines.files) : "—"}
-            />
-          )}
-          {left.lines && right.lines && (
-            <>
-              <NumericRow
-                label="Lines added"
-                a={left.lines.added}
-                b={right.lines.added}
-              />
-              <NumericRow
-                label="Lines removed"
-                a={left.lines.removed}
-                b={right.lines.removed}
-              />
-            </>
-          )}
-          <NumericRow label="Messages" a={left.messages} b={right.messages} />
+    <ReportTable
+      label="Session comparison"
+      className="trace-card [&_table]:min-w-[720px]"
+      header={
+        <>
+          <th className="microlabel">Metric</th>
+          <th className="microlabel text-right text-tool-read">
+            A · {left.agent}
+          </th>
+          <th className="microlabel w-1/4">Relative size</th>
+          <th className="microlabel text-right text-accent">
+            B · {right.agent}
+          </th>
+          <th className="microlabel text-right">Δ B−A</th>
+        </>
+      }
+    >
+      <TextRow
+        label="Started"
+        a={fmtWhen(left.createdAt)}
+        b={fmtWhen(right.createdAt)}
+      />
+      {leftDuration === null || rightDuration === null ? (
+        <TextRow
+          label="Duration"
+          a={leftDuration === null ? "—" : fmtDuration(leftDuration)}
+          b={rightDuration === null ? "—" : fmtDuration(rightDuration)}
+        />
+      ) : (
+        <NumericRow
+          label="Duration"
+          a={leftDuration}
+          b={rightDuration}
+          format={fmtDuration}
+          deltaFormat={fmtDuration}
+        />
+      )}
+      <TextRow
+        label="Workspace"
+        a={shortPath(left.cwd)}
+        b={shortPath(right.cwd)}
+        mono
+      />
+      {(left.unpricedTokens ?? 0) > 0 || (right.unpricedTokens ?? 0) > 0 ? (
+        <TextRow
+          label="Cost"
+          mono
+          a={fmtCost(left.costUSD, !!left.unpricedTokens)}
+          b={fmtCost(right.costUSD, !!right.unpricedTokens)}
+        />
+      ) : (
+        <NumericRow
+          label="Cost"
+          a={left.costUSD}
+          b={right.costUSD}
+          formatA={(n) => fmtCost(n, (left.unpricedTokens ?? 0) > 0)}
+          formatB={(n) => fmtCost(n, (right.unpricedTokens ?? 0) > 0)}
+          deltaFormat={(n) => fmtCost(n)}
+          direction="lower"
+          cost
+        />
+      )}
+      {(left.lines || right.lines) && (
+        <TextRow
+          label="Files with line counts"
+          a={left.lines ? fmtCount(left.lines.files) : "—"}
+          b={right.lines ? fmtCount(right.lines.files) : "—"}
+        />
+      )}
+      {left.lines && right.lines && (
+        <>
           <NumericRow
-            label="Tool calls"
-            a={left.toolCalls}
-            b={right.toolCalls}
+            label="Lines added"
+            a={left.lines.added}
+            b={right.lines.added}
           />
           <NumericRow
-            label="Input tokens"
-            a={left.tokens.input}
-            b={right.tokens.input}
-            format={fmtTokens}
-            deltaFormat={fmtTokens}
+            label="Lines removed"
+            a={left.lines.removed}
+            b={right.lines.removed}
           />
-          <NumericRow
-            label="Output tokens"
-            a={left.tokens.output}
-            b={right.tokens.output}
-            format={fmtTokens}
-            deltaFormat={fmtTokens}
-          />
-          <NumericRow
-            label="Cache read"
-            a={left.tokens.cacheRead}
-            b={right.tokens.cacheRead}
-            format={fmtTokens}
-            deltaFormat={fmtTokens}
-          />
-          <NumericRow
-            label="Cache write"
-            a={left.tokens.cacheWrite}
-            b={right.tokens.cacheWrite}
-            format={fmtTokens}
-            deltaFormat={fmtTokens}
-          />
-          <ModelsRow a={left.models ?? []} b={right.models ?? []} />
-        </tbody>
-      </table>
-    </div>
+        </>
+      )}
+      <NumericRow label="Messages" a={left.messages} b={right.messages} />
+      <NumericRow label="Tool calls" a={left.toolCalls} b={right.toolCalls} />
+      <NumericRow
+        label="Input tokens"
+        a={left.tokens.input}
+        b={right.tokens.input}
+        format={fmtTokens}
+        deltaFormat={fmtTokens}
+      />
+      <NumericRow
+        label="Output tokens"
+        a={left.tokens.output}
+        b={right.tokens.output}
+        format={fmtTokens}
+        deltaFormat={fmtTokens}
+      />
+      <NumericRow
+        label="Cache read"
+        a={left.tokens.cacheRead}
+        b={right.tokens.cacheRead}
+        format={fmtTokens}
+        deltaFormat={fmtTokens}
+      />
+      <NumericRow
+        label="Cache write"
+        a={left.tokens.cacheWrite}
+        b={right.tokens.cacheWrite}
+        format={fmtTokens}
+        deltaFormat={fmtTokens}
+      />
+      <ModelsRow a={left.models ?? []} b={right.models ?? []} />
+    </ReportTable>
   );
 }
 
@@ -465,11 +459,9 @@ function NumericRow({
       : "text-ink-dim";
   return (
     <tr>
-      <td className="px-4 py-2 text-ink-dim">{label}</td>
-      <td className={`px-4 py-2 text-right tabular-nums ${valueClass(a, b)}`}>
-        {formatA(a)}
-      </td>
-      <td className="px-4 py-2">
+      <td className="text-ink-dim">{label}</td>
+      <td className={`text-right ${valueClass(a, b)}`}>{formatA(a)}</td>
+      <td>
         <div className="grid gap-1">
           <span
             aria-hidden
@@ -483,12 +475,8 @@ function NumericRow({
           />
         </div>
       </td>
-      <td className={`px-4 py-2 text-right tabular-nums ${valueClass(b, a)}`}>
-        {formatB(b)}
-      </td>
-      <td
-        className={`px-4 py-2 text-right font-mono tabular-nums ${deltaTone}`}
-      >
+      <td className={`text-right ${valueClass(b, a)}`}>{formatB(b)}</td>
+      <td className={`text-right font-mono ${deltaTone}`}>
         {formatDelta(delta, deltaFormat)}
       </td>
     </tr>
@@ -508,21 +496,21 @@ function TextRow({
 }) {
   return (
     <tr>
-      <td className="px-4 py-2 text-ink-dim">{label}</td>
+      <td className="text-ink-dim">{label}</td>
       <td
-        className={`max-w-72 truncate px-4 py-2 text-right ${mono ? "font-mono text-xs" : ""}`}
+        className={`max-w-72 truncate text-right ${mono ? "font-mono text-xs" : ""}`}
         title={a}
       >
         {a || "—"}
       </td>
       <td />
       <td
-        className={`max-w-72 truncate px-4 py-2 text-right ${mono ? "font-mono text-xs" : ""}`}
+        className={`max-w-72 truncate text-right ${mono ? "font-mono text-xs" : ""}`}
         title={b}
       >
         {b || "—"}
       </td>
-      <td className="px-4 py-2 text-right font-mono text-ink-faint">—</td>
+      <td className="text-right font-mono text-ink-faint">—</td>
     </tr>
   );
 }
@@ -532,15 +520,15 @@ function ModelsRow({ a, b }: { a: string[]; b: string[] }) {
   const right = new Set(b);
   return (
     <tr>
-      <td className="px-4 py-2 text-ink-dim">Models</td>
-      <td className="px-4 py-2">
+      <td className="text-ink-dim">Models</td>
+      <td>
         <ModelChips models={a} other={right} />
       </td>
       <td />
-      <td className="px-4 py-2">
+      <td>
         <ModelChips models={b} other={left} />
       </td>
-      <td className="px-4 py-2 text-right font-mono text-ink-faint">—</td>
+      <td className="text-right font-mono text-ink-faint">—</td>
     </tr>
   );
 }

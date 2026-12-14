@@ -7,6 +7,7 @@ import {
   type SessionContext,
 } from "../../api";
 import { fmtWhen } from "../../time";
+import { ReportTable, TableHead } from "../../ReportTable";
 import { sessionKey } from "../../live";
 import {
   EmptyNote,
@@ -55,42 +56,36 @@ export function ContextTab({
         <summary className="cursor-pointer px-3 py-2 font-mono text-meta text-ink-faint">
           table view · {points.length} requests
         </summary>
-        <div className="max-h-96 overflow-auto">
-          <table className="w-full font-mono text-xs tabular-nums">
-            <thead className="text-left text-micro text-ink-faint">
-              <tr>
-                <th className="px-3 py-1 font-normal">seq</th>
-                <th className="px-3 py-1 font-normal">time</th>
-                <th className="px-3 py-1 text-right font-normal">prompt</th>
-                <th className="px-3 py-1 text-right font-normal">output</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-edge">
-              {points.map((p) => (
-                <tr key={p.seq}>
-                  <td className="px-3 py-1">
-                    <button
-                      type="button"
-                      onClick={() => onJump(p.seq)}
-                      className="hover:text-accent"
-                    >
-                      #{p.seq}
-                    </button>
-                  </td>
-                  <td className="px-3 py-1 text-ink-faint">
-                    {fmtWhen(p.at ?? "")}
-                  </td>
-                  <td className="px-3 py-1 text-right">
-                    {fmtTokens(p.promptTokens)}
-                  </td>
-                  <td className="px-3 py-1 text-right text-ink-faint">
-                    {fmtTokens(p.outputTokens)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ReportTable
+          label="Model requests"
+          compact
+          className="max-h-96"
+          header={
+            <TableHead
+              labels={["seq", "time"]}
+              numbers={["prompt", "output"]}
+            />
+          }
+        >
+          {points.map((p) => (
+            <tr key={p.seq}>
+              <td>
+                <button
+                  type="button"
+                  onClick={() => onJump(p.seq)}
+                  className="hover:text-accent"
+                >
+                  #{p.seq}
+                </button>
+              </td>
+              <td className="text-ink-faint">{fmtWhen(p.at ?? "")}</td>
+              <td className="text-right">{fmtTokens(p.promptTokens)}</td>
+              <td className="text-right text-ink-faint">
+                {fmtTokens(p.outputTokens)}
+              </td>
+            </tr>
+          ))}
+        </ReportTable>
       </details>
     </div>
   );

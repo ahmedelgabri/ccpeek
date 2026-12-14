@@ -27,6 +27,7 @@ import {
   useSetFilter,
   useTooltip,
 } from "../ui";
+import { ReportTable, SortHeading, useSorted } from "../ReportTable";
 
 // Lazy so echarts ships as its own chunk, loaded only on this page.
 const CostTimeline = lazy(() =>
@@ -86,36 +87,6 @@ function sourceCost(usd: number) {
  *  other. */
 function groupLabel(group: string, value: string): string {
   return group === "project" ? shortPath(value) : value;
-}
-
-// useSorted is the sortable-table state machine: click a column to sort
-// by it, click again to reverse. `values` maps each sort key to the field
-// it reads, so one comparator (numeric where both sides are numbers,
-// locale-aware otherwise) serves every table. SortableTH is already
-// generic over the key type, so the two tables here share both halves.
-function useSorted<T, K extends string>(
-  rows: T[],
-  values: Record<K, (row: T) => number | string>,
-) {
-  const [sort, setSort] = useState<{ key: K; desc: boolean } | null>(null);
-  const toggleSort = (key: K) =>
-    setSort((prev) =>
-      prev?.key === key ? { key, desc: !prev.desc } : { key, desc: true },
-    );
-  const sorted = useMemo(() => {
-    if (!sort) return rows;
-    const value = values[sort.key];
-    return rows.toSorted((a, b) => {
-      const av = value(a);
-      const bv = value(b);
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : String(av).localeCompare(String(bv));
-      return sort.desc ? -cmp : cmp;
-    });
-  }, [rows, sort, values]);
-  return { sorted, sort, toggleSort };
 }
 
 type SortKey = "group" | "sessions" | "tokens" | "cacheRead" | "cost";
@@ -380,154 +351,131 @@ function UsageTable({
 }) {
   // Sorting: null keeps the server order (day desc / cost desc); a click
   // cycles asc↔desc per column.
-  const { sorted: rows, sort, toggleSort } = useSorted(unsorted, SORT_VALUE);
+  const { sorted: rows, ...sorting } = useSorted(unsorted, SORT_VALUE);
   const maxCost = Math.max(...rows.map((r) => r.costUSD), 0.000001);
   const tooltip = useTooltip();
   const { agent, model, since, until } = filters;
   return (
     <>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="border-b border-edge bg-surface-2 text-left">
-            <tr>
-              <SortableTH
-                label={group}
-                k="group"
-                sort={sort}
-                onSort={toggleSort}
-              />
-              <SortableTH
-                label="sessions"
-                k="sessions"
-                sort={sort}
-                onSort={toggleSort}
-                right
-              />
-              <SortableTH
-                label="tokens"
-                k="tokens"
-                sort={sort}
-                onSort={toggleSort}
-                right
-              />
-              <SortableTH
-                label="cache read"
-                k="cacheRead"
-                sort={sort}
-                onSort={toggleSort}
-                right
-              />
-              <th className="microlabel text-right px-3">Reported</th>
-              <th className="microlabel text-right px-3">Estimated</th>
-              <SortableTH
-                label="known cost"
-                k="cost"
-                sort={sort}
-                onSort={toggleSort}
-                right
-              />
-              {/* The reported/estimated split is a legend, and a
-                  legend is not a column heading — it lives in the
-                  panel header now. */}
-              <th className="w-1/5 px-4 py-2 microlabel">cost split</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-edge bg-surface-1">
-            {rows.map((r) => (
-              <tr key={r.group || "(none)"}>
-                <td className="px-4 py-2 font-mono text-xs">
-                  {!r.group ? (
-                    <span className="text-ink-dim">(no {group})</span>
-                  ) : (
-                    <Link
-                      to="/sessions"
-                      search={pivotSearch(group, r.group, {
-                        agent,
-                        model,
-                        since,
-                        until,
-                      })}
-                      title={`Sessions matching this row (and the active filters)\n${r.group}`}
-                      className={
-                        group === "agent"
-                          ? "series-key hover:underline"
-                          : "hover:text-accent"
-                      }
-                      style={
-                        group === "agent"
-                          ? { color: AGENT_COLOR[r.group] }
-                          : undefined
-                      }
-                    >
-                      {groupLabel(group, r.group)}
-                    </Link>
-                  )}
-                  {r.hasUnpriced && (
-                    <span
-                      className="ml-2 text-warn"
-                      title="Contains tokens without a resolvable rate"
-                    >
-                      ●
-                    </span>
-                  )}
-                </td>
-                <td className="px-4 py-2 text-right font-mono text-xs tabular-nums">
-                  {fmtCount(r.sessions)}
-                </td>
-                <td className="px-4 py-2 text-right font-mono text-xs tabular-nums">
-                  {fmtTokens(totalTokens(r.tokens))}
-                </td>
-                <td className="px-4 py-2 text-right font-mono text-xs text-ink-dim tabular-nums">
-                  {fmtTokens(r.tokens.cacheRead)}
-                </td>
-                <td
-                  className="trace-meta px-3 text-right tabular-nums"
-                  title={r.costReportedUSDExact + " USD"}
+      <ReportTable
+        label={`Usage by ${group}`}
+        header={
+          <>
+            <SortHeading label={group} column="group" {...sorting} />
+            <SortHeading
+              label="sessions"
+              column="sessions"
+              right
+              {...sorting}
+            />
+            <SortHeading label="tokens" column="tokens" right {...sorting} />
+            <SortHeading
+              label="cache read"
+              column="cacheRead"
+              right
+              {...sorting}
+            />
+            <th className="microlabel text-right px-3">Reported</th>
+            <th className="microlabel text-right px-3">Estimated</th>
+            <SortHeading label="known cost" column="cost" right {...sorting} />
+            <th className="w-1/5 microlabel">cost split</th>
+          </>
+        }
+      >
+        {rows.map((r) => (
+          <tr key={r.group || "(none)"}>
+            <td
+              className={`font-mono text-xs ${group === "day" ? "whitespace-nowrap" : ""}`}
+            >
+              {!r.group ? (
+                <span className="text-ink-dim">(no {group})</span>
+              ) : (
+                <Link
+                  to="/sessions"
+                  search={pivotSearch(group, r.group, {
+                    agent,
+                    model,
+                    since,
+                    until,
+                  })}
+                  title={`Sessions matching this row (and the active filters)\n${r.group}`}
+                  className={
+                    group === "agent"
+                      ? "series-key hover:underline"
+                      : "hover:text-accent"
+                  }
+                  style={
+                    group === "agent"
+                      ? { color: AGENT_COLOR[r.group] }
+                      : undefined
+                  }
                 >
-                  {sourceCost(r.costReportedUSD)}
-                </td>
-                <td
-                  className="trace-meta px-3 text-right tabular-nums"
-                  title={r.costEstimatedUSDExact + " USD"}
+                  {groupLabel(group, r.group)}
+                </Link>
+              )}
+              {r.hasUnpriced && (
+                <span
+                  className="ml-2 text-warn"
+                  title="Contains tokens without a resolvable rate"
                 >
-                  {sourceCost(r.costEstimatedUSD)}
-                </td>
-                <td className="px-4 py-2 text-right font-semibold">
-                  <Money
-                    usd={r.costUSD}
-                    incomplete={Boolean(r.hasUnpriced)}
-                    className="text-xs"
-                    title={`${r.costUSDExact} USD · reported $${r.costReportedUSDExact} · estimated $${r.costEstimatedUSDExact}`}
-                  />
-                </td>
-                <td
-                  className="px-4 py-2"
-                  tabIndex={0}
-                  {...tooltip.bind(
-                    <>
-                      <span className="text-ink">
-                        {groupLabel(group, r.group) || group}
-                      </span>
-                      <br />
-                      exact ${r.costUSDExact}
-                      <br />
-                      reported ${r.costReportedUSDExact}
-                      <br />
-                      estimated ${r.costEstimatedUSDExact}
-                    </>,
-                  )}
-                >
-                  <CostSplit
-                    reported={r.costReportedUSD}
-                    estimated={r.costEstimatedUSD}
-                    maximum={maxCost}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                  ●
+                </span>
+              )}
+            </td>
+            <td className="text-right font-mono text-xs">
+              {fmtCount(r.sessions)}
+            </td>
+            <td className="text-right font-mono text-xs">
+              {fmtTokens(totalTokens(r.tokens))}
+            </td>
+            <td className="text-right font-mono text-xs text-ink-dim">
+              {fmtTokens(r.tokens.cacheRead)}
+            </td>
+            <td
+              className="trace-meta px-3 text-right"
+              title={r.costReportedUSDExact + " USD"}
+            >
+              {sourceCost(r.costReportedUSD)}
+            </td>
+            <td
+              className="trace-meta px-3 text-right"
+              title={r.costEstimatedUSDExact + " USD"}
+            >
+              {sourceCost(r.costEstimatedUSD)}
+            </td>
+            <td className="text-right font-semibold">
+              <Money
+                usd={r.costUSD}
+                incomplete={Boolean(r.hasUnpriced)}
+                className="text-xs"
+                title={`${r.costUSDExact} USD · reported $${r.costReportedUSDExact} · estimated $${r.costEstimatedUSDExact}`}
+              />
+            </td>
+            <td
+              tabIndex={0}
+              {...tooltip.bind(
+                <>
+                  <span className="text-ink">
+                    {groupLabel(group, r.group) || group}
+                  </span>
+                  <br />
+                  exact ${r.costUSDExact}
+                  <br />
+                  reported ${r.costReportedUSDExact}
+                  <br />
+                  estimated ${r.costEstimatedUSDExact}
+                </>,
+              )}
+            >
+              <CostSplit
+                reported={r.costReportedUSD}
+                estimated={r.costEstimatedUSD}
+                maximum={maxCost}
+              />
+            </td>
+          </tr>
+        ))}
+      </ReportTable>
       {tooltip.node}
     </>
   );
@@ -573,41 +521,6 @@ function CostSplitLegend() {
   );
 }
 
-function SortableTH<K extends string>({
-  label,
-  k,
-  sort,
-  onSort,
-  right,
-}: {
-  label: string;
-  k: K;
-  sort: { key: K; desc: boolean } | null;
-  onSort: (k: K) => void;
-  right?: boolean;
-}) {
-  const active = sort?.key === k;
-  return (
-    <th
-      aria-sort={active ? (sort.desc ? "descending" : "ascending") : undefined}
-      className={`px-4 py-2 ${right ? "text-right" : ""}`}
-    >
-      <button
-        type="button"
-        onClick={() => onSort(k)}
-        className={`microlabel inline-flex items-center gap-1 hover:text-ink ${
-          active ? "text-ink" : ""
-        }`}
-      >
-        {label}
-        {/* Only the active column carries a marker: a triangle on every
-            heading is five pieces of chrome saying nothing. */}
-        {active && <span aria-hidden>{sort.desc ? "▼" : "▲"}</span>}
-      </button>
-    </th>
-  );
-}
-
 type BlockSortKey = "window" | "sessions" | "tokens" | "cost";
 
 const BLOCK_SORT_VALUE: Record<
@@ -629,7 +542,7 @@ function BlocksTable({
   loading: boolean;
   error?: unknown;
 }) {
-  const { sorted, sort, toggleSort } = useSorted(blocks, BLOCK_SORT_VALUE);
+  const { sorted, ...sorting } = useSorted(blocks, BLOCK_SORT_VALUE);
 
   if (loading) return <SkeletonRows rows={5} />;
   // A failed window rollup is not a quiet month.
@@ -637,89 +550,64 @@ function BlocksTable({
     return <EmptyNote error={error}>No usage recorded yet.</EmptyNote>;
   const maxTokens = Math.max(...blocks.map((b) => totalTokens(b.tokens)), 1);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="border-b border-edge bg-surface-2 text-left">
-          <tr>
-            <SortableTH
-              label="5h window (UTC)"
-              k="window"
-              sort={sort}
-              onSort={toggleSort}
-            />
-            <SortableTH
-              label="sessions"
-              k="sessions"
-              sort={sort}
-              onSort={toggleSort}
-              right
-            />
-            <SortableTH
-              label="tokens"
-              k="tokens"
-              sort={sort}
-              onSort={toggleSort}
-              right
-            />
-            <SortableTH
-              label="cost"
-              k="cost"
-              sort={sort}
-              onSort={toggleSort}
-              right
-            />
-            {/* The bar scales by TOKENS. It used to sit unlabelled beside
+    <ReportTable
+      label="Rolling 5-hour windows"
+      header={
+        <>
+          <SortHeading label="5h window (UTC)" column="window" {...sorting} />
+          <SortHeading label="sessions" column="sessions" right {...sorting} />
+          <SortHeading label="tokens" column="tokens" right {...sorting} />
+          <SortHeading label="cost" column="cost" right {...sorting} />
+          {/* The bar scales by TOKENS. It used to sit unlabelled beside
                 the cost column, where the only available reading was that
                 it showed cost — which it never did. */}
-            <th className="w-1/3 px-4 py-2 microlabel">token share</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-edge bg-surface-1">
-          {sorted.map((b) => (
-            <tr key={b.start} className={b.active ? "bg-surface-2/50" : ""}>
-              <td className="px-4 py-2 font-mono text-xs">
-                {b.start.slice(0, 16).replace("T", " ")} – {b.end.slice(11, 16)}
-                {b.active && (
-                  <span className="ml-2 rounded bg-ok/20 px-1.5 text-ok">
-                    active
-                  </span>
-                )}
-                {(b.unpricedTokens ?? 0) > 0 && (
-                  <span
-                    className="ml-2 text-warn"
-                    title="Contains tokens without a resolvable rate"
-                  >
-                    ●
-                  </span>
-                )}
-              </td>
-              <td className="px-4 py-2 text-right font-mono text-xs tabular-nums">
-                {fmtCount(b.sessions)}
-              </td>
-              <td className="px-4 py-2 text-right font-mono text-xs tabular-nums">
-                {fmtTokens(totalTokens(b.tokens))}
-              </td>
-              <td className="px-4 py-2 text-right">
-                <Money
-                  usd={b.costUSD}
-                  incomplete={(b.unpricedTokens ?? 0) > 0}
-                  className="text-xs"
-                  title={`${b.costUSDExact} USD`}
-                />
-              </td>
-              <td className="px-4 py-2">
-                <div
-                  className="h-2 rounded bg-accent/70"
-                  title={`${fmtTokens(totalTokens(b.tokens))} tokens`}
-                  style={{
-                    width: `${Math.max((totalTokens(b.tokens) / maxTokens) * 100, 1)}%`,
-                  }}
-                />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          <th className="w-1/3 microlabel">token share</th>
+        </>
+      }
+    >
+      {sorted.map((b) => (
+        <tr key={b.start} className={b.active ? "bg-surface-2/50" : ""}>
+          <td className="font-mono text-xs whitespace-nowrap">
+            {b.start.slice(0, 16).replace("T", " ")} – {b.end.slice(11, 16)}
+            {b.active && (
+              <span className="ml-2 rounded bg-ok/20 px-1.5 text-ok">
+                active
+              </span>
+            )}
+            {(b.unpricedTokens ?? 0) > 0 && (
+              <span
+                className="ml-2 text-warn"
+                title="Contains tokens without a resolvable rate"
+              >
+                ●
+              </span>
+            )}
+          </td>
+          <td className="text-right font-mono text-xs">
+            {fmtCount(b.sessions)}
+          </td>
+          <td className="text-right font-mono text-xs">
+            {fmtTokens(totalTokens(b.tokens))}
+          </td>
+          <td className="text-right">
+            <Money
+              usd={b.costUSD}
+              incomplete={(b.unpricedTokens ?? 0) > 0}
+              className="text-xs"
+              title={`${b.costUSDExact} USD`}
+            />
+          </td>
+          <td>
+            <div
+              className="h-2 rounded bg-accent/70"
+              title={`${fmtTokens(totalTokens(b.tokens))} tokens`}
+              style={{
+                width: `${Math.max((totalTokens(b.tokens) / maxTokens) * 100, 1)}%`,
+              }}
+            />
+          </td>
+        </tr>
+      ))}
+    </ReportTable>
   );
 }

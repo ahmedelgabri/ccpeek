@@ -14,6 +14,7 @@ import {
   type ActivityWeek,
 } from "../api";
 import { DAY_MS, fmtWhen, fullWhen, todayUTC, utcDay } from "../time";
+import { ReportTable } from "../ReportTable";
 import { ErrorPanel } from "../ErrorState";
 import {
   ActivityStrip,
@@ -325,37 +326,35 @@ export function OverviewPage() {
                   {(st.agents ?? []).length === 0 ? (
                     <EmptyNote>No agents detected.</EmptyNote>
                   ) : (
-                    <table className="w-full text-sm">
-                      <tbody className="divide-y divide-edge">
-                        {(st.agents ?? []).map((a) => (
-                          <tr key={a.agent}>
-                            <td className="px-3 py-1.5">
-                              <Link
-                                to="/sessions"
-                                search={{ agent: a.agent }}
-                                className="hover:text-accent"
-                              >
-                                <AgentChip agent={a.agent} />
-                              </Link>
-                            </td>
-                            <td className="px-2 py-1.5 text-right font-mono text-xs text-ink-dim tabular-nums">
-                              {fmtCount(a.sessions)} sess
-                            </td>
-                            <td className="px-2 py-1.5 text-right font-mono text-xs text-ink-dim tabular-nums">
-                              {fmtTokens(a.tokens)} tok
-                            </td>
-                            <td className="px-3 py-1.5 text-right">
-                              <Money
-                                usd={a.costUSD}
-                                incomplete={(a.unpricedTokens ?? 0) > 0}
-                                className="text-xs"
-                                title={`$${a.costUSDExact ?? a.costUSD}`}
-                              />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <ReportTable label="Agents" compact>
+                      {(st.agents ?? []).map((a) => (
+                        <tr key={a.agent}>
+                          <td>
+                            <Link
+                              to="/sessions"
+                              search={{ agent: a.agent }}
+                              className="hover:text-accent"
+                            >
+                              <AgentChip agent={a.agent} />
+                            </Link>
+                          </td>
+                          <td className="px-2 text-right text-ink-dim">
+                            {fmtCount(a.sessions)} sess
+                          </td>
+                          <td className="px-2 text-right text-ink-dim">
+                            {fmtTokens(a.tokens)} tok
+                          </td>
+                          <td className="text-right">
+                            <Money
+                              usd={a.costUSD}
+                              incomplete={(a.unpricedTokens ?? 0) > 0}
+                              className="text-xs"
+                              title={`$${a.costUSDExact ?? a.costUSD}`}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </ReportTable>
                   )}
                 </Panel>
 
