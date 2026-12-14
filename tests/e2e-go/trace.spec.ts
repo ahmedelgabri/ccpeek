@@ -116,6 +116,12 @@ test("Replay shortcuts and call links retain the selected edit", async ({
   await page.goto(session + "?tab=replay");
   const seek = page.getByRole("slider", { name: "Replay event" });
   await expect(seek).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByLabel("Jump to a page")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("]");
+  await page.keyboard.press("Escape");
+  await expect(seek).toHaveValue("1");
   await page.keyboard.press("]");
   await expect(seek).toHaveValue("2");
   await page.keyboard.press("0");
@@ -376,8 +382,11 @@ test("project picker closes after selection on a phone", async ({ page }) => {
   await picker.click();
   const drawer = page.getByRole("dialog", { name: "Projects" });
   await expect(drawer).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog", { name: /palette/i })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  await expect(picker).toBeFocused();
   await picker.click();
   await page
     .getByRole("button", { name: /demo\/api/ })

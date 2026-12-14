@@ -44,6 +44,50 @@ export function openPalette(q?: string) {
   window.dispatchEvent(new CustomEvent("ccpeek-palette", { detail: { q } }));
 }
 
+// A native modal makes the rest of the page inert and restores focus
+// to the opener when React removes the dialog.
+function showDialog(node: HTMLDialogElement | null) {
+  if (!node) return undefined;
+  node.showModal();
+  return () => node.close();
+}
+
+export function Modal({
+  label,
+  className,
+  onDismiss,
+  onEscape = onDismiss,
+  children,
+}: {
+  label: string;
+  className: string;
+  onDismiss: () => void;
+  onEscape?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <dialog
+      ref={showDialog}
+      aria-label={label}
+      className={className}
+      onCancel={(event) => {
+        event.preventDefault();
+        onEscape();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        // The backdrop targets the dialog, as does its inner padding.
+        const { left, right, top, bottom } =
+          event.currentTarget.getBoundingClientRect();
+        const { clientX: x, clientY: y } = event;
+        if (x < left || x >= right || y < top || y >= bottom) onDismiss();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
 // AgentDot is the identity mark: a small square in the agent's fixed
 // color. Identity never rides on color alone — pair it with the slug.
 export function AgentDot({ agent }: { agent: string }) {
@@ -757,7 +801,7 @@ export function useUrlText(
 // character there. Nor do they act while the palette (or any dialog) is
 // up: acting on the page behind a modal is a worse answer than doing
 // nothing.
-function inTypingContext(e: KeyboardEvent): boolean {
+export function inTypingContext(e: KeyboardEvent): boolean {
   const target = e.target instanceof HTMLElement ? e.target : null;
   if (
     target?.isContentEditable ||
@@ -766,7 +810,7 @@ function inTypingContext(e: KeyboardEvent): boolean {
   ) {
     return true;
   }
-  return document.querySelector('[role="dialog"]') !== null;
+  return document.querySelector("dialog:modal") !== null;
 }
 
 /** useSlashFocus points the `/` key at a page's primary filter box — the

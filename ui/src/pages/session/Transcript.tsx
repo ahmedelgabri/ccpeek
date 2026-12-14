@@ -22,6 +22,7 @@ import type { TranscriptWindow } from "./useSessionData";
 import {
   EmptyNote,
   LoadError,
+  Modal,
   onDisclosureKey,
   PALETTE_KEY,
   Segmented,
@@ -84,10 +85,6 @@ export function Transcript({
     ackLive,
   } = transcript;
   const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
-  const lightbox = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    if (image) lightbox.current?.showModal();
-  }, [image]);
   const [treeView, setTreeView] = useState(false);
   const [lens, setLens] = useState<Lens>("all");
   const [find, setFind] = useState("");
@@ -807,16 +804,10 @@ export function Transcript({
       )}
       {/* A live update can recycle the originating row while the image is open. */}
       {image && (
-        <dialog
-          ref={lightbox}
-          aria-label={image.alt}
+        <Modal
+          label={image.alt}
           className="trace-card m-auto max-h-[95dvh] max-w-[95vw] text-ink shadow-xl backdrop:bg-black/80"
-          onKeyDown={(event) => event.stopPropagation()}
-          onClose={() => setImage(null)}
-          onClick={(event) => {
-            if (event.target === event.currentTarget)
-              event.currentTarget.close();
-          }}
+          onDismiss={() => setImage(null)}
         >
           <div className="flex items-center gap-3 p-3 text-xs">
             <span className="trace-meta mr-auto">{image.alt}</span>
@@ -831,7 +822,7 @@ export function Transcript({
             <button
               type="button"
               className="trace-action px-3 py-1"
-              onClick={() => lightbox.current?.close()}
+              onClick={() => setImage(null)}
             >
               Close
             </button>
@@ -841,7 +832,7 @@ export function Transcript({
             src={image.src}
             alt={image.alt}
           />
-        </dialog>
+        </Modal>
       )}
     </div>
   );

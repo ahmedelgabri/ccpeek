@@ -42,6 +42,36 @@ test.describe("SPA", () => {
 
   // The palette opens in JUMP mode — pages only, no query — and search is
   // an action you step into, carrying whatever has been typed.
+  test("the palette keeps focus off the page and returns it on dismissal", async ({
+    page,
+  }) => {
+    await page.goto("/sessions");
+    const search = page.getByRole("button", { name: "Search", exact: true });
+    await search.click();
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    const jump = palette.getByLabel("Jump to a page");
+    await expect(jump).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    expect(
+      await palette.evaluate(
+        (e) =>
+          document.activeElement === document.body ||
+          e.contains(document.activeElement),
+      ),
+    ).toBe(true);
+    await jump.fill("middleware");
+    await jump.press("Enter");
+    await expect(palette.getByLabel("Search query")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(jump).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeFocused();
+    await search.click();
+    await page.mouse.click(5, 5);
+    await expect(palette).toBeHidden();
+    await expect(search).toBeFocused();
+  });
+
   test("the palette jumps to a page", async ({ page }) => {
     await page.goto("/");
     await page.keyboard.press("ControlOrMeta+k");
@@ -77,6 +107,7 @@ test.describe("SPA", () => {
   test("palette opens the same filtered file matches in Find", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 844, height: 320 });
     await page.goto("/search?q=middleware");
     const palette = page.getByRole("dialog", { name: /palette/i });
     await palette.getByLabel("Filter by agent").selectOption("claude-code");
@@ -87,7 +118,9 @@ test.describe("SPA", () => {
       .first();
     await expect(first).toBeVisible();
     const snippet = await first.locator("p").innerText();
-    await palette.getByRole("link", { name: "View all results" }).click();
+    const all = palette.getByRole("link", { name: "View all results" });
+    await expect(all).toBeInViewport({ ratio: 1 });
+    await all.click();
     await expect(palette).toBeHidden();
     await expect(page.getByLabel("Search archive")).toHaveValue("middleware");
     await expect(page.getByLabel("Filter by agent")).toHaveValue("claude-code");

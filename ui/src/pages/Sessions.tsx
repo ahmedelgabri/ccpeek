@@ -25,6 +25,7 @@ import {
   AgentChip,
   EmptyNote,
   FilterBar,
+  Modal,
   groupRuns,
   ActivityStrip,
   Sparkline,
@@ -544,16 +545,11 @@ function ProjectPicker({
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const drawer = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!open) return undefined;
-    const modal = drawer.current!;
     const desktop = window.matchMedia("(min-width:80rem)");
-    function close() {
-      modal.close();
-    }
+    const close = () => setOpen(false);
     desktop.addEventListener("change", close);
-    modal.showModal();
     return () => desktop.removeEventListener("change", close);
   }, [open]);
   const needle = query.trim().toLowerCase();
@@ -564,13 +560,13 @@ function ProjectPicker({
   );
   function choose(path: string) {
     onChange(path);
-    drawer.current?.close();
+    setOpen(false);
     setQuery("");
   }
   const picker = (
     <div id="project-picker" className="trace-card overflow-hidden">
       <div className="p-3">
-        <div className="microlabel mb-2 flex justify-between">
+        <div className="microlabel mb-2 flex flex-wrap justify-between gap-x-3">
           <span>Workspace</span>
           <span>7d · ending at last update</span>
         </div>
@@ -668,30 +664,19 @@ function ProjectPicker({
         <span aria-hidden>{open ? "▴" : "▾"}</span>
       </button>
       {open ? (
-        <dialog
-          ref={drawer}
-          aria-label="Projects"
+        <Modal
+          label="Projects"
           className="fixed inset-y-0 left-0 m-0 h-dvh max-h-dvh w-80 max-w-[94vw] border-r border-edge bg-surface text-ink p-3 backdrop:bg-black/60"
-          onClose={() => setOpen(false)}
-          onClick={(e) => {
-            if (
-              e.target === e.currentTarget &&
-              e.clientX > e.currentTarget.getBoundingClientRect().right
-            )
-              drawer.current?.close();
-          }}
+          onDismiss={() => setOpen(false)}
         >
           <div className="mb-3 flex justify-between items-center font-semibold">
             Projects
-            <button
-              className="trace-link p-2"
-              onClick={() => drawer.current?.close()}
-            >
+            <button className="trace-link p-2" onClick={() => setOpen(false)}>
               Close
             </button>
           </div>
           {picker}
-        </dialog>
+        </Modal>
       ) : (
         <div className="hidden xl:block">{picker}</div>
       )}

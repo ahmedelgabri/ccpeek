@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { plural, type SearchHit } from "./api";
 import { scopes, useArchiveSearch } from "./archiveSearch";
 import { markSnippet, stripMarkers } from "./snippet";
-import { dropEmpty, FilterBar, kindLabel, LoadError, useDebounced } from "./ui";
+import { dropEmpty, FilterBar, kindLabel, LoadError, Modal, useDebounced } from "./ui";
 import { NAV } from "./nav";
 
 interface Item {
@@ -62,13 +62,10 @@ export function Palette() {
     setOpen(false);
     setMode("jump");
   };
-  // ⌘K toggles, so the handler has to know whether the palette is up. It
-  // re-registers on `open` and reads it straight from the render — the same
-  // shape as the Escape listener below. Registering once and routing `open`
-  // through a ref was a second copy of the state to keep in step.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return;
+      if (!open && document.querySelector("dialog:modal")) return;
       e.preventDefault();
       // Closing goes through close(), like every other way out. Toggling
       // `open` alone left the mode behind, so the next ⌘K reopened into
@@ -107,23 +104,6 @@ export function Palette() {
   useEffect(() => {
     if (open) inputRef.current?.select();
   }, [open]);
-
-  // Escape steps back one level before it closes: out of search first,
-  // then out of the palette. It listens on the window rather than the
-  // input because clicking a row moves focus off the box, and escape has
-  // to keep working from there.
-  useEffect(() => {
-    if (!open) return undefined;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (mode === "search") leaveSearch();
-      else close();
-    };
-    window.addEventListener("keydown", onEsc);
-    return () => window.removeEventListener("keydown", onEsc);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode]);
 
   const searching = mode === "search" && q.trim().length >= 2;
   // Don't let Enter open a result for the previous input during the debounce.
@@ -212,70 +192,68 @@ export function Palette() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 p-4 pt-20" onClick={close}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-        className="mx-auto flex max-h-[80vh] max-w-2xl flex-col trace-card overflow-hidden shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-2 border-b border-edge pr-3">
-          {/* The mode is on screen, not remembered: a palette that behaves
+    <Modal
+      label="Command palette"
+      className="trace-card mx-auto mt-[min(5rem,10dvh)] w-[calc(100%-2rem)] max-w-2xl max-h-[80dvh] flex-col overflow-hidden text-ink shadow-xl backdrop:bg-black/50 open:flex"
+      onDismiss={close}
+      onEscape={mode === "search" ? leaveSearch : close}
+    >
+      <div className="flex items-center gap-2 border-b border-edge pr-3">
+        {/* The mode is on screen, not remembered: a palette that behaves
               differently with no visible reason is a palette you stop
               trusting. */}
-          {mode === "search" && (
-            <button
-              type="button"
-              onClick={leaveSearch}
-              title="Back to jump (esc)"
-              className="ml-3 shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent"
-            >
-              search ✕
-            </button>
-          )}
-          <input
-            ref={inputRef}
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setCursor(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                move(1);
-              }
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                move(-1);
-              }
-              if (e.key === "Enter") {
-                if (searching && (e.metaKey || e.ctrlKey)) {
-                  close();
-                  void navigate({ to: "/find", search: findFilters });
-                } else items[clamped]?.run();
-              }
-              // Backspace on an empty search box leaves the mode, the way
-              // a removable filter chip behaves everywhere else.
-              if (e.key === "Backspace" && mode === "search" && q === "") {
-                leaveSearch();
-              }
-            }}
-            placeholder={
+        {mode === "search" && (
+          <button
+            type="button"
+            onClick={leaveSearch}
+            title="Back to jump (esc)"
+            className="ml-3 shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent"
+          >
+            search ✕
+          </button>
+        )}
+        <input
+          ref={inputRef}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setCursor(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              move(1);
+            }
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              move(-1);
+            }
+            if (e.key === "Enter") {
+              if (searching && (e.metaKey || e.ctrlKey)) {
+                close();
+                void navigate({ to: "/find", search: findFilters });
+              } else items[clamped]?.run();
+            }
+            // Backspace on an empty search box leaves the mode, the way
+            // a removable filter chip behaves everywhere else.
+            if (e.key === "Backspace" && mode === "search" && q === "") {
+              leaveSearch();
+            }
+          }}
+          placeholder={
               mode === "search"
                 ? "Search messages, commands, paths and artifacts…"
                 : "Jump to a page…"
             }
             aria-label={mode === "search" ? "Search query" : "Jump to a page"}
-            className={`min-w-0 flex-1 bg-transparent py-3 text-sm outline-hidden! placeholder:text-ink-faint ${
-              mode === "search" ? "px-2" : "px-4"
-            }`}
-          />
-        </div>
-        {mode === "search" && (
-          <div className="border-b border-edge px-3 py-2">
-            <FilterBar
+          className={`min-w-0 flex-1 bg-transparent py-3 text-sm outline-hidden! placeholder:text-ink-faint ${
+            mode === "search" ? "px-2" : "px-4"
+          }`}
+        />
+      </div>
+      {mode === "search" && (
+        <div className="border-b border-edge px-3 py-2">
+          <FilterBar
               agent={agent}
               onAgent={(value) => {
                 setAgent(value);
@@ -309,97 +287,96 @@ export function Palette() {
                 }}
               />
             </FilterBar>
-          </div>
-        )}
+        </div>
+      )}
 
-        <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1">
-          {groups.map((g, gi) => (
-            <li key={g.heading}>
-              <div className="microlabel px-4 pt-2 pb-1">{g.heading}</div>
-              <ul>
-                {g.items.map((item, gIdx) => {
-                  const i = offsets[gi] + gIdx;
-                  return (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        data-idx={i}
-                        onClick={item.run}
-                        onMouseEnter={() => setCursor(i)}
-                        className={`flex w-full items-baseline gap-2 px-4 py-2 text-left ${
-                          i === clamped ? "bg-surface-2" : ""
-                        }`}
-                      >
-                        {item.hit ? (
-                          <HitRow hit={item.hit} />
-                        ) : (
-                          <>
-                            <span className="min-w-0 flex-1 truncate text-sm">
-                              {item.label}
+      <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1">
+        {groups.map((g, gi) => (
+          <li key={g.heading}>
+            <div className="microlabel px-4 pt-2 pb-1">{g.heading}</div>
+            <ul>
+              {g.items.map((item, gIdx) => {
+                const i = offsets[gi] + gIdx;
+                return (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      data-idx={i}
+                      onClick={item.run}
+                      onMouseEnter={() => setCursor(i)}
+                      className={`flex w-full items-baseline gap-2 px-4 py-2 text-left ${
+                        i === clamped ? "bg-surface-2" : ""
+                      }`}
+                    >
+                      {item.hit ? (
+                        <HitRow hit={item.hit} />
+                      ) : (
+                        <>
+                          <span className="min-w-0 flex-1 truncate text-sm">
+                            {item.label}
+                          </span>
+                          {item.hint && (
+                            <span className="shrink-0 font-mono text-meta text-ink-faint">
+                              {item.hint}
                             </span>
-                            {item.hint && (
-                              <span className="shrink-0 font-mono text-meta text-ink-faint">
-                                {item.hint}
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
-          ))}
-          {/* The verdict is about the query that actually RAN. Reading the
+                          )}
+                        </>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
+        {/* The verdict is about the query that actually RAN. Reading the
               immediate box while the query waited on its debounce flashed
               "No matches for X" for 200ms before the search had been made —
               a wrong answer, and the one the eye lands on. */}
-          {mode === "search" && results.error != null && (
-            <li className="px-4 py-3">
-              <LoadError error={results.error} compact />
-            </li>
-          )}
-          {mode === "search" && results.error == null && items.length === 0 && (
-            <li className="px-4 py-3 text-sm text-ink-dim">
-              {q.trim().length < 2
-                ? "Keep typing — search needs two characters."
-                : settling || results.isFetching
-                  ? "Searching…"
-                  : `No matches for “${debouncedQ.trim()}”.`}
-            </li>
-          )}
-        </ul>
+        {mode === "search" && results.error != null && (
+          <li className="px-4 py-3">
+            <LoadError error={results.error} compact />
+          </li>
+        )}
+        {mode === "search" && results.error == null && items.length === 0 && (
+          <li className="px-4 py-3 text-sm text-ink-dim">
+            {q.trim().length < 2
+              ? "Keep typing — search needs two characters."
+              : settling || results.isFetching
+                ? "Searching…"
+                : `No matches for “${debouncedQ.trim()}”.`}
+          </li>
+        )}
+      </ul>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-edge px-4 py-2 font-mono text-micro text-ink-faint">
-          <span className="max-sm:hidden">↑↓ move</span>
-          <span className="max-sm:hidden">
-            ↵ {mode === "search" ? "open" : "go"}
-          </span>
-          <span>esc {mode === "search" ? "back" : "close"}</span>
-          {searching && (
-            <>
-              <span className="ml-auto tabular-nums">
-                {settling || results.isFetching
-                  ? "searching…"
-                  : results.error
-                    ? null
-                    : `${items.length < results.count ? items.length + " of " : ""}${plural(results.count, "match", "matches")}`}
-              </span>
-              <Link
-                className="trace-link"
-                to="/find"
-                search={findFilters}
-                onClick={close}
-                title="Open Find (⌘/Ctrl + Enter)"
-              >
-                View all results
-              </Link>
-            </>
-          )}
-        </div>
+      <div className="flex flex-wrap items-center gap-3 border-t border-edge px-4 py-2 font-mono text-micro text-ink-faint">
+        <span className="max-sm:hidden">↑↓ move</span>
+        <span className="max-sm:hidden">
+          ↵ {mode === "search" ? "open" : "go"}
+        </span>
+        <span>esc {mode === "search" ? "back" : "close"}</span>
+        {searching && (
+          <>
+            <span className="ml-auto tabular-nums">
+              {settling || results.isFetching
+                ? "searching…"
+                : results.error
+                  ? null
+                  : `${items.length < results.count ? items.length + " of " : ""}${plural(results.count, "match", "matches")}`}
+            </span>
+            <Link
+              className="trace-link"
+              to="/find"
+              search={findFilters}
+              onClick={close}
+              title="Open Find (⌘/Ctrl + Enter)"
+            >
+              View all results
+            </Link>
+          </>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }
 

@@ -2,7 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { ToolCallRow } from "../../api";
 import { localClock } from "../../time";
-import { EmptyNote, TimeAxis, kindLabel, toolColor } from "../../ui";
+import {
+  EmptyNote,
+  TimeAxis,
+  inTypingContext,
+  kindLabel,
+  toolColor,
+} from "../../ui";
 import { JumpButton, ToolExpansion } from "./ToolExpansion";
 
 // Some adapters omit timestamps. Use call order so a
@@ -151,9 +157,7 @@ export function Trace({
         e.ctrlKey ||
         e.altKey ||
         !(e.target instanceof HTMLElement) ||
-        e.target.closest(
-          "dialog,input,textarea,select,[contenteditable=true],[role=dialog]",
-        )
+        inTypingContext(e)
       )
         return;
       switch (e.key) {
