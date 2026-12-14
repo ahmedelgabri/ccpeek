@@ -1,6 +1,93 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
-test("archive initialization shows the shell before loading data pages", async ({
+async function holdRequest(page: Page, pattern: string) {
+  let resume: () => void;
+  const wait = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route(pattern, async (route) => {
+    await wait;
+    await route.continue();
+  });
+  return () => resume();
+}
+
+test("Overview starts all dashboard reads before the app bundle runs and reuses them", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector("h1")) return;
+      observer.disconnect();
+      document.documentElement.dataset.firstOverview =
+        document.body.textContent?.includes("Loading") ? "partial" : "ready";
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  const expected = ["/api/v1/sessions", "/api/v1/stats", "/api/v1/usage"];
+  const reads: string[] = [];
+  page.on("response", (response) => {
+    const { pathname } = new URL(response.url());
+    if (response.ok() && expected.includes(pathname)) reads.push(pathname);
+  });
+  const resume = await holdRequest(page, "**/assets/index-*.js");
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    await expect.poll(() => reads).toEqual(expect.arrayContaining(expected));
+  } finally {
+    resume();
+  }
+  await expect(
+    page.getByText("Tool calls by kind", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("profile-login-performance", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Workspaces by cost", { exact: true }),
+  ).toBeVisible();
+  expect(reads).toHaveLength(expected.length);
+  expect(await page.locator("html").getAttribute("data-first-overview")).toBe(
+    "ready",
+  );
+});
+
+for (const [path, heading, endpoint] of [
+  ["/sessions", "Projects", "health"],
+  ["/", "Overview", "stats"],
+]) {
+  test(`${heading} shows sessions before ${endpoint} responds`, async ({
+    page,
+  }) => {
+    const resume = await holdRequest(page, `**/api/v1/${endpoint}`);
+    try {
+      await page.goto(path);
+      await expect(
+        page.getByRole("heading", { name: heading, exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText("profile-login-performance", { exact: true }),
+      ).toBeVisible();
+    } finally {
+      resume();
+    }
+  });
+}
+
+test("the palette opens while Overview is still fetching statistics", async ({
+  page,
+}) => {
+  const resume = await holdRequest(page, "**/api/v1/stats");
+  try {
+    await page.goto("/");
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.getByRole("dialog", { name: /palette/i })).toBeVisible();
+  } finally {
+    resume();
+  }
+});
+
+test("confirmed archive initialization pauses page queries until the archive opens", async ({
   page,
 }) => {
   let initializing = true;
@@ -26,14 +113,22 @@ test("archive initialization shows the shell before loading data pages", async (
   await expect(
     page.getByText("Opening your archive.", { exact: false }),
   ).toBeVisible();
+  // Initial reads can race health. Once initialization is confirmed, even
+  // navigating to another page must not start more data requests.
+  const before = dataRequests;
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Commands", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/commands$/);
   await expect.poll(() => healthRequests).toBeGreaterThanOrEqual(2);
-  expect(dataRequests).toBe(0);
+  expect(dataRequests).toBe(before);
 
   initializing = false;
   await expect(
-    page.getByRole("heading", { name: "Sessions", exact: true }),
+    page.getByRole("heading", { name: "Commands", exact: true }),
   ).toBeVisible();
-  await expect.poll(() => dataRequests).toBeGreaterThan(0);
+  await expect.poll(() => dataRequests).toBeGreaterThan(before);
   await expect(
     page.getByText("Opening your archive.", { exact: false }),
   ).not.toBeVisible();
@@ -71,7 +166,7 @@ for (const failure of ["network", "http"] as const) {
     const beforeRecovery = attempts;
     available = true;
     await expect(
-      page.getByRole("heading", { name: "Sessions", exact: true }),
+      page.getByRole("heading", { name: "Projects", exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("alert")).not.toBeVisible();
     expect(attempts).toBeGreaterThan(beforeRecovery);
@@ -112,13 +207,13 @@ test("unfinished archive runs warn and recover without local indexing or SSE", a
   await expect(warning).toBeVisible();
   await expect(warning).toContainText("ccpeek ingest");
   await expect(
-    page.getByRole("heading", { name: "Sessions", exact: true }),
+    page.getByRole("heading", { name: "Projects", exact: true }),
   ).toBeVisible();
   await expect.poll(() => healthRequests).toBeGreaterThanOrEqual(2);
   status = "ok";
   await expect(warning).not.toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Sessions", exact: true }),
+    page.getByRole("heading", { name: "Projects", exact: true }),
   ).toBeVisible();
   expect(navigations).toBe(1);
 });

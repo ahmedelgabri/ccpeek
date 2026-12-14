@@ -1,6 +1,7 @@
 import { ActivityStrip } from "../ui";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import {
   api,
   clipPath,
@@ -11,30 +12,38 @@ import {
   shortPath,
   totalTokens,
   type DayActivity,
+  type ActivityWeek,
 } from "../api";
 import { fmtWhen, fullWhen, todayUTC, utcDay } from "../time";
 import { ErrorPanel } from "../ErrorState";
 import {
   AgentChip,
   AgentDot,
+  ChartPanel,
+  heatRamp,
+  HeatLegend,
   Code,
   EmptyNote,
   KindBars,
-  Loading,
   Money,
   PageHeader,
   Panel,
-  SkeletonRows,
-  SkeletonTiles,
   Sparkline,
+  Segmented,
+  useChartWidth,
+  useSetFilter,
   StatTile,
   useTooltip,
 } from "../ui";
 
-// Overview is the instrument panel: headline counters, the activity
-// heatmap, and the relation facets (agents, workspaces, latest sessions,
-// latest file edits) — every figure links into its detail view.
 export function OverviewPage() {
+  const { week, year } = useSearch({ from: "/" });
+  const setFilter = useSetFilter("/");
+  const hourly = useQuery({
+    queryKey: ["stats", "hourly", week],
+    enabled: !!week,
+    queryFn: () => api.hourly(week === "latest" ? "" : (week ?? "")),
+  });
   const stats = useQuery({
     queryKey: ["stats"],
     queryFn: api.stats,
@@ -55,47 +64,60 @@ export function OverviewPage() {
     queryKey: ["usage", "project"],
     queryFn: () => api.usage({ group: "project", limit: "9" }),
   });
+
+  // Give the three preloaded responses a chance to paint together, but
+  // never delay navigation or keyboard shortcuts while the archive opens.
+  const loading = stats.isLoading || recent.isLoading || byProject.isLoading;
+  const [showPartial, setShowPartial] = useState(false);
+  useEffect(() => {
+    if (!loading) return undefined;
+    const timer = window.setTimeout(() => setShowPartial(true), 100);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
+  if (!week && loading && !showPartial) return null;
   const st = stats.data;
-  if (stats.isLoading)
-    return (
-      <Loading label="Loading overview…">
-        <SkeletonTiles />
-        <SkeletonRows rows={8} />
-      </Loading>
-    );
-  // Nothing to show is either a failure or an empty archive, and the page
-  // used to call it the second one either way — so a transient 500 during
-  // a heavy ingest pass told the user their entire history was gone, and
-  // gave them nothing to act on. (A failed REFETCH keeps the figures it
-  // already has on screen; there is nothing to warn about while the
-  // numbers are still there.)
-  if (!st)
-    return stats.error ? (
-      <ErrorPanel error={stats.error} scope="the overview" />
-    ) : (
-      <EmptyNote>No data indexed yet.</EmptyNote>
-    );
+  // Archive-wide counts can take longer than either list. Keep the
+  // independent panels usable while the totals load or if they fail.
+  if (st?.sessions === 0 && !recent.data?.length) return <FirstRun />;
 
-  // Nothing indexed at all is a first run, not an empty dashboard. Six
-  // zero counters and an empty grid told the user nothing about WHY, and
-  // gave them nowhere to go — which is exactly the moment agent-root
-  // detection has failed and they need to know it.
-  if (st.sessions === 0) return <FirstRun />;
-
-  const last30 = lastDays(st.activity ?? [], 30);
+  const rows = week ? hourly.data?.recent : recent.data;
+  const changeWeek = (value: string) => setFilter({ week: value });
+  const days = st?.activity ?? [];
+  const years = [...new Set(days.map((d) => d.day.slice(0, 4)))];
+  const selected = year && years.includes(year) ? year : years.at(-1);
+  const position = selected ? years.indexOf(selected) : -1;
+  const last30 = lastDays(days, 30);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Overview"
         lede={
-          <span className="font-mono text-meta text-ink-faint">
-            all time · {plural(st.sessions, "session")} across{" "}
-            {plural((st.agents ?? []).length, "agent")}
-          </span>
+          week ? (
+            "Hourly activity · UTC"
+          ) : st ? (
+            <span className="font-mono text-meta text-ink-faint">
+              {days.length > 0 && `${days[0].day} – ${days.at(-1)?.day} UTC`}
+            </span>
+          ) : (
+            stats.isLoading && (
+              <span role="status" className="trace-meta">
+                Loading archive totals…
+              </span>
+            )
+          )
         }
       >
         <div className="ml-auto flex flex-wrap items-center gap-4">
+          <Segmented
+            label="Overview period"
+            value={week ? "week" : "all"}
+            options={[
+              { value: "all", label: "Overall" },
+              { value: "week", label: "By hour" },
+            ]}
+            onChange={(v) => changeWeek(v === "week" ? "latest" : "")}
+          />
           <Link className="trace-link" to="/sessions">
             Browse projects
           </Link>
@@ -104,66 +126,138 @@ export function OverviewPage() {
           </Link>
         </div>
       </PageHeader>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <StatTile
-          label="Sessions"
-          value={fmtCount(st.sessions)}
-          to="/sessions"
-          spark={<Sparkline values={last30.map((d) => d.sessions)} />}
-        />
-        <StatTile
-          label="Cost / month"
-          value={
-            <Money
-              usd={st.costMonthUSD}
-              incomplete={(st.costMonthUnpricedTokens ?? 0) > 0}
-              title={`$${st.costMonthUSDExact}`}
-            />
+      {week &&
+        (hourly.error ? (
+          <ErrorPanel error={hourly.error} scope="hourly activity" />
+        ) : hourly.data ? (
+          <Hourly week={hourly.data} onChange={changeWeek} />
+        ) : (
+          <p role="status">Loading hourly activity…</p>
+        ))}
+      {!week && !st && stats.error && (
+        <ErrorPanel error={stats.error} scope="archive statistics" />
+      )}
+      {!week && st && (
+        <ChartPanel
+          label="Sessions by day · UTC"
+          controls={
+            selected && (
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  className="trace-link p-1 disabled:opacity-30"
+                  aria-label="Previous year"
+                  disabled={position <= 0}
+                  onClick={() => setFilter({ year: years[position - 1] })}
+                >
+                  ←
+                </button>
+                <select
+                  aria-label="Activity year"
+                  className="rounded-control bg-surface-2 px-2 py-1 font-mono text-sm"
+                  value={selected}
+                  onChange={(e) => setFilter({ year: e.target.value })}
+                >
+                  {years.map((y) => (
+                    <option key={y}>{y}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="trace-link p-1 disabled:opacity-30"
+                  aria-label="Next year"
+                  disabled={position >= years.length - 1}
+                  onClick={() => setFilter({ year: years[position + 1] })}
+                >
+                  →
+                </button>
+              </div>
+            )
           }
-          detail={`${fmtCost(st.costUSD)} all time`}
-          to="/usage"
-          spark={<Sparkline values={last30.map((d) => d.costUSD)} />}
-        />
-        <StatTile
-          label="Tokens"
-          value={fmtTokens(st.tokens)}
-          detail={`${fmtCount(st.messages)} messages`}
-          to="/usage"
-        />
-        <StatTile
-          label="Commands"
-          value={fmtCount(st.commands)}
-          detail={`${fmtCount(st.toolCalls)} tool calls`}
-          to="/commands"
-        />
-        <StatTile
-          label="Artifacts"
-          value={fmtCount(st.artifacts)}
-          to="/artifacts"
-        />
-        <StatTile
-          label="Scan findings"
-          value={fmtCount(st.scanFindings)}
-          tone={st.scanFindings > 0 ? "warn" : undefined}
-          to="/scan"
-        />
-      </div>
+          summaryLabel="All-time totals"
+          summary={
+            <>
+              <StatTile
+                label="Sessions"
+                value={fmtCount(st.sessions)}
+                to="/sessions"
+                detail={plural(st.messages, "message")}
+                spark={<Sparkline values={last30.map((d) => d.sessions)} />}
+              />
+              <StatTile
+                label="Projects"
+                value={fmtCount(st.projects)}
+                to="/sessions"
+                detail={plural(st.agents?.length ?? 0, "agent")}
+              />
+              <StatTile
+                label="Tokens"
+                value={fmtTokens(st.tokens)}
+                detail={plural(st.toolCalls, "tool call")}
+                to="/usage"
+              />
+              <StatTile
+                label="Known cost"
+                value={
+                  <Money
+                    usd={st.costUSD}
+                    incomplete={(st.unpricedTokens ?? 0) > 0}
+                    title={`$${st.costUSDExact}`}
+                  />
+                }
+                detail={`${fmtCost(st.costMonthUSD, (st.costMonthUnpricedTokens ?? 0) > 0)} this month`}
+                to="/usage"
+                spark={<Sparkline values={last30.map((d) => d.costUSD)} />}
+              />
+            </>
+          }
+          footer={
+            <>
+              <Link to="/commands" className="hover:text-accent">
+                {plural(st.commands, "command")}
+              </Link>
+              <Link to="/artifacts" className="hover:text-accent">
+                {plural(st.artifacts, "artifact")}
+              </Link>
+              <Link
+                to="/scan"
+                className={st.scanFindings ? "text-warn" : "hover:text-accent"}
+              >
+                {plural(st.scanFindings, "scan finding")}
+              </Link>
+            </>
+          }
+        >
+          {selected ? (
+            <Heatmap
+              key={selected}
+              year={Number(selected)}
+              days={days.filter((d) => d.day.startsWith(selected + "-"))}
+            />
+          ) : (
+            <EmptyNote>No dated activity.</EmptyNote>
+          )}
+        </ChartPanel>
+      )}
 
-      {/* Labelled UTC because it is: the API's activity days are UTC
-          date strings and the grid's calendar math matches them. Every
-          other time in the UI is local, so the one surface that is not
-          has to say so. */}
-      <Panel label="Activity — sessions per UTC day, last 52 weeks">
-        <Heatmap days={st.activity ?? []} />
-      </Panel>
-
-      <div className="grid gap-4 xl:grid-cols-5">
-        <Panel label="Latest sessions" className="xl:col-span-3">
-          {(recent.data ?? []).length === 0 ? (
-            <EmptyNote error={recent.error}>No sessions yet.</EmptyNote>
+      <div className={week ? "" : "grid gap-4 xl:grid-cols-5"}>
+        <Panel
+          label={
+            week
+              ? "Sessions with messages this week · full session totals"
+              : "Latest sessions"
+          }
+          className="xl:col-span-3"
+        >
+          {(week ? hourly : recent).isLoading ? (
+            <p className="trace-meta px-3 py-3">Loading sessions…</p>
+          ) : !rows?.length ? (
+            <EmptyNote error={week ? hourly.error : recent.error}>
+              {week ? "No sessions in this week." : "No sessions yet."}
+            </EmptyNote>
           ) : (
             <ul className="divide-y divide-edge">
-              {(recent.data ?? []).map((s) => (
+              {rows.map((s) => (
                 <li key={`${s.agent}/${s.id}`} className="flex items-stretch">
                   <Link
                     to="/sessions/$agent/$sessionId"
@@ -211,8 +305,11 @@ export function OverviewPage() {
                       params={{ agent: s.agent, sessionId: s.id }}
                       search={{ tab: "trace" }}
                     >
-                      <span className="hidden 2xl:block">
-                        <ActivityStrip kinds={s.recentTools} />
+                      <span className="hidden lg:block">
+                        <ActivityStrip
+                          kinds={s.recentTools}
+                          positions={s.recentToolPositions}
+                        />
                       </span>
                       ↗
                     </Link>
@@ -223,102 +320,245 @@ export function OverviewPage() {
           )}
         </Panel>
 
-        <div className="min-w-0 space-y-4 xl:col-span-2">
-          <Panel label="Agents">
-            {(st.agents ?? []).length === 0 ? (
-              <EmptyNote>No agents detected.</EmptyNote>
-            ) : (
-              <table className="w-full text-sm">
-                <tbody className="divide-y divide-edge">
-                  {(st.agents ?? []).map((a) => (
-                    <tr key={a.agent}>
-                      <td className="px-3 py-1.5">
-                        <Link
-                          to="/sessions"
-                          search={{ agent: a.agent }}
-                          className="hover:text-accent"
-                        >
-                          <AgentChip agent={a.agent} />
-                        </Link>
-                      </td>
-                      <td className="px-2 py-1.5 text-right font-mono text-xs text-ink-dim tabular-nums">
-                        {fmtCount(a.sessions)} sess
-                      </td>
-                      <td className="px-2 py-1.5 text-right font-mono text-xs text-ink-dim tabular-nums">
-                        {fmtTokens(a.tokens)} tok
-                      </td>
-                      <td className="px-3 py-1.5 text-right">
-                        <Money
-                          usd={a.costUSD}
-                          incomplete={(a.unpricedTokens ?? 0) > 0}
-                          className="text-xs"
-                          title={`$${a.costUSDExact ?? a.costUSD}`}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {!week && (
+          <div className="min-w-0 space-y-4 xl:col-span-2">
+            {st && (
+              <>
+                <Panel label="Agents">
+                  {(st.agents ?? []).length === 0 ? (
+                    <EmptyNote>No agents detected.</EmptyNote>
+                  ) : (
+                    <table className="w-full text-sm">
+                      <tbody className="divide-y divide-edge">
+                        {(st.agents ?? []).map((a) => (
+                          <tr key={a.agent}>
+                            <td className="px-3 py-1.5">
+                              <Link
+                                to="/sessions"
+                                search={{ agent: a.agent }}
+                                className="hover:text-accent"
+                              >
+                                <AgentChip agent={a.agent} />
+                              </Link>
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-mono text-xs text-ink-dim tabular-nums">
+                              {fmtCount(a.sessions)} sess
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-mono text-xs text-ink-dim tabular-nums">
+                              {fmtTokens(a.tokens)} tok
+                            </td>
+                            <td className="px-3 py-1.5 text-right">
+                              <Money
+                                usd={a.costUSD}
+                                incomplete={(a.unpricedTokens ?? 0) > 0}
+                                className="text-xs"
+                                title={`$${a.costUSDExact ?? a.costUSD}`}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Panel>
+
+                <Panel label="Tool calls by kind">
+                  <KindBars
+                    items={(st.toolKinds ?? []).map((k) => ({
+                      label: k.kind,
+                      count: k.count,
+                    }))}
+                    fmt={fmtCount}
+                  />
+                </Panel>
+              </>
             )}
-          </Panel>
+            <Panel label="Workspaces by cost">
+              <WorkspacesByCost
+                rows={byProject.data ?? []}
+                loading={byProject.isLoading}
+                error={byProject.error}
+              />
+            </Panel>
 
-          <Panel label="Tool calls by kind">
-            <KindBars
-              items={(st.toolKinds ?? []).map((k) => ({
-                label: k.kind,
-                count: k.count,
-              }))}
-              fmt={fmtCount}
-            />
-          </Panel>
-
-          <Panel label="Workspaces by cost">
-            <WorkspacesByCost
-              rows={byProject.data ?? []}
-              loading={byProject.isLoading}
-              error={byProject.error}
-            />
-          </Panel>
-
-          {/* Demoted from a full-width panel at the foot of the page: file
+            {/* Demoted from a full-width panel at the foot of the page: file
               edits read as noise without their session around them, and
               the session's own Files tab is where they have that
               context. The newest few stay here as a way in. */}
-          <Panel label="Recent file edits">
-            {(st.recentFiles ?? []).length === 0 ? (
-              <EmptyNote>No file edits recorded.</EmptyNote>
-            ) : (
-              <ul className="divide-y divide-edge">
-                {(st.recentFiles ?? []).slice(0, 8).map((f) => (
-                  <li key={`${f.agent}/${f.sessionId}/${f.path}/${f.at}`}>
-                    <Link
-                      to="/sessions/$agent/$sessionId"
-                      params={{ agent: f.agent, sessionId: f.sessionId }}
-                      search={{ tab: "files" }}
-                      className="flex min-w-0 items-baseline gap-2 px-3 py-1.5 transition-colors hover:bg-surface-2/40"
-                    >
-                      <AgentDot agent={f.agent} />
-                      {/* Left-clipped: a file path differentiates at its
+            {st && (
+              <Panel label="Recent file edits">
+                {(st.recentFiles ?? []).length === 0 ? (
+                  <EmptyNote>No file edits recorded.</EmptyNote>
+                ) : (
+                  <ul className="divide-y divide-edge">
+                    {(st.recentFiles ?? []).slice(0, 8).map((f) => (
+                      <li key={`${f.agent}/${f.sessionId}/${f.path}/${f.at}`}>
+                        <Link
+                          to="/sessions/$agent/$sessionId"
+                          params={{ agent: f.agent, sessionId: f.sessionId }}
+                          search={{ tab: "files" }}
+                          className="flex min-w-0 items-baseline gap-2 px-3 py-1.5 transition-colors hover:bg-surface-2/40"
+                        >
+                          <AgentDot agent={f.agent} />
+                          {/* Left-clipped: a file path differentiates at its
                           tail, so cutting the end would leave a column of
                           identical "internal/handle…" rows. */}
-                      <span
-                        className="min-w-0 flex-1 truncate font-mono text-xs"
-                        title={shortPath(f.path)}
-                      >
-                        {clipPath(f.path, 34)}
-                      </span>
-                      <span className="shrink-0 rounded bg-surface-2 px-1.5 font-mono text-micro text-ink-faint">
-                        {f.kind.replace("file_", "")}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+                          <span
+                            className="min-w-0 flex-1 truncate font-mono text-xs"
+                            title={shortPath(f.path)}
+                          >
+                            {clipPath(f.path, 34)}
+                          </span>
+                          <span className="shrink-0 rounded bg-surface-2 px-1.5 font-mono text-micro text-ink-faint">
+                            {f.kind.replace("file_", "")}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Panel>
             )}
-          </Panel>
-        </div>
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+const hourlyLink = (during: string) => ({ during, subagents: "show" });
+
+function Hourly({
+  week: w,
+  onChange,
+}: {
+  week: ActivityWeek;
+  onChange: (until: string) => void;
+}) {
+  const max = Math.max(1, ...w.hours.flat());
+  const day = (offset: number) =>
+    utcDay(new Date(Date.parse(w.since) + offset * 86400000));
+  const total = w.hours.flat().reduce((a, b) => a + b, 0);
+  return (
+    <ChartPanel
+      label="Messages per hour · UTC"
+      controls={
+        <>
+          {" "}
+          <span className="trace-meta">
+            {w.since} – {w.until}
+          </span>
+          <div className="ml-auto flex items-center gap-3">
+            <button
+              className="trace-link"
+              aria-label="Previous week"
+              onClick={() => onChange(day(-1))}
+            >
+              ←
+            </button>
+            <label className="trace-meta">
+              Week ending{" "}
+              <input
+                className="rounded border border-edge px-2 py-1 text-ink"
+                type="date"
+                value={w.until}
+                onChange={(e) => e.target.value && onChange(e.target.value)}
+              />
+            </label>
+            <button
+              className="trace-link"
+              aria-label="Next week"
+              onClick={() => onChange(day(13))}
+            >
+              →
+            </button>
+            <button className="trace-link" onClick={() => onChange("latest")}>
+              Latest
+            </button>
+          </div>
+        </>
+      }
+      summaryLabel="Week totals"
+      summary={
+        <>
+          {" "}
+          <StatTile label="Sessions" value={fmtCount(w.sessions)} />
+          <StatTile label="Projects" value={fmtCount(w.projects)} />
+          <StatTile label="Tokens" value={fmtTokens(w.tokens)} />
+          <StatTile
+            label="Known cost"
+            value={<Money usd={w.costUSD} incomplete={w.unpricedTokens > 0} />}
+          />
+        </>
+      }
+    >
+      <div className="overflow-auto">
+        <div
+          className="grid min-w-[32rem] gap-1"
+          style={{ gridTemplateColumns: "3.5rem repeat(24,minmax(0,1fr))" }}
+        >
+          {w.hours.map((hours, i) => {
+            const date = day(i);
+            return (
+              <div key={date} className="contents">
+                {hours.some(Boolean) ? (
+                  <Link
+                    className="trace-link"
+                    to="/sessions"
+                    title={date}
+                    search={hourlyLink(date)}
+                  >
+                    {date.slice(5)}
+                  </Link>
+                ) : (
+                  <span className="trace-meta">{date.slice(5)}</span>
+                )}
+                {hours.map((n, h) => {
+                  if (!n)
+                    return <span key={h} className="rounded-sm bg-surface-2" />;
+                  const hour = String(h).padStart(2, "0");
+                  const label = `${date} ${hour}:00 UTC: ${plural(n, "message")}`;
+                  return (
+                    <Link
+                      key={h}
+                      to="/sessions"
+                      search={hourlyLink(date + "T" + hour)}
+                      title={label}
+                      aria-label={label}
+                      className="rounded-sm hover:ring-1 hover:ring-accent"
+                      style={{
+                        backgroundColor: `color-mix(in srgb,var(--color-accent) ${25 + 75 * Math.sqrt(n / max)}%,var(--color-surface-2))`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })}
+          <span />
+          {w.hours[0].map((_, h) => (
+            <span
+              key={h}
+              className="text-center font-mono text-micro text-ink-faint"
+            >
+              {h % 4 === 0 || h === 23 ? h : ""}
+            </span>
+          ))}
+        </div>
+        <div className="trace-meta mt-3 flex flex-wrap justify-between gap-2">
+          <span>
+            {plural(total, "timestamped message")} · including subagents
+          </span>
+          <Link
+            className="trace-link"
+            to="/sessions"
+            search={hourlyLink(w.since + ".." + w.until)}
+          >
+            All matching sessions →
+          </Link>
+        </div>
+      </div>
+    </ChartPanel>
   );
 }
 
@@ -335,7 +575,9 @@ function lastDays(days: DayActivity[], n: number): DayActivity[] {
   const today = todayUTC();
   return Array.from({ length: n }, (_, i) => {
     const day = utcDay(new Date(today - (n - 1 - i) * DAY_MS));
-    return byDay.get(day) ?? { day, sessions: 0, costUSD: 0 };
+    return (
+      byDay.get(day) ?? { day, sessions: 0, updatedSessions: 0, costUSD: 0 }
+    );
   });
 }
 
@@ -436,7 +678,6 @@ function WorkspacesByCost({
 // something the grid can actually answer.
 const CELL = 13;
 const GAP = 3;
-const WEEKS = 52;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS = [
   "Jan",
@@ -452,108 +693,97 @@ const MONTHS = [
   "Nov",
   "Dec",
 ];
-const FILL = [
-  "var(--color-surface-2)",
-  "color-mix(in oklab, var(--color-accent) 25%, var(--color-surface-2))",
-  "color-mix(in oklab, var(--color-accent) 50%, var(--color-surface-2))",
-  "color-mix(in oklab, var(--color-accent) 75%, var(--color-surface-2))",
-  "var(--color-accent)",
-];
+const FILL = heatRamp("accent");
 
-function Heatmap({ days }: { days: DayActivity[] }) {
+function Heatmap({ days, year }: { days: DayActivity[]; year: number }) {
   const tooltip = useTooltip();
+  const { box, width: available } = useChartWidth();
   const byDay = new Map(days.map((d) => [d.day, d]));
 
-  // Grid anchored to the current week's Sunday, going back WEEKS weeks.
-  // All calendar math runs in UTC (see time.ts): the activity days from the
-  // API are UTC date strings, and mixing local Date arithmetic with them
-  // shifts every cell by a day in zones far from UTC.
+  const first = Date.UTC(year, 0, 1);
+  const end = Date.UTC(year + 1, 0, 1);
   const today = todayUTC();
-  const endUTC = today + (6 - new Date(today).getUTCDay()) * DAY_MS;
-  const cells: { day: string; week: number; dow: number; d?: DayActivity }[] =
-    [];
-  for (let w = 0; w < WEEKS; w++) {
-    for (let dow = 0; dow < 7; dow++) {
-      const t = endUTC - ((WEEKS - 1 - w) * 7 + (6 - dow)) * DAY_MS;
-      if (t > today) continue;
-      const day = utcDay(new Date(t));
-      cells.push({ day, week: w, dow, d: byDay.get(day) });
-    }
+  // Monday starts the first column, even when it belongs to December.
+  const offset = (new Date(first).getUTCDay() + 6) % 7;
+  const weeks = Math.ceil(((end - first) / DAY_MS + offset) / 7);
+  const weekOf = (t: number) => Math.floor(((t - first) / DAY_MS + offset) / 7);
+  const cells = [];
+  for (let t = first; t < end && t <= today; t += DAY_MS) {
+    const day = utcDay(new Date(t));
+    cells.push({
+      day,
+      week: weekOf(t),
+      dow: ((t - first) / DAY_MS + offset) % 7,
+      d: byDay.get(day),
+    });
   }
-  const max = Math.max(...days.map((d) => d.sessions), 1);
+  const max = Math.max(...days.map((d) => d.updatedSessions), 1);
   // sqrt scaling: one 40-session outlier must not flatten normal days
   // into the faintest step.
   const level = (n: number) =>
     n === 0 ? 0 : Math.min(4, Math.ceil(Math.sqrt(n / max) * 4));
 
-  // A month label sits above the first week whose Sunday starts a new
-  // month — without them a 52-column grid gives the reader no way to
-  // place any column in the year.
-  const monthLabels: { week: number; label: string }[] = [];
-  let lastMonth = -1;
-  for (let w = 0; w < WEEKS; w++) {
-    const t = endUTC - (WEEKS - 1 - w) * 7 * DAY_MS - 6 * DAY_MS;
-    const m = new Date(t).getUTCMonth();
-    if (m === lastMonth) continue;
-    lastMonth = m;
-    // A month whose first Sunday lands within three columns of the
-    // previous label is dropped: the two would overprint each other
-    // ("JulAug") rather than labelling anything.
-    const prev = monthLabels[monthLabels.length - 1];
-    if (prev && w - prev.week < 3) continue;
-    monthLabels.push({ week: w, label: MONTHS[m] });
-  }
-
-  const GUTTER = 26;
-  const HEADER = 14;
-  const width = GUTTER + WEEKS * (CELL + GAP);
-  const height = HEADER + 7 * (CELL + GAP);
-
+  const monthLabels = MONTHS.map((label, m) => ({
+    label,
+    week: weekOf(Date.UTC(year, m, 1)),
+  }));
+  const GUTTER = 30;
+  const HEADER = 17;
+  const rowHeight = HEADER + 7 * (CELL + GAP);
+  // Start the second row on the Monday of July's first week so a
+  // narrow chart keeps all twelve months and each date appears once.
+  const split = available < 640 ? monthLabels[6].week : weeks;
+  const width = GUTTER + Math.max(split, weeks - split) * (CELL + GAP);
+  const height = split === weeks ? rowHeight : rowHeight * 2 + 10;
+  const x = (week: number) =>
+    GUTTER + (week < split ? week : week - split) * (CELL + GAP);
+  const y = (week: number) => (week < split ? 0 : rowHeight + 10);
   return (
-    <div className="px-3 py-3">
-      <div className="overflow-x-auto">
+    <div>
+      <div ref={box}>
         <svg
-          width={width}
-          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          className="block w-full"
           role="group"
-          aria-label="Daily session activity, last 52 weeks"
+          aria-label={`Daily session activity, ${year}`}
         >
           {monthLabels.map((m) => (
             <text
               key={`${m.week}-${m.label}`}
-              x={GUTTER + m.week * (CELL + GAP)}
-              y={10}
+              x={x(m.week)}
+              y={y(m.week) + 11}
               className="fill-ink-faint font-mono"
-              fontSize={9}
+              fontSize={11}
             >
               {m.label}
             </text>
           ))}
-          {[
-            { dow: 1, label: "Mon" },
-            { dow: 3, label: "Wed" },
-            { dow: 5, label: "Fri" },
-          ].map((d) => (
-            <text
-              key={d.label}
-              x={0}
-              y={HEADER + d.dow * (CELL + GAP) + CELL - 2}
+          {(split === weeks ? [0] : [0, split]).map((week) => (
+            <g
+              key={week}
+              transform={`translate(0 ${y(week)})`}
               className="fill-ink-faint font-mono"
-              fontSize={9}
+              fontSize={11}
             >
-              {d.label}
-            </text>
+              {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+                (label, i) => (
+                  <text key={label} y={HEADER + i * (CELL + GAP) + CELL - 2}>
+                    {label}
+                  </text>
+                ),
+              )}
+            </g>
           ))}
           {cells.map((c) => {
-            const n = c.d?.sessions ?? 0;
+            const n = c.d?.updatedSessions ?? 0;
             const incomplete = (c.d?.unpricedTokens ?? 0) > 0;
             const label = `${c.day}: ${plural(n, "session")}${
               c.d && c.d.costUSD > 0 ? `, ${fmtCost(c.d.costUSD)}` : ""
             }${incomplete ? ", incomplete cost coverage" : ""}`;
             const rect = (
               <rect
-                x={GUTTER + c.week * (CELL + GAP)}
-                y={HEADER + c.dow * (CELL + GAP)}
+                x={x(c.week)}
+                y={y(c.week) + HEADER + c.dow * (CELL + GAP)}
                 width={CELL}
                 height={CELL}
                 rx={2}
@@ -582,14 +812,19 @@ function Heatmap({ days }: { days: DayActivity[] }) {
                 )}
               </>
             );
-            // Empty days are inert: they carry no figure worth a tab stop,
-            // and making all 364 focusable would bury the keyboard user.
-            if (n === 0) return <g key={c.day}>{rect}</g>;
+            // A day with spend but no update has no matching session link.
+            if (n === 0)
+              return (
+                <g key={c.day}>
+                  {c.d && <title>{label}</title>}
+                  {rect}
+                </g>
+              );
             return (
               <Link
                 key={c.day}
                 to="/sessions"
-                search={{ since: c.day, until: c.day }}
+                search={{ since: c.day, until: c.day, subagents: "show" }}
                 aria-label={label}
                 className="outline-offset-2"
                 {...tooltip.bind(tip)}
@@ -600,24 +835,19 @@ function Heatmap({ days }: { days: DayActivity[] }) {
           })}
         </svg>
       </div>
-      <div className="mt-2 flex items-center gap-1.5 font-mono text-micro text-ink-faint">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-micro text-ink-faint">
         <span className="mr-auto">
           {plural(
-            days.reduce((a, d) => a + d.sessions, 0),
+            days.reduce((a, d) => a + d.updatedSessions, 0),
             "session",
           )}{" "}
-          in the last year
+          last updated in {year} ·{" "}
+          {plural(
+            days.filter((d) => d.updatedSessions > 0).length,
+            "active day",
+          )}
         </span>
-        <span>less</span>
-        {FILL.map((f, i) => (
-          <span
-            key={i}
-            aria-hidden
-            className="inline-block h-2.5 w-2.5 rounded-[2px]"
-            style={{ background: f }}
-          />
-        ))}
-        <span>more</span>
+        <HeatLegend colors={FILL} />
       </div>
       {tooltip.node}
     </div>

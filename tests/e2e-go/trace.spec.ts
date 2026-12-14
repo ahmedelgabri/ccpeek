@@ -178,6 +178,23 @@ test("overview links to activity, usage separates pricing sources and comparison
   await expect(trace).toHaveAttribute("href", /22222222.*tab=trace/);
 });
 
+test("Overview opens sessions with recorded activity in the selected UTC hour", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("radio", { name: "By hour" }).click();
+  await page.getByLabel("Week ending").fill("2026-07-01");
+  const grid = page.getByRole("region", { name: "Messages per hour" });
+  await expect(grid.getByText("2026-06-25 – 2026-07-01")).toBeVisible();
+  await grid.getByRole("link", { name: /2026-07-01 10:00 UTC:/ }).click();
+  await expect(page).toHaveURL(/during=2026-07-01T10/);
+  await expect(
+    page.getByText("rate limiting work", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /Messages.*10:00 UTC/ }).click();
+  await expect(page).not.toHaveURL(/during=/);
+});
+
 test("project details link recent files and a scoped artifact library", async ({
   page,
 }) => {

@@ -657,6 +657,7 @@ export function dropEmpty(
 
 /** The routes whose search IS their filter state. */
 type FilterRoute =
+  | "/"
   | "/find"
   | "/sessions"
   | "/commands"

@@ -195,6 +195,7 @@ export interface AgentStat {
 }
 
 export interface DayActivity {
+  updatedSessions: number;
   day: string;
   sessions: number;
   costUSD: number;

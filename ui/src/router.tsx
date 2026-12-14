@@ -63,7 +63,6 @@ const InsightsPage = lazyRouteComponent(
 // v1 import and the bootstrap index are read against it, in three places.
 const FAILED = "failed";
 
-// ArchiveContent waits for the database to open before mounting data pages.
 // The startup banner shows while initialization and indexing run; the
 // UI is up immediately (serve-first startup), pages fill in live as data
 // lands (SSE notifies fire during the pass), and the banner carries the
@@ -197,9 +196,9 @@ function ArchiveContent({ children }: { children: ReactNode }) {
           </button>
         </div>
       )}
-      {!data
-        ? !isError && <div role="status">Connecting to archive…</div>
-        : !data.initializing && children}
+      {/* Health includes maintenance queries. Only a confirmed database
+          initialization prevents reads, not a pending health check or sync. */}
+      {!data?.initializing && children}
     </>
   );
 }

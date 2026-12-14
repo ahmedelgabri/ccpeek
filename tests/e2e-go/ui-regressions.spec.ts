@@ -193,7 +193,36 @@ test.describe("accessibility", () => {
     );
   });
 
-  // The heatmap was 364 mouse-only <rect>s: its figures were unreachable
+  test("Overall changes the calendar year without filtering archive totals", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const year = page.getByRole("combobox", { name: "Activity year" });
+    await expect(year).toHaveValue("2026");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const calendar = page.getByRole("group", {
+      name: "Daily session activity, 2026",
+    });
+    await expect(calendar.getByText("Dec")).toBeInViewport();
+    const totals = page.getByRole("region", { name: "All-time totals" });
+    const before = await totals.innerText();
+    await page.getByRole("button", { name: "Previous year" }).click();
+    await expect(year).toHaveValue("2025");
+    await expect(
+      page.getByRole("link", { name: /^2025-06-10:/ }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /^2026-07-/ })).toHaveCount(0);
+    expect(await totals.innerText()).toBe(before);
+    await page.reload();
+    await expect(year).toHaveValue("2025");
+    await page.getByRole("button", { name: "Next year" }).click();
+    await expect(year).toHaveValue("2026");
+    await expect(
+      page.getByRole("button", { name: "Next year" }),
+    ).toBeDisabled();
+  });
+
+  // The heatmap once had mouse-only cells: its figures were unreachable
   // by keyboard and invisible to a screen reader. Active days are links to
   // that day's sessions, which is both the fix and the obvious gesture.
   test("active heatmap days are links to that day", async ({ page }) => {
