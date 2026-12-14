@@ -11,6 +11,7 @@ import {
   StackedTimeline,
   type TimelinePoint,
   type TimelineSeries,
+  type TimelineSelection,
 } from "./StackedTimeline";
 import { cssColor } from "./theme";
 
@@ -39,7 +40,11 @@ const fmtRequests = (v: number) => `${fmtCount(v)} requests`;
 // model requests per day, stacked by the effort or thinking level they ran
 // at, with the same zoom, range-select, and CSV export. The By level
 // table beside it is the accessible view.
-export function EffortTimeline(f: InsightFilters) {
+export function EffortTimeline({
+  range,
+  onRange,
+  ...f
+}: InsightFilters & TimelineSelection) {
   const { data, isLoading, error } = useQuery({
     queryKey: ["effort", "day", f],
     queryFn: () => api.effort({ ...f, group: "day" }),
@@ -62,7 +67,11 @@ export function EffortTimeline(f: InsightFilters) {
   }, [data]);
   return (
     <StackedTimeline
+      key={JSON.stringify([f.since, f.until, f.agent])}
+      range={range}
+      onRange={onRange}
       label="Requests per day by level"
+      unit="Requests per day"
       series={series}
       loading={isLoading}
       error={error}

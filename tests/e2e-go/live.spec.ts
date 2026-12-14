@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { selectRecentDays } from "./timeline";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   appendFileSync,
@@ -464,4 +465,37 @@ test("each file read expands in place with its own recorded result", async ({
     await first.click();
     await expect(result).toBeHidden();
     await expect(second).toHaveAttribute("aria-expanded", "true");
+  }));
+
+test("a live usage refresh keeps the chart filter and includes new activity inside it", async ({
+  page,
+}) =>
+  withArchive(async (origin, sessionFile) => {
+    await page.goto(`${origin}/usage`);
+    await selectRecentDays(page);
+    const table = page.locator("table tbody").first();
+    await expect(table).toContainText("2026-07-05");
+    await expect(table).not.toContainText("2025-07-06");
+    const range = await page.getByRole("status").innerText();
+    appendFileSync(
+      sessionFile,
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-07-03T09:18:00Z",
+        uuid: "live-usage",
+        sessionId: SESSION,
+        message: {
+          id: "live-request",
+          role: "assistant",
+          model: "claude-sonnet-5",
+          content: [{ type: "text", text: "A new reply" }],
+          usage: { input_tokens: 200, output_tokens: 30 },
+        },
+      }) + "\n",
+    );
+    await expect(table).toContainText("2026-07-03", { timeout: 30000 });
+    await expect(page.getByRole("status")).toHaveText(range);
+    await expect(table).not.toContainText("2025-07-06");
+    await page.getByRole("button", { name: "Reset chart zoom" }).click();
+    await expect(table).toContainText("2025-07-06");
   }));

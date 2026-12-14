@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
+import { selectRecentDays } from "./timeline";
 import { fmtTokens, fmtCount } from "../../ui/src/api";
 
 test("large totals use millions, billions and trillions without rounding to 1000M", () => {
@@ -128,21 +129,44 @@ test.describe("cost provenance", () => {
       page,
     }) => {
       await page.goto(url);
-      const chart = page.getByRole("img", { name: /drag across the plot/ });
-      await expect(chart).toBeVisible();
       const reset = page.getByRole("button", { name: "Reset chart zoom" });
       await expect(reset).toHaveCount(0);
 
-      const box = await chart.boundingBox();
-      expect(box).not.toBeNull();
-      if (!box) return;
-      const y = box.y + box.height / 2;
-      await page.mouse.move(box.x + 90, y);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width - 90, y, { steps: 5 });
-      await page.mouse.up();
+      const table = page.locator("table tbody").first();
+      await expect(table).toBeVisible();
+      const original = await table.innerText();
+      const box = await selectRecentDays(page);
+      await expect(table).toBeVisible();
+      await expect(table).not.toHaveText(original, { useInnerText: true });
+      if (name === "usage") {
+        await expect(table).toContainText("2026-07-05");
+        await expect(table).not.toContainText("2025-07-06");
+        await expect(
+          page.getByRole("region", { name: "Cost sources" }),
+        ).not.toContainText("unpriced");
+        const [download] = await Promise.all([
+          page.waitForEvent("download"),
+          page.getByRole("button", { name: "export CSV" }).click(),
+        ]);
+        const csv = await readFile(await download.path(), "utf8");
+        expect(csv).toContain("2026-07-05");
+        expect(csv).not.toContain("2025-07-06");
+        await expect(page.getByRole("status")).toContainText("2026-07-05 UTC");
+      } else {
+        await expect(table).toContainText("codex");
+        await expect(table).not.toContainText("cursor");
+      }
+      // Redrawing the chart must not reset the UTC window or its table.
+      const filtered = await table.innerText();
+      const range = await page.getByRole("status").innerText();
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.getByRole("status")).toHaveText(range);
+      await expect(table).toHaveText(filtered, { useInnerText: true });
 
-      await expect(reset).toBeVisible();
+      // The canvas must also stay zoomed: the same drag now narrows it further.
+      await selectRecentDays(page);
+      await expect(page.getByRole("status")).not.toHaveText(range);
+      await expect(table).toHaveText(filtered, { useInnerText: true });
       const resetBox = await reset.boundingBox();
       expect(resetBox).not.toBeNull();
       if (resetBox) {
@@ -151,6 +175,7 @@ test.describe("cost provenance", () => {
       }
       await reset.click();
       await expect(reset).toHaveCount(0);
+      await expect(table).toHaveText(original, { useInnerText: true });
     });
   }
 
@@ -159,6 +184,26 @@ test.describe("cost provenance", () => {
     await expect(
       page.getByRole("radiogroup", { name: "Cost provenance" }),
     ).toHaveCount(0);
+  });
+
+  test("Usage uses the same agent colors in the daily legend and table", async ({
+    page,
+  }) => {
+    await page.goto("/usage?group=agent&since=2026-07-01");
+    const legend = page.getByRole("group", { name: "Daily cost by agent" });
+    const key = legend.getByRole("button", { name: "antigravity" });
+    await expect(key).toBeVisible();
+    const row = page.getByRole("link", { name: "antigravity", exact: true });
+    await expect(row).toHaveCSS(
+      "color",
+      await key.evaluate((el) => getComputedStyle(el).color),
+    );
+    await expect(legend).toContainText("Daily cost · USD");
+    await key.click();
+    await expect(key).toHaveAttribute("aria-pressed", "false");
+    await expect(row).toBeVisible();
+    await key.click();
+    await expect(key).toHaveAttribute("aria-pressed", "true");
   });
 
   test("timeline CSV names incomplete-cost columns explicitly", async ({

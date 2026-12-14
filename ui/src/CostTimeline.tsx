@@ -1,26 +1,16 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtCostDecimal, fmtCostExact } from "./api";
+import { AGENT_COLOR, api, fmtCost, fmtCostDecimal, fmtCostExact } from "./api";
 import {
   StackedTimeline,
   type TimelinePoint,
   type TimelineSeries,
+  type TimelineSelection,
 } from "./StackedTimeline";
 import { cssColor } from "./theme";
 
-// Known agents keep their validated permanent colors; newly indexed
-// adapters receive the neutral ink color instead of disappearing from a
-// hardcoded roster.
-const AGENT_COLOR_TOKEN: Record<string, string> = {
-  "claude-code": "--color-agent-claude",
-  pi: "--color-agent-pi",
-  codex: "--color-agent-codex",
-  opencode: "--color-agent-opencode",
-  cursor: "--color-agent-cursor",
-};
-
-function agentColor(agent: string): string {
-  return cssColor(AGENT_COLOR_TOKEN[agent] ?? "--color-ink-faint");
+function agentColor(agent: string) {
+  return cssColor(AGENT_COLOR[agent] ?? "--color-ink-faint");
 }
 
 interface TimelineFilters {
@@ -47,14 +37,10 @@ async function fetchDailyCostByAgent(
       });
       const byDay = new Map<string, TimelinePoint>();
       for (const r of rows ?? []) {
-        // An entirely unpriceable day is still usage. Keep it on the time
-        // axis and render a warning-height marker rather than deleting it.
-        if (r.costUSD > 0 || r.hasUnpriced) {
-          byDay.set(r.group, {
-            value: r.costUSD,
-            incomplete: Boolean(r.hasUnpriced),
-          });
-        }
+        byDay.set(r.group, {
+          value: r.costUSD,
+          incomplete: Boolean(r.hasUnpriced),
+        });
       }
       return { name: agent, byDay };
     }),
@@ -67,7 +53,13 @@ const fmtAxisDollars = (v: number) => `$${v}`;
 // CostTimeline is the cost explorer's one persistent graph: daily spend
 // stacked by agent, following the page's date/agent/model filters. The
 // rollup table below it stays the accessible/table view of the same data.
-export function CostTimeline({ since, until, agent, model }: TimelineFilters) {
+export function CostTimeline({
+  since,
+  until,
+  agent,
+  model,
+  ...selection
+}: TimelineFilters & TimelineSelection) {
   const { data, isLoading, error } = useQuery({
     queryKey: ["usage", "daily-by-agent", since, until, agent, model],
     queryFn: () => fetchDailyCostByAgent({ since, until, agent, model }),
@@ -76,7 +68,11 @@ export function CostTimeline({ since, until, agent, model }: TimelineFilters) {
   const series = useMemo(() => data ?? [], [data]);
   return (
     <StackedTimeline
+      key={JSON.stringify([since, until, agent, model])}
+      {...selection}
       label="Daily cost by agent"
+      unit="Daily cost · USD"
+      peakFormat={fmtCost}
       series={series}
       loading={isLoading}
       error={error}

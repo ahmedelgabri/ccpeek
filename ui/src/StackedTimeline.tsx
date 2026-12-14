@@ -12,17 +12,16 @@ import { BarChart } from "echarts/charts";
 import {
   DataZoomComponent,
   GridComponent,
-  LegendComponent,
   TooltipComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { cssColor, useResolvedTheme } from "./theme";
 import { EmptyNote, Panel } from "./ui";
+import { utcDay } from "./time";
 
 echarts.use([
   BarChart,
   GridComponent,
-  LegendComponent,
   TooltipComponent,
   DataZoomComponent,
   CanvasRenderer,
@@ -55,11 +54,16 @@ export type TimelineSeries = {
   name: string;
   byDay: Map<string, TimelinePoint>;
 };
+export type TimelineRange = { since: string; until: string };
+export type TimelineSelection = {
+  range: TimelineRange | null;
+  onRange: (range: TimelineRange | null) => void;
+};
 type DragSelection = { startX: number; currentX: number };
 
 // Shared by ECharts and the pointer-selection overlay so a drag is accepted
 // only over the actual plot, never over its axes or the zoom slider.
-const CHART_GRID = { left: 60, right: 16, top: 36, bottom: 52 } as const;
+const CHART_GRID = { left: 60, right: 16, top: 26, bottom: 48 } as const;
 const MIN_DRAG_PX = 4;
 
 function dayMs(day: string): number {
@@ -74,40 +78,49 @@ function allDays(series: TimelineSeries[]): string[] {
 
 interface OptionInputs {
   series: TimelineSeries[];
+  days: string[];
   pal: ChromePalette;
-  colorOf: (name: string) => string;
+  colors: Map<string, string>;
+  peakFormat: (v: number) => string;
   valueFormat: (v: number) => string;
   axisFormat: (v: number) => string;
 }
 
 function buildOption({
   series,
+  days,
   pal,
-  colorOf,
+  colors,
+  peakFormat,
   valueFormat,
   axisFormat,
 }: OptionInputs) {
-  const days = allDays(series);
-
   // A little air at both ends so the first and last day's bar is drawn
   // whole rather than half-clipped by the grid edge — on a time axis the
   // extreme values land exactly ON the boundary.
-  const stamps = days.map(dayMs);
-  const lo = Math.min(...stamps);
-  const hi = Math.max(...stamps);
+  const lo = dayMs(days[0]);
+  const hi = dayMs(days[days.length - 1]);
   const pad = Math.max((hi - lo) * 0.02, 12 * 60 * 60 * 1000);
+  let peak = 0;
+  let peakDay = "";
+  let peakSeries = "";
+  for (const day of days) {
+    let total = 0;
+    for (const s of series) {
+      total += s.byDay.get(day)?.value ?? 0;
+      if (total > peak) {
+        peak = total;
+        peakDay = day;
+        peakSeries = s.name;
+      }
+    }
+  }
 
   return {
     backgroundColor: "transparent",
+    useUTC: true,
+    textStyle: { fontFamily: "ui-monospace, Menlo, monospace" },
     grid: CHART_GRID,
-    legend: {
-      top: 0,
-      left: 0,
-      icon: "roundRect",
-      itemWidth: 10,
-      itemHeight: 10,
-      textStyle: { color: pal.inkDim, fontSize: 12 },
-    },
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "shadow" },
@@ -128,10 +141,18 @@ function buildOption({
       max: hi + pad,
       axisLine: { lineStyle: { color: pal.edge } },
       axisTick: { show: false },
-      axisLabel: { color: pal.inkDim, fontSize: 11, hideOverlap: true },
+      minInterval: 86_400_000,
+      splitNumber: hi - lo < 14 * 86_400_000 ? 14 : 6,
+      axisLabel: {
+        color: pal.inkDim,
+        fontSize: 11,
+        hideOverlap: true,
+        formatter: hi - lo < 31 * 86_400_000 ? "{dd}" : undefined,
+      },
     },
     yAxis: {
       type: "value",
+      splitNumber: 2,
       axisLabel: { color: pal.inkDim, fontSize: 11, formatter: axisFormat },
       splitLine: { lineStyle: { color: pal.edge } },
     },
@@ -141,12 +162,14 @@ function buildOption({
       { type: "inside", moveOnMouseMove: false },
       {
         type: "slider",
-        height: 18,
-        bottom: 8,
+        height: 12,
+        bottom: 10,
+        moveHandleStyle: { color: pal.edge },
+        moveHandleSize: 3,
         borderColor: pal.edge,
         backgroundColor: pal.surface,
         fillerColor: withAlpha(pal.accent, 0.15),
-        handleStyle: { color: pal.inkDim },
+        handleStyle: { color: pal.accent, borderColor: pal.accent },
         // The data shadow drew a filled silhouette of the series inside
         // the slider; at a handful of points it read as a stray triangle
         // rather than a preview of anything.
@@ -161,27 +184,36 @@ function buildOption({
       data: days.map((d) => {
         const point = s.byDay.get(d);
         return {
-          // null means this series had no row that day. A numeric zero is
-          // reserved for incomplete values that need the warning-height
-          // marker; barMinHeight must never turn absence into a phantom bar.
-          value: [dayMs(d), point ? point.value : null],
+          // A priced zero must not acquire the minimum height used for warnings.
+          value: [dayMs(d), point?.value || (point?.incomplete ? 0 : null)],
+          label:
+            d === peakDay && peakSeries === s.name
+              ? {
+                  show: true,
+                  position: "top",
+                  color: pal.ink,
+                  formatter: peakFormat(peak),
+                  fontSize: 12,
+                }
+              : undefined,
           itemStyle:
             point?.incomplete && !(point.value > 0)
               ? { color: pal.warn, borderColor: pal.surface, borderWidth: 1 }
               : undefined,
         };
       }),
-      color: colorOf(s.name),
+      color: colors.get(s.name),
       // 1px surface gap between stacked segments so adjacency never
       // rides on hue alone.
-      itemStyle: { borderColor: pal.surface, borderWidth: 1 },
-      barMaxWidth: 28,
+      itemStyle: { borderColor: pal.surface, borderWidth: 0.5 },
+      barCategoryGap: "32%",
+      barMaxWidth: 44,
       // Gives zero-value incomplete days a visible warning marker without
       // inventing a value.
       barMinHeight: 3,
       // Over a year-wide axis a single day is a sliver; this keeps it on
       // screen without inflating it into a claim about its duration.
-      barMinWidth: 3,
+      barMinWidth: 1,
       emphasis: { focus: "series" },
     })),
   };
@@ -201,8 +233,8 @@ function downloadCSV(
   filename: string,
   csvValue: (v: number) => string,
   incompleteColumns: boolean,
+  days: string[],
 ) {
-  const days = allDays(series);
   const header = [
     "day",
     ...series.flatMap((s) =>
@@ -240,7 +272,7 @@ function downloadCSV(
 // and remount (filter changes swap queries and views). The instance is
 // re-created whenever it is bound to a stale DOM node — reusing one
 // across remounts renders into a detached element, i.e. a blank chart —
-// and options apply with notMerge so removed series actually disappear.
+// and only series are replaced so live updates keep the user's zoom.
 function useEChart(
   el: RefObject<HTMLDivElement | null>,
   option: Parameters<echarts.ECharts["setOption"]>[0] | null,
@@ -259,7 +291,7 @@ function useEChart(
       return undefined;
     }
     chart.current ??= echarts.init(el.current);
-    chart.current.setOption(option, true);
+    chart.current.setOption(option, { replaceMerge: ["series"] });
     // The container's height follows the data (bar count); without an
     // explicit resize the canvas keeps its old dimensions and paints
     // outside the panel.
@@ -274,7 +306,9 @@ function useEChart(
     };
     window.addEventListener("resize", onResize);
     const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
     ro?.observe(el.current);
     return () => {
       window.removeEventListener("resize", onResize);
@@ -295,9 +329,10 @@ function useEChart(
   return chart;
 }
 
-interface StackedTimelineProps {
-  /** Panel title. */
+interface StackedTimelineProps extends TimelineSelection {
   label: string;
+  unit: string;
+  peakFormat?: (value: number) => string;
   series: TimelineSeries[];
   loading: boolean;
   error?: unknown;
@@ -326,6 +361,8 @@ interface StackedTimelineProps {
 // fetch and shape the data; the chart behaves the same everywhere.
 export function StackedTimeline({
   label,
+  unit,
+  peakFormat,
   series,
   loading,
   error,
@@ -336,13 +373,30 @@ export function StackedTimeline({
   axisFormat,
   csv,
   incompleteNote,
+  range,
+  onRange,
 }: StackedTimelineProps) {
+  const days = useMemo(() => allDays(series), [series]);
+  const selectedDays = range
+    ? days.filter((day) => day >= range.since && day <= range.until)
+    : days;
   const hasIncomplete = series.some((s) =>
-    Array.from(s.byDay.values()).some((v) => v.incomplete),
+    selectedDays.some((day) => s.byDay.get(day)?.incomplete),
   );
 
   const el = useRef<HTMLDivElement>(null);
   const theme = useResolvedTheme();
+  const [hidden, setHidden] = useState<string[]>([]);
+  const colors = useMemo(
+    () => new Map(series.map((s) => [s.name, colorOf(s.name)])),
+    // The resolved canvas colors depend on the active theme.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [series, colorOf, theme],
+  );
+  const visible = useMemo(
+    () => series.filter((s) => !hidden.includes(s.name)),
+    [series, hidden],
+  );
   // Memoized on the same inputs useEChart applies it for: the palette
   // resolves CSS variables through forced style recalculations, so
   // rebuilding it on every parent render (a table hover) was expensive.
@@ -350,46 +404,59 @@ export function StackedTimeline({
     () =>
       series.length > 0
         ? buildOption({
-            series,
+            series: visible,
+            days,
             pal: chromePalette(),
-            colorOf,
+            colors,
+            peakFormat: peakFormat ?? axisFormat,
             valueFormat,
             axisFormat,
           })
         : null,
-    // colorOf and the formatters are expected to be stable module-level
-    // functions; series and theme are what actually change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [series, theme],
+    [series.length, visible, days, colors, peakFormat, valueFormat, axisFormat],
   );
-  const chart = useEChart(el, option, [series, theme]);
+  const chart = useEChart(el, option, [option]);
   const [drag, setDrag] = useState<DragSelection | null>(null);
-  const [zoomed, setZoomed] = useState(false);
+  // The parent keys the chart by its outer filters, not by live data.
+  useEffect(() => onRange(null), [onRange]);
 
-  // Keep the contextual reset action in sync with direct selection, wheel,
-  // and slider zoom. setOption replaces the old dataZoom state whenever the
-  // filters or underlying series change, so sync immediately as well as on
-  // ECharts' datazoom event.
+  const lo = dayMs(days[0]);
+  const hi = dayMs(days[days.length - 1]);
   useEffect(() => {
     const instance = chart.current;
-    if (!instance) return undefined;
+    if (!instance || !Number.isFinite(lo)) return undefined;
+    let timer: number | undefined;
     const syncZoom = () => {
+      window.clearTimeout(timer);
       const raw = instance.getOption().dataZoom;
-      const zooms = Array.isArray(raw) ? raw : raw ? [raw] : [];
-      setZoomed(
-        zooms.some(
-          (zoom) =>
-            (typeof zoom.start === "number" && zoom.start > 0.001) ||
-            (typeof zoom.end === "number" && zoom.end < 99.999),
-        ),
+      const zoom = Array.isArray(raw) ? raw[0] : raw;
+      if (!zoom || (zoom.start <= 0.001 && zoom.end >= 99.999)) {
+        onRange(null);
+        return;
+      }
+      const { startValue, endValue } = zoom;
+      if (typeof startValue !== "number" || typeof endValue !== "number")
+        return;
+      // The API accepts inclusive days. Only include midnight samples inside
+      // the selected interval, and coalesce wheel and slider events.
+      const day = 86_400_000;
+      // The time axis is padded so the outer bars aren't clipped. Never
+      // widen the query to include dates in that padding.
+      const since = utcDay(
+        new Date(Math.max(lo, Math.ceil(startValue / day) * day)),
+      );
+      const until = utcDay(new Date(Math.max(lo, Math.min(endValue, hi))));
+      timer = window.setTimeout(
+        () => onRange({ since: since > until ? until : since, until }),
+        120,
       );
     };
     instance.on("datazoom", syncZoom);
-    syncZoom();
     return () => {
+      window.clearTimeout(timer);
       instance.off("datazoom", syncZoom);
     };
-  }, [chart, series, theme]);
+  }, [chart, lo, hi, onRange]);
 
   const pointInPlot = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -443,38 +510,43 @@ export function StackedTimeline({
     chart.current?.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
 
   return (
-    <Panel
-      label={label}
-      className="mb-4"
-      action={
-        series.length > 0 && (
-          <span className="flex items-center gap-3">
-            {hasIncomplete && incompleteNote}
-            <button
-              type="button"
-              onClick={() =>
-                downloadCSV(
-                  series,
-                  csv.filename,
-                  csv.value,
-                  Boolean(csv.incompleteColumns),
-                )
-              }
-              className="font-mono text-meta text-ink-faint hover:text-ink"
-            >
-              export CSV
-            </button>
-          </span>
-        )
-      }
-    >
+    <Panel className="mb-4 in-[.instrument]:mb-0">
+      {series.length > 0 && (
+        <div
+          role="group"
+          aria-label={label}
+          className="trace-meta flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-3"
+        >
+          {series.map((s) => {
+            const shown = !hidden.includes(s.name);
+            return (
+              <button
+                key={s.name}
+                aria-pressed={shown}
+                style={{ color: colors.get(s.name) }}
+                className="series-key aria-[pressed=false]:opacity-50 aria-[pressed=false]:line-through"
+                onClick={() =>
+                  setHidden(
+                    shown
+                      ? [...hidden, s.name]
+                      : hidden.filter((n) => n !== s.name),
+                  )
+                }
+              >
+                {s.name}
+              </button>
+            );
+          })}
+          <span className="ml-auto">{unit}</span>
+        </div>
+      )}
       {/* The container always mounts: unmounting it on an empty result
           made the whole page jump by the chart's height every time a
           filter emptied the range. */}
       <div className="relative">
         <div
           ref={el}
-          className={`h-64 w-full cursor-crosshair select-none ${series.length === 0 ? "hidden" : ""}`}
+          className={`h-48 w-full cursor-crosshair select-none ${series.length === 0 ? "hidden" : ""}`}
           role="img"
           aria-label={ariaLabel}
           style={{ touchAction: "pan-y" }}
@@ -495,7 +567,7 @@ export function StackedTimeline({
             }}
           />
         )}
-        {zoomed && (
+        {range && (
           <button
             type="button"
             onClick={resetZoom}
@@ -520,6 +592,31 @@ export function StackedTimeline({
           </button>
         )}
       </div>
+      {series.length > 0 && (
+        <div className="trace-meta flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2">
+          {hasIncomplete && incompleteNote}
+          {range && (
+            <span role="status">
+              {range.since} – {range.until} UTC
+            </span>
+          )}
+          <button
+            type="button"
+            className="ml-auto hover:text-ink"
+            onClick={() =>
+              downloadCSV(
+                series,
+                csv.filename,
+                csv.value,
+                Boolean(csv.incompleteColumns),
+                selectedDays,
+              )
+            }
+          >
+            export CSV
+          </button>
+        </div>
+      )}
       {series.length === 0 &&
         (error != null ? (
           <EmptyNote error={error} />

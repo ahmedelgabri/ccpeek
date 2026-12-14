@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
+import type { TimelineRange } from "../../StackedTimeline";
 import { useQuery } from "@tanstack/react-query";
 import { api, fmtCount, fmtTokens, type InsightFilters } from "../../api";
 import {
@@ -21,9 +22,12 @@ const EffortTimeline = lazy(() =>
 // EffortTab: what each reasoning effort or thinking level cost, and how
 // the levels were used day by day.
 export function EffortTab({ f }: { f: InsightFilters }) {
+  const [range, setRange] = useState<TimelineRange | null>(null);
+  const filters = { ...f, ...range };
   const byLevel = useQuery({
-    queryKey: ["effort", "level", f],
-    queryFn: () => api.effort({ ...f, group: "level" }),
+    queryKey: ["effort", "level", filters],
+    queryFn: () => api.effort({ ...filters, group: "level" }),
+    placeholderData: (prev) => prev,
   });
   if (byLevel.error) return <LoadError error={byLevel.error} />;
   if (byLevel.isLoading) return <SkeletonRows rows={6} />;
@@ -60,7 +64,7 @@ export function EffortTab({ f }: { f: InsightFilters }) {
         />
       </div>
       <Suspense fallback={null}>
-        <EffortTimeline {...f} />
+        <EffortTimeline {...f} range={range} onRange={setRange} />
       </Suspense>
       <Panel label="By level">
         {rows.length === 0 ? (

@@ -1,9 +1,12 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { TimelineRange } from "../StackedTimeline";
 import { Link, useSearch } from "@tanstack/react-router";
 import {
+  AGENT_COLOR,
   api,
   fmtCount,
+  fmtCost,
   fmtCostExact,
   fmtTokens,
   parityApi,
@@ -73,6 +76,10 @@ function pivotSearch(
   return search;
 }
 
+function sourceCost(usd: number) {
+  return usd === 0 ? "$0.00" : fmtCost(usd);
+}
+
 /** groupLabel renders a rollup key for reading. Project keys are absolute
  *  paths, and the table printed them raw while the chart beside it showed
  *  the same row shortened — two spellings of one workspace, one above the
@@ -139,8 +146,9 @@ export function UsagePage() {
   const search = useSearch({ from: "/usage" });
   const setFilter = useSetFilter("/usage");
   const group: Group = isGroup(search.group) ? search.group : "day";
-  const since = search.since ?? "";
-  const until = search.until ?? "";
+  const [range, setRange] = useState<TimelineRange | null>(null);
+  const since = range?.since ?? search.since ?? "";
+  const until = range?.until ?? search.until ?? "";
   const agent = search.agent ?? "";
   const model = search.model ?? "";
   const isBlocks = group === "blocks";
@@ -190,6 +198,15 @@ export function UsagePage() {
     ? blockRows.some((b) => (b.unpricedTokens ?? 0) > 0)
     : rows.some((r) => r.hasUnpriced);
 
+  const unpriced = isBlocks
+    ? blockRows.reduce((n, b) => n + (b.unpricedTokens ?? 0), 0)
+    : rows.reduce(
+        (n, r) =>
+          n + (r.unpricedTokenTypes ? totalTokens(r.unpricedTokenTypes) : 0),
+        0,
+      );
+  const unknown =
+    !isBlocks && rows.some((r) => r.hasUnpriced && !r.unpricedTokenTypes);
   const shown = isBlocks ? blockRows : rows;
   const reported = shown.reduce((sum, r) => sum + r.costReportedUSD, 0);
   const estimated = shown.reduce((sum, r) => sum + r.costEstimatedUSD, 0);
@@ -212,8 +229,8 @@ export function UsagePage() {
         }
       >
         <FilterBar
-          since={isBlocks ? undefined : since}
-          until={isBlocks ? undefined : until}
+          since={isBlocks ? undefined : (search.since ?? "")}
+          until={isBlocks ? undefined : (search.until ?? "")}
           onRange={
             isBlocks
               ? undefined
@@ -227,57 +244,77 @@ export function UsagePage() {
         />
       </PageHeader>
 
-      {shown.length > 0 && (
-        <section
-          aria-label="Cost sources"
-          className="trace-meta mb-4 rounded-card border border-edge bg-surface-1 p-4"
-        >
-          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-            <strong className="text-ink">{fmtTokens(tokens)} tokens</strong>
-            <span>
-              <span className="text-accent">■</span> Reported{" "}
-              {fmtCostExact(reported)}
-            </span>
-            <span>
-              <span className="text-tool-read">■</span> Estimated{" "}
-              {fmtCostExact(estimated)}
-            </span>
-            {anyIncomplete && (
-              <span className="text-warn">Some tokens are unpriced</span>
-            )}
-          </div>
-          {total > 0 && (
-            <div
-              aria-hidden
-              className="mt-3 flex h-1.5 overflow-hidden rounded bg-tool-read"
-            >
-              <div
-                className="bg-accent"
-                style={{ width: `${(100 * reported) / total}%` }}
+      <div
+        className={isBlocks || !shown.length ? "mb-4" : "instrument mb-4"}
+        data-layout="summary"
+      >
+        {shown.length > 0 && (
+          <section
+            aria-label="Cost sources"
+            className="instrument-readout trace-meta flex flex-col justify-center"
+          >
+            <div>
+              <h2 className="microlabel">Known cost</h2>
+              <Money
+                usd={total}
+                incomplete={anyIncomplete}
+                className="block my-1 text-4xl tracking-tight"
               />
+              <span>{fmtTokens(tokens)} tokens</span>
             </div>
-          )}
-        </section>
-      )}
-      {/* Blocks are rolling 5-hour windows; a daily timeline says nothing
+            <div className="grid gap-3">
+              <div className="flex justify-between gap-2">
+                <span>Reported</span>
+                <strong
+                  title={fmtCostExact(reported)}
+                  className="text-ink font-normal"
+                >
+                  {sourceCost(reported)}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>Estimated</span>
+                <strong
+                  title={fmtCostExact(estimated)}
+                  className="text-ink font-normal"
+                >
+                  {sourceCost(estimated)}
+                </strong>
+              </div>
+              {anyIncomplete && (
+                <span className="text-warn">
+                  {unknown
+                    ? "Some tokens are unpriced"
+                    : `${unpriced.toLocaleString("en-US")} unpriced tokens`}
+                </span>
+              )}
+            </div>
+            {total > 0 && (
+              <CostSplit reported={reported} estimated={estimated} />
+            )}
+          </section>
+        )}
+        {/* Blocks are rolling 5-hour windows; a daily timeline says nothing
           about them, and the date filters are hidden there for the same
           reason. Rendering it anyway cost five whole-history day rollups
           (one request per agent) for a chart nobody reads. */}
-      {!isBlocks && (
-        <Suspense fallback={null}>
-          <CostTimeline
-            since={since}
-            until={until}
-            agent={agent}
-            model={model}
-          />
-        </Suspense>
-      )}
-
+        {!isBlocks && (
+          <Suspense fallback={null}>
+            <CostTimeline
+              range={range}
+              onRange={setRange}
+              since={search.since ?? ""}
+              until={search.until ?? ""}
+              agent={agent}
+              model={model}
+            />
+          </Suspense>
+        )}
+      </div>
       <Panel
         label={isBlocks ? "Rolling 5-hour windows" : `Grouped by ${group}`}
         action={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {!isBlocks && <CostSplitLegend />}
             <Segmented
               label="Group usage by"
@@ -380,8 +417,10 @@ function UsageTable({
                 onSort={toggleSort}
                 right
               />
+              <th className="microlabel text-right px-3">Reported</th>
+              <th className="microlabel text-right px-3">Estimated</th>
               <SortableTH
-                label="cost"
+                label="known cost"
                 k="cost"
                 sort={sort}
                 onSort={toggleSort}
@@ -390,7 +429,7 @@ function UsageTable({
               {/* The reported/estimated split is a legend, and a
                   legend is not a column heading — it lives in the
                   panel header now. */}
-              <th className="w-1/3 px-4 py-2 microlabel">cost split</th>
+              <th className="w-1/5 px-4 py-2 microlabel">cost split</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-edge bg-surface-1">
@@ -409,7 +448,16 @@ function UsageTable({
                         until,
                       })}
                       title={`Sessions matching this row (and the active filters)\n${r.group}`}
-                      className="hover:text-accent"
+                      className={
+                        group === "agent"
+                          ? "series-key hover:underline"
+                          : "hover:text-accent"
+                      }
+                      style={
+                        group === "agent"
+                          ? { color: AGENT_COLOR[r.group] }
+                          : undefined
+                      }
                     >
                       {groupLabel(group, r.group)}
                     </Link>
@@ -432,7 +480,19 @@ function UsageTable({
                 <td className="px-4 py-2 text-right font-mono text-xs text-ink-dim tabular-nums">
                   {fmtTokens(r.tokens.cacheRead)}
                 </td>
-                <td className="px-4 py-2 text-right">
+                <td
+                  className="trace-meta px-3 text-right tabular-nums"
+                  title={r.costReportedUSDExact + " USD"}
+                >
+                  {sourceCost(r.costReportedUSD)}
+                </td>
+                <td
+                  className="trace-meta px-3 text-right tabular-nums"
+                  title={r.costEstimatedUSDExact + " USD"}
+                >
+                  {sourceCost(r.costEstimatedUSD)}
+                </td>
+                <td className="px-4 py-2 text-right font-semibold">
                   <Money
                     usd={r.costUSD}
                     incomplete={Boolean(r.hasUnpriced)}
@@ -457,29 +517,11 @@ function UsageTable({
                     </>,
                   )}
                 >
-                  <div
-                    className="flex h-2 gap-[1px] overflow-hidden rounded"
-                    style={{
-                      width: `${Math.max((r.costUSD / maxCost) * 100, 1)}%`,
-                    }}
-                  >
-                    {r.costReportedUSD > 0 && (
-                      <div
-                        className="bg-accent"
-                        style={{
-                          width: `${(r.costReportedUSD / (r.costUSD || 1)) * 100}%`,
-                        }}
-                      />
-                    )}
-                    {r.costEstimatedUSD > 0 && (
-                      <div
-                        className="bg-tool-read"
-                        style={{
-                          width: `${(r.costEstimatedUSD / (r.costUSD || 1)) * 100}%`,
-                        }}
-                      />
-                    )}
-                  </div>
+                  <CostSplit
+                    reported={r.costReportedUSD}
+                    estimated={r.costEstimatedUSD}
+                    maximum={maxCost}
+                  />
                 </td>
               </tr>
             ))}
@@ -491,12 +533,41 @@ function UsageTable({
   );
 }
 
+// Cost source is independent of the agent colors in the daily stack.
+function CostSplit({
+  reported,
+  estimated,
+  maximum = reported + estimated,
+}: {
+  reported: number;
+  estimated: number;
+  maximum?: number;
+}) {
+  const total = reported + estimated;
+  if (!total) return null;
+  return (
+    <div
+      aria-hidden
+      className="flex h-2 gap-px rounded-sm overflow-hidden"
+      style={{ width: `${Math.max(1, (100 * total) / maximum)}%` }}
+    >
+      {reported > 0 && (
+        <span className="bg-ink-dim" style={{ flex: reported / total }} />
+      )}
+      {estimated > 0 && (
+        <span className="cost-estimated" style={{ flex: estimated / total }} />
+      )}
+    </div>
+  );
+}
+
 function CostSplitLegend() {
   return (
-    <span className="hidden items-center gap-1.5 font-mono text-micro text-ink-faint sm:inline-flex">
-      <span className="inline-block h-2 w-2 rounded-[2px] bg-accent" />
+    <span className="inline-flex items-center gap-1.5 font-mono text-micro text-ink-faint">
+      Cost sources
+      <span className="inline-block h-2 w-2 rounded-[2px] bg-ink-dim" />
       reported
-      <span className="ml-1 inline-block h-2 w-2 rounded-[2px] bg-tool-read" />
+      <span className="ml-1 inline-block h-2 w-2 rounded-[2px] cost-estimated" />
       estimated
     </span>
   );
