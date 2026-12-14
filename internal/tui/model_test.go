@@ -168,8 +168,8 @@ func TestOverviewMatchesTheWebPage(t *testing.T) {
 	m.overview.recent[0].Title = "first line of a prompt\n\nfunction search() {\n  return 1\n}"
 	full := m.viewOverview(m.bodyWidth())
 	for _, want := range []string{
-		"Overview", "SESSIONS", "COST / MONTH", "TOKENS", "SCAN FINDINGS",
-		"ACTIVITY — SESSIONS PER UTC DAY, LAST 52 WEEKS", "LATEST SESSIONS", "AGENTS",
+		"Overview", "SESSIONS", "KNOWN COST", "TOKENS", "SCAN FINDINGS",
+		"SESSIONS BY DAY", "LATEST SESSIONS", "AGENTS",
 		"TOOL CALLS BY KIND", "WORKSPACES BY COST", "RECENT FILE EDITS", "first line of a prompt",
 	} {
 		if !strings.Contains(full, want) {

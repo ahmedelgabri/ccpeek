@@ -65,10 +65,16 @@ type Model struct {
 	pageScroll    int  // lines scrolled down on a scrolling page
 	pendingG      bool // the first g of gg
 
-	archive  archiveState
-	overview overviewData
-	canvas   *charts.Canvas
-	cache    *renderCache
+	archive      archiveState
+	overview     overviewData
+	recentIndex  int
+	activityYear string
+	hourly       bool
+	weekEnd      string
+	week         *query.ActivityWeek
+	hour         int
+	canvas       *charts.Canvas
+	cache        *renderCache
 
 	projects                    []query.Project
 	projectList                 cursorList

@@ -202,36 +202,30 @@ type Day struct {
 	Sessions int
 }
 
-const weeks = 52
-
 var months = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 
-// heatGrid lays the last 52 weeks out like the web UI's Heatmap: weeks
-// as columns ending with this week, Sunday on top, future days empty
-// (-1), and each day's level 0–4 on a square-root scale of the busiest.
-func heatGrid(days []Day, today time.Time) (levels [weeks][7]int, monthAt map[int]string) {
+// A leap year starting on Sunday spans 54 Monday-based weeks.
+func heatGrid(days []Day, year int, today time.Time) (levels [][7]int, monthAt map[int]string) {
+	first := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+	offset := (int(first.Weekday()) + 6) % 7
+	start := first.AddDate(0, 0, -offset)
+	weeks := (offset + first.AddDate(1, 0, -1).YearDay() + 6) / 7
+	levels = make([][7]int, weeks)
 	by := map[string]int{}
 	top := 1
 	for _, d := range days {
 		by[d.Day] = d.Sessions
 		top = max(top, d.Sessions)
 	}
-	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
-	end := today.AddDate(0, 0, 6-int(today.Weekday()))
 	monthAt = map[int]string{}
-	lastMonth, lastLabel := -1, -10
 	for w := range weeks {
-		weekStart := end.AddDate(0, 0, -((weeks-1-w)*7 + 6))
-		if m := int(weekStart.Month()); m != lastMonth {
-			lastMonth = m
-			if w-lastLabel >= 3 {
-				monthAt[w] = months[m-1]
-				lastLabel = w
-			}
-		}
+		weekStart := start.AddDate(0, 0, w*7)
 		for dow := range 7 {
 			t := weekStart.AddDate(0, 0, dow)
-			if t.After(today) {
+			if t.Year() == year && t.Day() == 1 {
+				monthAt[w] = months[t.Month()-1]
+			}
+			if t.Year() != year || t.After(today) {
 				levels[w][dow] = -1
 				continue
 			}
@@ -249,11 +243,19 @@ func heatFill(level int) color.RGBA {
 	return theme.Mix(theme.RGB("accent"), theme.RGB("surface-2"), float64(level)/4)
 }
 
-// Heatmap draws daily sessions for the last 52 weeks, width cells wide,
-// with month labels above and Mon/Wed/Fri beside the rows.
-func (c *Canvas) Heatmap(id uint32, days []Day, width int, today time.Time) string {
-	levels, monthAt := heatGrid(days, today)
-	const gutter = 4
+// Heatmap draws one calendar year, using the same UTC grid in both renderers.
+func (c *Canvas) Heatmap(id uint32, days []Day, width, year int, today time.Time) string {
+	levels, monthAt := heatGrid(days, year, today)
+	weeks := len(levels)
+	if width < 4 {
+		return ""
+	}
+	gutter := 4
+	dayLabel := map[int]string{0: "Mon", 2: "Wed", 4: "Fri"}
+	if width < weeks+gutter {
+		gutter = 2
+		dayLabel = map[int]string{0: "M", 1: "T", 2: "W", 3: "T", 4: "F", 5: "S", 6: "S"}
+	}
 	cellCols := 1
 	if width-gutter >= weeks*2 {
 		cellCols = 2 // a gap between weeks, like the web grid
@@ -263,33 +265,49 @@ func (c *Canvas) Heatmap(id uint32, days []Day, width int, today time.Time) stri
 	for w, label := range monthAt {
 		copy(header[gutter+w*cellCols:], []rune(label))
 	}
-	lines := []string{ui.Faint(strings.TrimRight(string(header), " "))}
-	dayLabel := map[int]string{1: "Mon", 3: "Wed", 5: "Fri"}
-	if !c.kitty {
-		for dow := range 7 {
-			var b strings.Builder
-			b.WriteString(ui.Faint(fmt.Sprintf("%-*s", gutter, dayLabel[dow])))
-			for w := range weeks {
-				cell := " "
-				if l := levels[w][dow]; l >= 0 {
-					cell = theme.FgHex(heatFill(l)).Render("■")
-				}
-				b.WriteString(cell)
-				if cellCols == 2 {
-					b.WriteByte(' ')
+	var lines []string
+	if !c.kitty || width < gridW+gutter {
+		// Wrap before a month label so the next row starts with a complete name.
+		columns := min(weeks, width-gutter)
+		for start := 0; start < weeks; {
+			end := min(weeks, start+columns)
+			if end < weeks && columns >= 5 {
+				for end > start+1 && monthAt[end] == "" {
+					end--
 				}
 			}
-			lines = append(lines, b.String())
+			lines = append(lines, ui.Faint(strings.Repeat(" ", gutter)+strings.TrimRight(string(header[gutter+start*cellCols:gutter+end*cellCols]), " ")))
+			for dow := range 7 {
+				var b strings.Builder
+				b.WriteString(ui.Faint(fmt.Sprintf("%-*s", gutter, dayLabel[dow])))
+				for _, week := range levels[start:end] {
+					level := week[dow]
+					switch {
+					case level < 0:
+						b.WriteByte(' ')
+					case level == 0:
+						b.WriteString(ui.Faint("·"))
+					default:
+						b.WriteString(theme.FgHex(heatFill(level)).Render("■"))
+					}
+					if cellCols == 2 {
+						b.WriteByte(' ')
+					}
+				}
+				lines = append(lines, b.String())
+			}
+			start = end
 		}
 		return strings.Join(lines, "\n")
 	}
+	lines = append(lines, ui.Faint(strings.TrimRight(string(header), " ")))
 	// Image: 7 square cells per column, the rows the squares need.
-	sq := float64(gridW*c.cellW) / weeks
+	sq := float64(gridW*c.cellW) / float64(weeks)
 	rows := int(ceil(7 * sq / float64(c.cellH)))
 	key := fmt.Sprint("heat", levels, gridW, rows, theme.RGB("accent"))
 	placeholders := c.place(id, key, gridW, rows, func(w, h int) *image.RGBA {
 		img := image.NewRGBA(image.Rect(0, 0, w, h))
-		step := float64(w) / weeks
+		step := float64(w) / float64(weeks)
 		gap := max(1, int(step/5))
 		for wk := range weeks {
 			for dow := range 7 {

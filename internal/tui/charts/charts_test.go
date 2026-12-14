@@ -56,18 +56,38 @@ func TestImagesFitTheirCells(t *testing.T) {
 
 func TestHeatGridLevelsAndFuture(t *testing.T) {
 	today := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC) // a Wednesday
-	levels, months := heatGrid([]Day{{Day: "2026-12-02", Sessions: 9}, {Day: "2026-12-01", Sessions: 1}}, today)
-	last := levels[weeks-1]
-	if last[3] != 4 { // Wednesday, the busiest day
-		t.Errorf("busiest day level = %d, want 4", last[3])
+	levels, months := heatGrid([]Day{{Day: "2026-12-02", Sessions: 9}, {Day: "2026-12-01", Sessions: 1}}, 2026, today)
+	last := levels[48]
+	if last[2] != 4 { // Wednesday, the busiest day
+		t.Errorf("busiest day level = %d, want 4", last[2])
 	}
-	if last[2] != 2 { // sqrt(1/9)*4 = 1.33, rounded up
-		t.Errorf("1-of-9 day level = %d, want 2", last[2])
+	if last[1] != 2 { // sqrt(1/9)*4 = 1.33, rounded up
+		t.Errorf("1-of-9 day level = %d, want 2", last[1])
 	}
-	if last[4] != -1 || last[6] != -1 {
+	if last[3] != -1 || last[6] != -1 {
 		t.Error("days after today are drawn")
 	}
-	if len(months) == 0 {
-		t.Error("no month labels")
+	if len(months) != 12 {
+		t.Error("missing month labels")
+	}
+	var canvas Canvas
+	small := canvas.Heatmap(1, []Day{{Day: "2012-12-31", Sessions: 1}}, 20, 2012, today)
+	if !strings.Contains(small, "■") {
+		t.Errorf("missing end of year: %s", small)
+	}
+	for _, month := range months {
+		if !strings.Contains(small, month) {
+			t.Errorf("missing month %s: %s", month, small)
+		}
+	}
+	for _, line := range strings.Split(small, "\n") {
+		if lipgloss.Width(line) > 20 {
+			t.Fatalf("calendar overflows: %s", line)
+		}
+	}
+	// A leap year starting on Sunday needs 54 Monday-based columns.
+	leap, _ := heatGrid([]Day{{Day: "2012-01-01", Sessions: 1}, {Day: "2012-02-29", Sessions: 1}, {Day: "2012-12-31", Sessions: 1}}, 2012, today)
+	if len(leap) != 54 || leap[0][0] != -1 || leap[0][6] != 4 || leap[9][2] != 4 || leap[53][0] != 4 || leap[53][1] != -1 {
+		t.Errorf("bad calendar boundaries: %v", leap)
 	}
 }

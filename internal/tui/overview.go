@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,10 +14,6 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/tui/charts"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"
 )
-
-// The Overview page mirrors ui/src/pages/Overview.tsx: six stat tiles,
-// the 52-week heatmap, latest sessions beside agents, tool kinds,
-// workspaces by cost and recent file edits.
 
 // Image ids of the Overview's charts.
 const (
@@ -33,7 +31,7 @@ type overviewData struct {
 type overviewMsg overviewData
 
 func (m Model) loadOverview() tea.Cmd {
-	return func() tea.Msg {
+	load := func() tea.Msg {
 		stats, err := m.svc.Stats(m.ctx)
 		if err != nil {
 			return errMsg{err}
@@ -50,6 +48,10 @@ func (m Model) loadOverview() tea.Cmd {
 		}
 		return overviewMsg{stats: stats, recent: recent, projects: projects}
 	}
+	if m.hourly {
+		return tea.Batch(load, m.queryWeek())
+	}
+	return load
 }
 
 // lastDays zero-fills the last n UTC days, oldest first: idle days are
@@ -69,6 +71,9 @@ func lastDays(activity []query.DayActivity, n int, today time.Time) []query.DayA
 }
 
 func (m Model) viewOverview(width int) string {
+	if m.hourly {
+		return m.viewWeek(width)
+	}
 	st := m.overview.stats
 	if st == nil {
 		return ui.Faint("Loading overview…")
@@ -85,70 +90,88 @@ func (m Model) viewOverview(width int) string {
 		sessionsSeries[i], costSeries[i] = float64(d.Sessions), d.CostUSD
 	}
 
-	sections := []string{
-		ui.PageHeader("Overview", fmt.Sprintf("all time · %s across %s",
-			ui.Plural(st.Sessions, "session"), ui.Plural(len(st.Agents), "agent")), width),
-		m.overviewTiles(st, width, sessionsSeries, costSeries),
-		ui.Fit(ui.Fg("accent").Render(" L  Live monitor     P  Projects     F  Search archive")+"    "+ui.Faint("enter  latest trace"), width),
-		ui.Panel("Activity — sessions per UTC day, last 52 weeks",
-			m.canvas.Heatmap(imgHeatmap, heatDays(st.Activity), width-4, today), width),
+	findings := ui.Count(st.ScanFindings)
+	if st.ScanFindings > 0 {
+		findings = ui.Fg("warn").Render(findings)
 	}
-
-	if width >= 120 {
-		leftW := width * 3 / 5
-		rightW := width - leftW - 1
-		left, right := m.overviewRecent(leftW), m.overviewSide(st, rightW)
-		sections = append(sections, lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right))
+	extras := ui.Fit(ui.Microlabel("Commands")+" "+ui.Count(st.Commands)+"    "+ui.Microlabel("Artifacts")+" "+ui.Count(st.Artifacts)+"    "+ui.Microlabel("Scan findings")+" "+findings, width)
+	var sections []string
+	if width < 88 || m.bodyHeight() < 20 {
+		// At 60 × 16 the calendar and a single line of totals fill the viewport.
+		sections = append(sections,
+			overviewTotals(width, st.Sessions, st.Projects, st.Tokens, st.CostUSD, st.UnpricedTokens),
+			m.overviewCalendar(width, today), extras,
+			ui.Fit(ui.Plural(st.Messages, "message")+" · "+ui.Plural(st.ToolCalls, "tool call")+" · "+ui.Cost(st.CostMonthUSD, st.CostMonthUnpricedTokens > 0)+" this month", width))
 	} else {
-		left, right := m.overviewRecent(width), m.overviewSide(st, width)
-		sections = append(sections, left, right)
+		sections = append(sections, ui.PageHeader("Overview", "Overall · all-time totals", width),
+			m.overviewTiles(st, width, sessionsSeries, costSeries), extras)
+		if width >= 112 {
+			// Leave room for all 54 week columns plus weekday labels and the panel.
+			leftW := max(60, width/2)
+			left := m.overviewCalendar(leftW, today) + "\n" + m.overviewSide(st, leftW)
+			right := m.overviewRecent(width - leftW - 1)
+			return strings.Join(append(sections, lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)), "\n")
+		}
+		sections = append(sections, m.overviewCalendar(width, today))
 	}
+	sections = append(sections, m.overviewRecent(width), m.overviewSide(st, width))
 	return strings.Join(sections, "\n")
 }
 
-func heatDays(activity []query.DayActivity) []charts.Day {
-	out := make([]charts.Day, len(activity))
-	for i, d := range activity {
-		out[i] = charts.Day{Day: d.Day, Sessions: d.Sessions}
+func overviewTotals(width, sessions, projects int, tokens int64, cost float64, unpriced int64) string {
+	return ui.Fit(fmt.Sprintf("%s · %s · %s tokens · %s", ui.Plural(sessions, "session"), ui.Plural(projects, "project"), ui.Tokens(tokens), ui.Cost(cost, unpriced > 0)), width)
+}
+
+func (m Model) activityYears() ([]string, int) {
+	var years []string
+	for _, d := range m.overview.stats.Activity {
+		if len(d.Day) == 10 && (len(years) == 0 || years[len(years)-1] != d.Day[:4]) {
+			years = append(years, d.Day[:4])
+		}
 	}
-	return out
+	i := slices.Index(years, m.activityYear)
+	if i < 0 {
+		i = len(years) - 1
+	}
+	return years, i
+}
+
+func (m Model) overviewCalendar(width int, today time.Time) string {
+	years, i := m.activityYears()
+	if i < 0 {
+		return ui.Faint("No dated activity.")
+	}
+	year, _ := strconv.Atoi(years[i])
+	var days []charts.Day
+	count := 0
+	for _, d := range m.overview.stats.Activity {
+		if strings.HasPrefix(d.Day, years[i]+"-") && d.UpdatedSessions > 0 {
+			days = append(days, charts.Day{Day: d.Day, Sessions: d.UpdatedSessions})
+			count += d.UpdatedSessions
+		}
+	}
+	caption := ui.Plural(count, "session") + " last updated · " + ui.Plural(len(days), "active day")
+	grid := m.canvas.Heatmap(imgHeatmap, days, width-4, year, today)
+	title := "Sessions by day · " + years[i] + " · UTC"
+	if width < 36 {
+		title = years[i] + " · UTC"
+	}
+	return ui.Panel(title, grid+"\n"+ui.Faint(caption), width)
 }
 
 func (m Model) overviewTiles(st *query.Stats, width int, sessions, cost []float64) string {
-	perRow := 2
-	switch {
-	case width >= 6*24:
-		perRow = 6
-	case width >= 3*24:
-		perRow = 3
-	}
-	tileW := width / perRow
-	sparkW := max(6, tileW/3)
+	sparkW := max(6, width/12)
 	tiles := []ui.Tile{
-		{Label: "Sessions", Value: ui.Count(st.Sessions), Spark: m.canvas.Sparkline(imgSparkSessions, sessions, sparkW)},
+		{Label: "Sessions", Value: ui.Count(st.Sessions), Detail: ui.Plural(st.Messages, "message"), Spark: m.canvas.Sparkline(imgSparkSessions, sessions, sparkW)},
+		{Label: "Projects", Value: ui.Count(st.Projects), Detail: ui.Plural(len(st.Agents), "agent")},
+		{Label: "Tokens", Value: ui.Tokens(st.Tokens), Detail: ui.Plural(st.ToolCalls, "tool call")},
 		{
-			Label: "Cost / month", Value: ui.Cost(st.CostMonthUSD, st.CostMonthUnpricedTokens > 0),
-			Detail: ui.Cost(st.CostUSD, st.UnpricedTokens > 0) + " all time",
+			Label: "Known cost", Value: ui.Cost(st.CostUSD, st.UnpricedTokens > 0),
+			Detail: ui.Cost(st.CostMonthUSD, st.CostMonthUnpricedTokens > 0) + " this month",
 			Spark:  m.canvas.Sparkline(imgSparkCost, cost, sparkW),
 		},
-		{Label: "Tokens", Value: ui.Tokens(st.Tokens), Detail: ui.Count(st.Messages) + " messages"},
-		{Label: "Commands", Value: ui.Count(st.Commands), Detail: ui.Count(st.ToolCalls) + " tool calls"},
-		{Label: "Artifacts", Value: ui.Count(st.Artifacts)},
-		{Label: "Scan findings", Value: ui.Count(st.ScanFindings), Warn: st.ScanFindings > 0},
 	}
-	var rows []string
-	for i := 0; i < len(tiles); i += perRow {
-		var row []string
-		for j := i; j < min(i+perRow, len(tiles)); j++ {
-			w := tileW
-			if j == i+perRow-1 {
-				w = width - tileW*(perRow-1) // the last tile takes the rounding
-			}
-			row = append(row, ui.StatTile(tiles[j], w))
-		}
-		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, row...))
-	}
-	return strings.Join(rows, "\n")
+	return ui.TileRow(tiles, width, 22)
 }
 
 func (m Model) overviewRecent(width int) string {
@@ -165,6 +188,9 @@ func (m Model) overviewRecent(width int) string {
 		title := ui.OneLine(s.Title)
 		if title == "" {
 			title = ui.Faint("(untitled)")
+		}
+		if i == min(m.recentIndex, len(m.overview.recent)-1) {
+			title = ui.Fg("accent").Render("▸ ") + title
 		}
 		strip := ""
 		if inner >= 58 && len(s.RecentTools) > 0 {
@@ -225,6 +251,37 @@ func (m Model) overviewSide(st *query.Stats, width int) string {
 		ui.Panel("Workspaces by cost", ui.KindBars(workspaces, inner), width),
 		ui.Panel("Recent file edits", strings.Join(files, "\n"), width),
 	}, "\n")
+}
+
+func (m Model) recentKey(key string) (Model, tea.Cmd) {
+	rows := m.overview.recent
+	if m.hourly {
+		if m.week == nil {
+			return m, nil
+		}
+		rows = m.week.Recent
+	}
+	if len(rows) == 0 {
+		return m, nil
+	}
+	i := min(m.recentIndex, len(rows)-1)
+	if key == "t" || key == "enter" {
+		s := rows[i]
+		return m.openTrace(sessionRef{s.Agent, s.ID})
+	}
+	step := 1
+	if key == "N" {
+		step = -1
+	}
+	m.recentIndex = (i + step + len(rows)) % len(rows)
+	lines := strings.Split(m.viewOverview(m.bodyWidth()), "\n")
+	for j, line := range lines {
+		if strings.Contains(line, "▸ ") {
+			m.pageScroll = max(0, j-m.bodyHeight()/2)
+			break
+		}
+	}
+	return m, nil
 }
 
 // overviewMaxScroll is how far the Overview page can scroll.

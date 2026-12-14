@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ahmedelgabri/ccpeek/internal/query"
 )
 
 func TestProjectSidebar(t *testing.T) {
@@ -39,6 +41,63 @@ func TestProjectLibrary(t *testing.T) {
 	m = press(t, m, "s")
 	if m.view != viewTail {
 		t.Fatal("missing source session")
+	}
+}
+
+func TestOverviewSelectAndProjectPreview(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	next := m.overview.recent[1]
+	opened := press(t, press(t, m, "n"), "enter")
+	if opened.tail.id != next.ID {
+		t.Fatal("did not open selected overview session")
+	}
+	m = press(t, press(t, m, "P"), "i")
+	if !strings.Contains(m.View(), "Latest message") {
+		t.Fatalf("missing preview: %s", m.View())
+	}
+	m = press(t, m, "j")
+	if m.latest == nil || m.latest.message == "" || !strings.Contains(m.View(), "Latest message") {
+		t.Fatal("lost preview after selection")
+	}
+	m = press(t, m, "f")
+	if m.cursor != 0 {
+		t.Fatal("follow newest did not select first session")
+	}
+}
+func TestOverviewYears(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	m.width, m.height = 60, 16
+	m.overview.stats.Activity = []query.DayActivity{{Day: "2016-02-29", UpdatedSessions: 1}, {Day: "2020-12-31", UpdatedSessions: 2}}
+	for _, step := range []struct{ key, year string }{
+		{"", "2020"}, {"[", "2016"}, {"[", "2016"}, {"]", "2020"}, {"left", "2016"}, {"0", "2020"},
+	} {
+		if step.key != "" {
+			m = press(t, m, step.key)
+		}
+		if !strings.Contains(m.View(), step.year+" · UTC") || !strings.Contains(m.View(), "active day") {
+			t.Fatalf("after %q: expected calendar year %s:\n%s", step.key, step.year, m.View())
+		}
+	}
+}
+
+func TestHourlyOverview(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "d")
+	if !strings.Contains(m.View(), "MESSAGES PER HOUR") {
+		t.Fatal("missing hourly grid")
+	}
+	if day := press(t, m, "D"); day.sessFilter.during != "2026-07-03" {
+		t.Fatal("missing selected day")
+	}
+	if week := press(t, m, "W"); week.sessFilter.during != m.week.Since+".."+m.week.Until {
+		t.Fatal("missing week")
+	}
+	m = press(t, m, "enter")
+	if m.view != viewSessions || len(m.sessions) != 1 || m.sessFilter.during != "2026-07-03T14" {
+		t.Fatal("hour did not open its sessions")
+	}
+	m = press(t, m, "x")
+	if m.sessFilter.during != "" || len(m.sessions) != 3 {
+		t.Fatal("hour stuck after clearing filters")
 	}
 }
 

@@ -92,6 +92,12 @@ func (m Model) viewNavigation() string {
 func (m Model) viewFooter() string {
 	help := "1-8 pages · tab next · j/k ^d/^u gg/G scroll · r reload · q quit"
 	switch m.view {
+	case viewOverview:
+		if m.hourly {
+			help = "h/l hour · enter/D/W hour/day/week · [ ] week · n/N recent · t trace · 0 latest · d overall"
+		} else {
+			help = "←/→ year · 0 latest · d by hour · n/N recent · enter trace · j/k scroll · q quit"
+		}
 	case viewFind:
 		help = "j/k result · enter source · t trace · h/l scope · p project · a agent · / search"
 		if m.input.active {

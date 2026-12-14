@@ -195,6 +195,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.archive.preview = msg.lines
 		}
 		return m, nil
+	case weekMsg:
+		if m.hourly && msg.until == m.weekEnd {
+			m.err = nil
+			m.week = msg.week
+			if m.hour < 0 || m.week.Hours[m.hour/24][m.hour%24] == 0 {
+				m.hour = m.nextHour(-1)
+			}
+		}
+		return m, nil
 	case overviewMsg:
 		m.err = nil
 		m.overview = overviewData(msg)
@@ -308,9 +317,76 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	page := m.bodyHeight()
 	switch m.view {
 	case viewOverview:
-		if msg.String() == "enter" && len(m.overview.recent) > 0 {
-			s := m.overview.recent[0]
-			return m.openTrace(sessionRef{s.Agent, s.ID})
+		if msg.String() == "d" {
+			m.hourly = !m.hourly
+			m.pageScroll = 0
+			if m.hourly {
+				return m.loadWeek("")
+			}
+			return m, nil
+		}
+		if !m.hourly && m.overview.stats != nil {
+			switch msg.String() {
+			case "left", "[", "right", "]", "0":
+				years, i := m.activityYears()
+				if len(years) == 0 {
+					return m, nil
+				}
+				switch msg.String() {
+				case "left", "[":
+					i = max(0, i-1)
+				case "right", "]":
+					i = min(len(years)-1, i+1)
+				case "0":
+					i = len(years) - 1
+				}
+				m.activityYear = years[i]
+				if i == len(years)-1 {
+					m.activityYear = ""
+				}
+				m.pageScroll = 0
+				return m, nil
+			}
+		}
+		if m.hourly && m.week != nil {
+			switch msg.String() {
+			case "[", "]":
+				end, _ := time.Parse(time.DateOnly, m.week.Until)
+				days := 7
+				if msg.String() == "[" {
+					days = -7
+				}
+				return m.loadWeek(end.AddDate(0, 0, days).Format(time.DateOnly))
+			case "0":
+				return m.loadWeek("")
+			case "h", "l":
+				step := 1
+				if msg.String() == "h" {
+					step = -1
+				}
+				m.hour = m.nextHour(step)
+				m.pageScroll = 0
+				return m, nil
+			case "enter", "D", "W":
+				during := m.week.Since + ".." + m.week.Until
+				if msg.String() != "W" {
+					if m.hour < 0 {
+						return m, nil
+					}
+					during = m.hourKey()
+					if msg.String() == "D" {
+						during = during[:10]
+					}
+				}
+				m.sessFilter = sessionFilter{during: during, subagents: true}
+				m.cursor, m.sessScroll = 0, 0
+				m.dirtySessions = true
+				return m.enterPage(viewSessions)
+			}
+		}
+		switch msg.String() {
+		case "n", "N", "t", "enter":
+			return m.recentKey(msg.String())
 		}
 		switch mo {
 		case toTop:
