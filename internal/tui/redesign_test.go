@@ -101,6 +101,35 @@ func TestHourlyOverview(t *testing.T) {
 	}
 }
 
+func TestErrorGridSelection(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "4")
+	m.width, m.height = 60, 16
+	m.insightsData.cells = []query.EventStat{{Day: "2026-10-01", Kind: "api_error", Group: "rate_limit", Count: 5, Sessions: 2, Projects: 1}}
+	m, _ = m.keyInsights("c", noMotion)
+	m.insightsData.filter = m.insights
+	if !strings.Contains(m.View(), "▸5") || !strings.Contains(m.View(), "2026-10-01") {
+		t.Fatalf("selected error cell is off screen:\n%s", m.View())
+	}
+	grid := errorGrid(m.insightsData, 110, 106, 40)
+	if !strings.Contains(grid, "5 events · 2 sessions · 1 project") {
+		t.Fatal(grid)
+	}
+	m, _ = m.keyInsights("C", noMotion)
+	if m.insights.cell.day != "" {
+		t.Fatal("did not clear cell")
+	}
+	for _, label := range []string{"quota", "server", "busy", "unavailable", "timeout"} {
+		m.insightsData.cells = append(m.insightsData.cells, query.EventStat{
+			Day: "2026-10-01", Kind: "api_error", Group: label, Count: 1,
+		})
+	}
+	m, _ = m.keyInsights("C", noMotion)
+	m.insightsData.filter = m.insights
+	if !strings.Contains(m.View(), "▸1") || !strings.Contains(m.View(), "timeout") {
+		t.Fatalf("lost the last error class:\n%s", m.View())
+	}
+}
+
 func TestFindCall(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "F")
 	m = press(t, typeKeys(t, m, "login"), "enter")

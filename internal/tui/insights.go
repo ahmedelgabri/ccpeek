@@ -31,7 +31,9 @@ var insightTabLabel = map[string]string{
 // errorKinds is the web page's ERROR_KINDS.
 const errorKinds = "api_error,aborted,tool_denied"
 
+type errorCell struct{ kind, class, day string }
 type insightsFilter struct {
+	cell  errorCell
 	agent string
 	days  dateRange
 	tab   string
@@ -39,6 +41,7 @@ type insightsFilter struct {
 
 // insightsMsg is one tab's data; only the fields its tab reads are set.
 type insightsMsg struct {
+	cells       []query.EventStat
 	filter      insightsFilter
 	stats       []query.EventStat // errors: by label; timing: by agent; hooks: by label
 	statsDetail []query.EventStat // hooks: by command
@@ -66,7 +69,16 @@ func (m Model) loadInsights() tea.Cmd {
 		case "errors":
 			if out.stats, err = stats(errorKinds, "label"); err == nil {
 				if out.tools, err = m.svc.ToolStats(m.ctx, query.ToolStatsFilter{Agent: f.agent, Since: since, Limit: 1000}); err == nil {
-					out.events, err = events(errorKinds, "", "", 100)
+					if out.cells, err = stats(errorKinds, "class-day"); err == nil {
+						filter := query.EventsFilter{Kind: errorKinds, Agent: f.agent, Since: since, Limit: 100}
+						if c := f.cell; c.day != "" {
+							filter.Kind = c.kind
+							filter.Class = c.class
+							filter.Since = c.day
+							filter.Until = c.day
+						}
+						out.events, err = m.svc.Events(m.ctx, filter)
+					}
 				}
 			}
 		case "prs":
@@ -121,6 +133,27 @@ func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
 	}
 	reload := true
 	switch key {
+	case "c", "C":
+		if m.insights.tab != "errors" {
+			return m, nil
+		}
+		cells := []errorCell{{}}
+		idx := 0
+		for _, s := range m.insightsData.cells {
+			if s.Day == "" {
+				continue
+			}
+			cell := errorCell{s.Kind, s.Group, s.Day}
+			if cell == m.insights.cell {
+				idx = len(cells)
+			}
+			cells = append(cells, cell)
+		}
+		step := 1
+		if key == "C" {
+			step = -1
+		}
+		m.insights.cell = cells[(idx+step+len(cells))%len(cells)]
 	case "h", "[", "l", "]":
 		m.insights.tab = stepIn(insightTabs, m.insights.tab, key == "l" || key == "]")
 	case "a":
@@ -133,6 +166,9 @@ func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
 		reload = false
 	}
 	if reload {
+		if key != "c" && key != "C" {
+			m.insights.cell = errorCell{}
+		}
 		m.inspectEvents = false
 		m.pageScroll = 0
 		return m, m.loadInsights()
@@ -212,7 +248,7 @@ func (m Model) viewInsights(width int) string {
 	inner := max(1, width-4)
 	switch f.tab {
 	case "errors":
-		sections = append(sections, m.insightsErrors(d, width, inner)...)
+		sections = append(sections, m.insightsErrors(d, width, inner, m.bodyHeight()-len(sections))...)
 	case "prs":
 		sections = append(sections, insightsPRs(d.events, width, inner))
 	case "timing":
@@ -277,7 +313,7 @@ func panelBars(label string, bars []ui.Bar, empty string) func(int) string {
 	}
 }
 
-func (m Model) insightsErrors(d insightsMsg, width, inner int) []string {
+func (m Model) insightsErrors(d insightsMsg, width, inner, height int) []string {
 	calls, failed := 0, 0
 	var failing [][]string
 	for _, t := range d.tools {
@@ -302,6 +338,21 @@ func (m Model) insightsErrors(d insightsMsg, width, inner int) []string {
 		{Label: "Refused tool calls", Value: ui.Count(total(d.stats, "tool_denied"))},
 		{Label: "Tool failure rate", Value: rate, Detail: rateDetail},
 	}, width, 27)}
+	if len(d.cells) > 0 {
+		w := width
+		if width >= 100 {
+			w = width * 3 / 5
+		}
+		grid := errorGrid(d, w, w-4, height)
+		if w < width {
+			grid = lipgloss.JoinHorizontal(lipgloss.Top, grid, eventPanel("Latest matches", d.events[:min(len(d.events), 5)], "No errors in this range.", width-w, width-w-4))
+		}
+		out = append(out, grid)
+		// Cycling cells resets the scroll position. Keep the grid in view.
+		if lipgloss.Height(out[0])+lipgloss.Height(grid) > height {
+			out[0], out[1] = out[1], out[0]
+		}
+	}
 	out = append(out, sideBySide(width,
 		panelBars("API errors by class", statBars(d.stats, "api_error", countOf, countText), "No API errors in this range."),
 		panelBars("Refused tool calls by reason", statBars(d.stats, "tool_denied", countOf, countText), "No refused tool calls in this range."))...)
@@ -316,9 +367,76 @@ func (m Model) insightsErrors(d insightsMsg, width, inner int) []string {
 		}, failing, inner)
 	}
 	out = append(out, ui.Panel("Tools that fail most", body, width))
+	if len(d.cells) > 0 && width >= 100 && len(d.events) <= 5 {
+		return out
+	}
 	return append(out, eventPanel("Recent", d.events, "No errors in this range.", width, inner))
 }
 
+func errorGrid(d insightsMsg, width, inner, height int) string {
+	var days, labels []string
+	counts := map[string]map[string]int{}
+	peak := 1
+	current := d.filter.cell
+	selected := 0
+	info := "All classes · c/C select · e occurrences"
+	for _, s := range d.cells {
+		if s.Day == "" {
+			continue
+		}
+		if len(days) == 0 || days[len(days)-1] != s.Day {
+			days = append(days, s.Day)
+		}
+		name := ui.OneLine(s.Kind + " · " + s.Group)
+		if counts[name] == nil {
+			labels = append(labels, name)
+			counts[name] = map[string]int{}
+		}
+		counts[name][s.Day] = s.Count
+		peak = max(peak, s.Count)
+		if current == (errorCell{s.Kind, s.Group, s.Day}) {
+			selected = len(days) - 1
+			info = fmt.Sprintf("%s · %s · %s · %s · %s", s.Day, name, ui.Plural(s.Count, "event"), ui.Plural(s.Sessions, "session"), ui.Plural(s.Projects, "project"))
+		}
+	}
+	n := max(1, (inner-max(10, inner/3))/7)
+	start := max(0, selected-n+1)
+	days = days[start:min(start+n, len(days))]
+	nameWidth := max(1, inner-7*len(days))
+	header := ui.Fit("Class · UTC", nameWidth)
+	for _, day := range days {
+		header += ui.Fit(day[5:], 7)
+	}
+	lines := []string{ui.Fit(info, inner), ui.Dim(header)}
+	selectedLabel := ui.OneLine(current.kind + " · " + current.class)
+	// Pin the active class below the header when the panel itself is too tall.
+	pin := len(labels)+len(lines)+4 > height && current.day != ""
+	var rest []string
+	for _, label := range labels {
+		name := label
+		if ui.Width(name) > nameWidth {
+			kind, group, _ := strings.Cut(name, " · ")
+			name = group + " · " + kind
+		}
+		line := ui.Fit(name, nameWidth)
+		for _, day := range days {
+			v := ui.Faint("·")
+			if count := counts[label][day]; count > 0 {
+				v = ui.Fg("warn").Render(string([]rune("▁▂▃▄▅▆▇█")[(count*8-1)/peak]) + " " + ui.Count(count))
+			}
+			if day == current.day && label == selectedLabel {
+				v = ui.Fg("accent").Render("▸" + ui.Count(counts[label][day]))
+			}
+			line += ui.Fit(v, 7)
+		}
+		if pin && label == selectedLabel {
+			lines = append(lines, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	return ui.Panel("Errors by class · active days", strings.Join(append(lines, rest...), "\n"), width)
+}
 func eventPanel(label string, events []query.EventRow, empty string, width, inner int) string {
 	body := ui.Faint(empty)
 	if len(events) > 0 {
