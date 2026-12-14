@@ -244,6 +244,15 @@ func Registry() []Op {
 			},
 		},
 		{
+			Name: "find", Desc: "Search all four scopes with total counts and up to 100 matches per scope. Text hits by relevance, literal command and path hits newest first.", Params: []Param{
+				{Name: "query", Type: "string", Required: true, Positional: true, Variadic: true, Desc: "Terms to find"}, agentParam, {Name: "project", Type: "string", Desc: "Filter by workspace path substring"}},
+			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
+				out, err := svc.Find(ctx, a.Str["query"], query.SearchFilter{Agent: a.Str["agent"], Project: a.Str["project"]})
+				out.Hits = markSnippets(out.Hits)
+				return out, false, err // The response always includes all four counts.
+			},
+		},
+		{
 			Name: "search",
 			Desc: "Full-text search across all indexed sessions and artifacts from every agent — 'have I solved this before?'.",
 			Params: []Param{

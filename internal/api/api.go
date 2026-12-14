@@ -100,6 +100,7 @@ func Routes() []Route {
 		{"GET /api/v1/history", "history", "op", nil},
 		{"GET /api/v1/usage", "usage", "op", nil},
 		{"GET /api/v1/pricing", "pricing", "op", nil},
+		{"GET /api/v1/find", "find", "op", nil},
 		{"GET /api/v1/search", "search", "op", nil},
 		{"GET /api/v1/artifacts", "artifacts", "op", nil},
 		{"GET /api/v1/artifacts/kinds", "artifact-kinds", "op", nil},
@@ -171,6 +172,7 @@ func Handler(svc *query.Service, d Deps) http.Handler {
 		"GET /api/v1/history":                                               h.history,
 		"GET /api/v1/usage":                                                 h.usage,
 		"GET /api/v1/pricing":                                               h.pricing,
+		"GET /api/v1/find":                                                  h.find,
 		"GET /api/v1/search":                                                h.search,
 		"GET /api/v1/events":                                                h.events,
 		"GET /api/v1/artifacts":                                             h.artifacts,
@@ -723,6 +725,21 @@ func (h *handlers) pricing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, info)
 }
 
+func (h *handlers) find(w http.ResponseWriter, r *http.Request) {
+	p := newParams(r)
+	f := query.SearchFilter{Agent: p.Str("agent"), Project: p.Str("project")}
+	q := p.Str("query")
+	if err := p.Err(); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	hits, err := h.svc.Find(r.Context(), q, f)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, hits)
+}
 func (h *handlers) search(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
 	f := query.SearchFilter{

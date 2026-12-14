@@ -300,6 +300,7 @@ export interface UsageRow {
 }
 
 export interface SearchHit {
+  toolSeq?: number;
   docType: string;
   agent: string;
   sessionId?: string;
@@ -361,6 +362,7 @@ async function unwrap<T>(res: Response): Promise<T> {
 async function get<T>(
   path: string,
   params?: Record<string, string | number | undefined>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const entries = Object.entries(params ?? {})
     .filter((e) => e[1] != null && e[1] !== "")
@@ -368,7 +370,7 @@ async function get<T>(
   const qs = entries.length
     ? "?" + new URLSearchParams(entries).toString()
     : "";
-  return unwrap<T>(await fetch(`/api/v1${path}${qs}`));
+  return unwrap<T>(await fetch(`/api/v1${path}${qs}`, { signal }));
 }
 
 // Filter keys are the API's own parameter names (the canonical snake_case
@@ -423,6 +425,12 @@ export const api = {
     limit?: string;
   }) => get<UsageRow[]>("/usage", filters),
 
+  find: (q: string, agent: string, project: string, signal: AbortSignal) =>
+    get<{ counts: Record<string, number>; hits: SearchHit[] }>(
+      "/find",
+      { query: q, agent, project },
+      signal,
+    ),
   search: (q: string, agent = "", limit = "20", scope = "", project = "") =>
     get<SearchHit[]>("/search", { query: q, agent, limit, scope, project }),
 

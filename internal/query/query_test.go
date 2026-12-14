@@ -454,6 +454,25 @@ func TestSearch(t *testing.T) {
 	}
 }
 
+func TestFindCombinesSources(t *testing.T) {
+	s := newService(t)
+	out, err := s.Find(context.Background(), "login", SearchFilter{Project: "demo/api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Counts["file"] == 0 || out.Counts["message"] == 0 {
+		t.Fatalf("missing sources: %+v", out.Counts)
+	}
+	found := false
+	for _, h := range out.Hits {
+		if h.DocType == "file" && h.ToolSeq != nil && h.SessionID != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no traceable file match")
+	}
+}
 func TestArchiveSearchScopes(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
