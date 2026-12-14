@@ -65,6 +65,62 @@ test.describe("SPA", () => {
     await expect(palette.getByText("Matches", { exact: true })).toBeVisible({
       timeout: 10_000,
     });
+    const input = palette.getByLabel("Search query");
+    await input.fill("middleware");
+    await input.press("ControlOrMeta+Enter");
+    await expect(page).toHaveURL("/find?q=middleware");
+    await expect(
+      page.getByRole("region", { name: "Match preview" }),
+    ).toContainText(/middleware/i);
+  });
+
+  test("palette opens the same filtered file matches in Find", async ({
+    page,
+  }) => {
+    await page.goto("/search?q=middleware");
+    const palette = page.getByRole("dialog", { name: /palette/i });
+    await palette.getByLabel("Filter by agent").selectOption("claude-code");
+    await palette.getByLabel("Project path").fill("test-project");
+    await palette.getByLabel("Search in").selectOption("file");
+    const first = palette
+      .getByRole("button", { name: /file.*middleware/i })
+      .first();
+    await expect(first).toBeVisible();
+    const snippet = await first.locator("p").innerText();
+    await palette.getByRole("link", { name: "View all results" }).click();
+    await expect(palette).toBeHidden();
+    await expect(page.getByLabel("Search archive")).toHaveValue("middleware");
+    await expect(page.getByLabel("Filter by agent")).toHaveValue("claude-code");
+    await expect(page.getByLabel("Project path")).toHaveValue("test-project");
+    await expect(page.getByRole("button", { name: /^Files / })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(
+      page.getByRole("region", { name: "Match preview" }),
+    ).toContainText(snippet);
+  });
+
+  test("palette opens command hits at the exact call", async ({
+    page,
+    request,
+  }) => {
+    const response = await request.get("/api/v1/find?query=-bench");
+    const command = (await response.json()).data.hits.find(
+      (hit: { docType: string }) => hit.docType === "command",
+    );
+    await page.goto("/search?q=-bench");
+    const palette = page.getByRole("dialog", { name: /palette/i });
+    await palette
+      .getByRole("button", { name: /command.*-bench/i })
+      .first()
+      .click();
+    await expect(page).toHaveURL(
+      `/sessions/${command.agent}/${command.sessionId}?tab=trace&call=${command.toolSeq}`,
+    );
+    await expect(
+      page.getByRole("region", { name: "Selected call" }),
+    ).toContainText("-bench");
   });
 
   test("commands browser lists shell commands", async ({ page }) => {

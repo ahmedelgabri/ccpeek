@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { api, type SearchHit } from "./api";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { plural, type SearchHit } from "./api";
+import { scopes, useArchiveSearch } from "./archiveSearch";
 import { markSnippet, stripMarkers } from "./snippet";
 import {
-  agentLabel,
-  FILTER_AGENTS,
+  dropEmpty,
+  FilterBar,
+  inputCls,
+  selectCls,
   kindLabel,
   LoadError,
   useDebounced,
@@ -45,11 +47,14 @@ export function Palette() {
   const [mode, setMode] = useState<Mode>("jump");
   const [q, setQ] = useState("");
   const [agent, setAgent] = useState("");
+  const [project, setProject] = useState("");
+  const [kind, setKind] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const navigate = useNavigate();
-  const debouncedQ = useDebounced(q, 200);
+  const debouncedQ = useDebounced(q.trim(), 200);
+  const debouncedProject = useDebounced(project, 200);
 
   const enterSearch = () => {
     setMode("search");
@@ -128,16 +133,16 @@ export function Palette() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode]);
 
-  const searching = mode === "search" && debouncedQ.trim().length >= 2;
-  // The box is ahead of the query while the debounce runs.
-  const settling = q.trim() !== debouncedQ.trim();
-  // The agent filter narrows on the SERVER: filtering the global top-N
-  // client-side hid valid matches behind "No matches".
-  const hits = useQuery({
-    queryKey: ["search", debouncedQ, agent],
-    queryFn: () => api.search(debouncedQ, agent, "30"),
-    enabled: open && searching,
-  });
+  const searching = mode === "search" && q.trim().length >= 2;
+  // Don't let Enter open a result for the previous input during the debounce.
+  const settling = q.trim() !== debouncedQ || project !== debouncedProject;
+  const results = useArchiveSearch(
+    open && searching && !settling ? debouncedQ : "",
+    agent,
+    debouncedProject,
+    kind,
+  );
+  const findFilters = dropEmpty({}, { q: q.trim(), agent, project, kind });
 
   if (!open) return null;
 
@@ -166,24 +171,26 @@ export function Palette() {
           key: "action:search",
           label: q.trim()
             ? `Search history for “${q.trim()}”`
-            : "Search sessions, plans, todos, memories…",
+            : "Search messages, commands, files and artifacts…",
           hint: "→",
           run: enterSearch,
         },
       ],
     });
   } else {
-    const results: Item[] = (hits.data ?? []).map((h, i) => ({
+    const matches: Item[] = results.hits.slice(0, 30).map((h, i) => ({
       key: `hit:${i}`,
       hit: h,
       run: () => {
         close();
         if (h.sessionId) {
-          // Land on the matching message.
           void navigate({
             to: "/sessions/$agent/$sessionId",
             params: { agent: h.agent, sessionId: h.sessionId },
-            search: h.seq !== undefined ? { seq: h.seq } : {},
+            search:
+              h.toolSeq != null
+                ? { tab: "trace", call: h.toolSeq }
+                : { seq: h.seq },
           });
         } else if (h.artifact) {
           void navigate({
@@ -193,7 +200,7 @@ export function Palette() {
         }
       },
     }));
-    if (results.length > 0) groups.push({ heading: "Matches", items: results });
+    if (matches.length > 0) groups.push({ heading: "Matches", items: matches });
   }
 
   const items = groups.flatMap((g) => g.items);
@@ -251,7 +258,12 @@ export function Palette() {
                 e.preventDefault();
                 move(-1);
               }
-              if (e.key === "Enter") items[clamped]?.run();
+              if (e.key === "Enter") {
+                if (searching && (e.metaKey || e.ctrlKey)) {
+                  close();
+                  void navigate({ to: "/find", search: findFilters });
+                } else items[clamped]?.run();
+              }
               // Backspace on an empty search box leaves the mode, the way
               // a removable filter chip behaves everywhere else.
               if (e.key === "Backspace" && mode === "search" && q === "") {
@@ -260,32 +272,53 @@ export function Palette() {
             }}
             placeholder={
               mode === "search"
-                ? "Search every session, plan, todo and memory…"
+                ? "Search messages, commands, paths and artifacts…"
                 : "Jump to a page…"
             }
             aria-label={mode === "search" ? "Search query" : "Jump to a page"}
-            className={`min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-ink-faint ${
+            className={`min-w-0 flex-1 bg-transparent py-3 text-sm outline-hidden! placeholder:text-ink-faint ${
               mode === "search" ? "px-2" : "px-4"
             }`}
           />
-          {mode === "search" && (
-            <select
-              value={agent}
-              onChange={(e) => {
-                setAgent(e.target.value);
+        </div>
+        {mode === "search" && (
+          <div className="border-b border-edge px-3 py-2">
+            <FilterBar
+              agent={agent}
+              onAgent={(value) => {
+                setAgent(value);
                 setCursor(0);
               }}
-              aria-label="Filter by agent"
-              className="shrink-0 rounded border border-edge bg-surface-1 px-1.5 py-1 font-mono text-xs text-ink-dim"
             >
-              {FILTER_AGENTS.map((a) => (
-                <option key={a} value={a}>
-                  {a === "" ? "all agents" : agentLabel(a)}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+              <select
+                aria-label="Search in"
+                className={selectCls}
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value);
+                  setCursor(0);
+                }}
+              >
+                {scopes.map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="search"
+                aria-label="Project path"
+                className={`min-w-0 flex-1 basis-36 ${inputCls}`}
+                placeholder="Project path…"
+                value={project}
+                onChange={(e) => {
+                  setProject(e.target.value);
+                  setCursor(0);
+                }}
+              />
+            </FilterBar>
+          </div>
+        )}
 
         <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1">
           {groups.map((g, gi) => (
@@ -330,32 +363,47 @@ export function Palette() {
               immediate box while the query waited on its debounce flashed
               "No matches for X" for 200ms before the search had been made —
               a wrong answer, and the one the eye lands on. */}
-          {mode === "search" && hits.error != null && (
+          {mode === "search" && results.error != null && (
             <li className="px-4 py-3">
-              <LoadError error={hits.error} compact />
+              <LoadError error={results.error} compact />
             </li>
           )}
-          {mode === "search" && hits.error == null && items.length === 0 && (
+          {mode === "search" && results.error == null && items.length === 0 && (
             <li className="px-4 py-3 text-sm text-ink-dim">
               {q.trim().length < 2
                 ? "Keep typing — search needs two characters."
-                : settling || hits.isFetching
+                : settling || results.isFetching
                   ? "Searching…"
                   : `No matches for “${debouncedQ.trim()}”.`}
             </li>
           )}
         </ul>
 
-        <div className="flex items-center gap-3 border-t border-edge px-4 py-1.5 font-mono text-micro text-ink-faint">
-          <span>↑↓ move</span>
-          <span>↵ {mode === "search" ? "open" : "go"}</span>
+        <div className="flex flex-wrap items-center gap-3 border-t border-edge px-4 py-2 font-mono text-micro text-ink-faint">
+          <span className="max-sm:hidden">↑↓ move</span>
+          <span className="max-sm:hidden">
+            ↵ {mode === "search" ? "open" : "go"}
+          </span>
           <span>esc {mode === "search" ? "back" : "close"}</span>
           {searching && (
-            <span className="ml-auto tabular-nums">
-              {settling || hits.isFetching
-                ? "searching…"
-                : `${(hits.data ?? []).length} matches`}
-            </span>
+            <>
+              <span className="ml-auto tabular-nums">
+                {settling || results.isFetching
+                  ? "searching…"
+                  : results.error
+                    ? null
+                    : `${items.length < results.count ? items.length + " of " : ""}${plural(results.count, "match", "matches")}`}
+              </span>
+              <Link
+                className="trace-link"
+                to="/find"
+                search={findFilters}
+                onClick={close}
+                title="Open Find (⌘/Ctrl + Enter)"
+              >
+                View all results
+              </Link>
+            </>
           )}
         </div>
       </div>
@@ -374,11 +422,15 @@ function HitRow({ hit }: { hit: SearchHit }) {
         <span className="shrink-0">{kindLabel(hit.docType)}</span>
         {hit.title && <span className="min-w-0 truncate">{hit.title}</span>}
         <span className="ml-auto shrink-0">
-          {hit.sessionId ? "session" : "artifact"}
+          {hit.toolSeq != null
+            ? "Trace ↗"
+            : hit.sessionId
+              ? "session"
+              : "artifact"}
         </span>
       </div>
       <p
-        className="line-clamp-2 text-sm [&>mark]:rounded [&>mark]:bg-accent/30 [&>mark]:px-0.5 [&>mark]:text-ink"
+        className="line-clamp-2 wrap-anywhere text-sm [&>mark]:rounded [&>mark]:bg-accent/30 [&>mark]:px-0.5 [&>mark]:text-ink"
         // markSnippet escapes the snippet before turning the FTS
         // delimiters into <mark>; stripMarkers is the plain-text fallback.
         dangerouslySetInnerHTML={{ __html: markSnippet(hit.snippet) }}

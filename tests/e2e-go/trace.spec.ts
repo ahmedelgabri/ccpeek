@@ -378,6 +378,25 @@ test("project picker closes after selection on a phone", async ({ page }) => {
   await expect(page.getByText(/Project total/)).toBeVisible();
 });
 
+test("Find combines sources and opens the exact matching file call", async ({
+  page,
+}) => {
+  await page.goto("/find?q=middleware");
+  await expect(
+    page.getByRole("button", { name: /^All results [1-9]/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Messages [1-9]/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /^Files [1-9]/ }).click();
+  await expect(page.getByLabel("Recorded call")).toContainText(/middleware/i);
+  await page.getByRole("link", { name: "Open in Trace" }).click();
+  await expect(page).toHaveURL(/tab=trace.*call=/);
+  await expect(
+    page.getByRole("region", { name: "Selected call" }),
+  ).toContainText("middleware");
+});
+
 test("archive finder previews a match and opens its source", async ({
   page,
 }) => {
