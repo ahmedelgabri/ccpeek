@@ -33,7 +33,9 @@ var tokens = map[string][2]string{
 	"warn":              {"#8b4516", "#ffae83"},
 }
 
-var agentTokens = map[string]string{"antigravity": "agent-antigravity", "claude-code": "agent-claude", "codex": "agent-codex", "cursor": "agent-cursor", "opencode": "agent-opencode", "pi": "agent-pi"}
-var toolTokens = map[string]string{"discovery": "tool-discovery", "failures": "warn", "file_edit": "tool-edit", "file_read": "tool-read", "file_write": "tool-write", "prompt": "assistant", "reply": "accent", "script": "tool-script", "search": "tool-search", "shell": "tool-shell", "subagent": "tool-subagent", "web": "tool-web"}
-var EffortLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-var TokenMix = map[string]float64{"cacheRead": 0.35, "cacheWrite": 0.18, "input": 1, "output": 0.65}
+var (
+	agentTokens  = map[string]string{"antigravity": "agent-antigravity", "claude-code": "agent-claude", "codex": "agent-codex", "cursor": "agent-cursor", "opencode": "agent-opencode", "pi": "agent-pi"}
+	toolTokens   = map[string]string{"discovery": "tool-discovery", "failures": "warn", "file_edit": "tool-edit", "file_read": "tool-read", "file_write": "tool-write", "prompt": "assistant", "reply": "accent", "script": "tool-script", "search": "tool-search", "shell": "tool-shell", "subagent": "tool-subagent", "web": "tool-web"}
+	EffortLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	TokenMix     = map[string]float64{"cacheRead": 0.35, "cacheWrite": 0.18, "input": 1, "output": 0.65}
+)

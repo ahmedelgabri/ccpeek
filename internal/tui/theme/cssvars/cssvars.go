@@ -55,7 +55,7 @@ func Render(pkg, source string, tokens map[string][2]string, charts []byte) ([]b
 			}
 		}
 	}
-	fmt.Fprintf(&b, "\nvar agentTokens = %#v\nvar toolTokens = %#v\n", roles.Agents, roles.Tools)
-	fmt.Fprintf(&b, "var EffortLevels = %#v\nvar TokenMix = %#v\n", roles.EffortLevels, roles.TokenMix)
+	fmt.Fprintf(&b, "\nvar (\nagentTokens = %#v\ntoolTokens = %#v\n", roles.Agents, roles.Tools)
+	fmt.Fprintf(&b, "EffortLevels = %#v\nTokenMix = %#v\n)\n", roles.EffortLevels, roles.TokenMix)
 	return format.Source(b.Bytes())
 }
