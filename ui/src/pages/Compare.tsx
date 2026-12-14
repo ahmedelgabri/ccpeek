@@ -133,8 +133,8 @@ function ComparisonTable({
         <thead className="bg-surface-2 text-left text-xs text-ink-dim">
           <tr>
             <th className="px-4 py-2 uppercase tracking-wide">Metric</th>
-            <SessionHeading session={left} />
-            <SessionHeading session={right} />
+            <SessionHeading session={left} side="A" />
+            <SessionHeading session={right} side="B" />
             <th className="px-4 py-2 text-right font-mono text-meta uppercase tracking-wide">
               Δ B−A
             </th>
@@ -146,29 +146,60 @@ function ComparisonTable({
             a={fmtWhen(left.createdAt)}
             b={fmtWhen(right.createdAt)}
           />
-          <NumericRow
-            label="Duration"
-            a={leftDuration}
-            b={rightDuration}
-            format={fmtDuration}
-            deltaFormat={fmtDuration}
-          />
+          {leftDuration === null || rightDuration === null ? (
+            <TextRow
+              label="Duration"
+              a={leftDuration === null ? "—" : fmtDuration(leftDuration)}
+              b={rightDuration === null ? "—" : fmtDuration(rightDuration)}
+            />
+          ) : (
+            <NumericRow
+              label="Duration"
+              a={leftDuration}
+              b={rightDuration}
+              format={fmtDuration}
+              deltaFormat={fmtDuration}
+            />
+          )}
           <TextRow
             label="Workspace"
             a={shortPath(left.cwd)}
             b={shortPath(right.cwd)}
             mono
           />
-          <NumericRow
-            label="Cost"
-            a={left.costUSD}
-            b={right.costUSD}
-            formatA={(n) => fmtCost(n, (left.unpricedTokens ?? 0) > 0)}
-            formatB={(n) => fmtCost(n, (right.unpricedTokens ?? 0) > 0)}
-            deltaFormat={(n) => fmtCost(n)}
-            direction="lower"
-            cost
-          />
+          {(left.unpricedTokens ?? 0) > 0 || (right.unpricedTokens ?? 0) > 0 ? (
+            <TextRow
+              label="Cost"
+              mono
+              a={fmtCost(left.costUSD, !!left.unpricedTokens)}
+              b={fmtCost(right.costUSD, !!right.unpricedTokens)}
+            />
+          ) : (
+            <NumericRow
+              label="Cost"
+              a={left.costUSD}
+              b={right.costUSD}
+              formatA={(n) => fmtCost(n, (left.unpricedTokens ?? 0) > 0)}
+              formatB={(n) => fmtCost(n, (right.unpricedTokens ?? 0) > 0)}
+              deltaFormat={(n) => fmtCost(n)}
+              direction="lower"
+              cost
+            />
+          )}
+          {left.lines && right.lines && (
+            <>
+              <NumericRow
+                label="Lines added"
+                a={left.lines.added}
+                b={right.lines.added}
+              />
+              <NumericRow
+                label="Lines removed"
+                a={left.lines.removed}
+                b={right.lines.removed}
+              />
+            </>
+          )}
           <NumericRow label="Messages" a={left.messages} b={right.messages} />
           <NumericRow
             label="Tool calls"
@@ -210,7 +241,13 @@ function ComparisonTable({
   );
 }
 
-function SessionHeading({ session }: { session: SessionDetail }) {
+function SessionHeading({
+  session,
+  side,
+}: {
+  session: SessionDetail;
+  side: string;
+}) {
   return (
     <th className="max-w-72 px-4 py-2">
       <Link
@@ -222,6 +259,14 @@ function SessionHeading({ session }: { session: SessionDetail }) {
         <span className="truncate font-medium text-ink">
           {session.title || session.id}
         </span>
+      </Link>
+      <Link
+        className="trace-link mt-2 block text-right"
+        to="/sessions/$agent/$sessionId"
+        params={{ agent: session.agent, sessionId: session.id }}
+        search={{ tab: "trace" }}
+      >
+        Trace {side}
       </Link>
     </th>
   );
@@ -372,9 +417,19 @@ function NumericRow({
       <td className="px-4 py-2 text-ink-dim">{label}</td>
       <td className={`px-4 py-2 text-right tabular-nums ${valueClass(a, b)}`}>
         {formatA(a)}
+        <span
+          aria-hidden
+          className="ml-auto mt-1 block h-1 rounded bg-tool-read"
+          style={{ width: `${(100 * a) / (Math.max(a, b) || 1)}%` }}
+        />
       </td>
       <td className={`px-4 py-2 text-right tabular-nums ${valueClass(b, a)}`}>
         {formatB(b)}
+        <span
+          aria-hidden
+          className="ml-auto mt-1 block h-1 rounded bg-accent"
+          style={{ width: `${(100 * b) / (Math.max(a, b) || 1)}%` }}
+        />
       </td>
       <td
         className={`px-4 py-2 text-right font-mono tabular-nums ${deltaTone}`}
@@ -468,12 +523,12 @@ function formatDelta(delta: number, format: (n: number) => string): string {
   return `${delta > 0 ? "+" : "−"}${format(Math.abs(delta))}`;
 }
 
-function durationMs(session: SessionDetail): number {
+function durationMs(session: SessionDetail): number | null {
   const start = new Date(session.createdAt).getTime();
   const end = new Date(session.modifiedAt).getTime();
-  return Number.isFinite(start) && Number.isFinite(end)
-    ? Math.max(0, end - start)
-    : 0;
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start
+    ? end - start
+    : null;
 }
 
 function useQueryDetail(agent: string | undefined, id: string | undefined) {

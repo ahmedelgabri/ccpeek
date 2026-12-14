@@ -50,6 +50,12 @@ func (m Model) pickForCompare(ref sessionRef) (Model, tea.Cmd) {
 }
 
 func (m Model) keyCompare(key string) (Model, tea.Cmd) {
+	if key == "a" && m.compare.a != nil {
+		return m.openTrace(m.compareA)
+	}
+	if key == "b" && m.compare.b != nil {
+		return m.openTrace(m.compareB)
+	}
 	if key == "w" && m.compareA.id != "" && m.compareB.id != "" {
 		m.compareA, m.compareB = m.compareB, m.compareA
 		m.compare.a, m.compare.b = m.compare.b, m.compare.a
@@ -57,13 +63,13 @@ func (m Model) keyCompare(key string) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func durationMs(d *query.SessionDetail) float64 {
+func durationMs(d *query.SessionDetail) (float64, bool) {
 	start, err1 := time.Parse(time.RFC3339, d.CreatedAt)
 	end, err2 := time.Parse(time.RFC3339, d.ModifiedAt)
 	if err1 != nil || err2 != nil || end.Before(start) {
-		return 0
+		return 0, false
 	}
-	return float64(end.Sub(start).Milliseconds())
+	return float64(end.Sub(start).Milliseconds()), true
 }
 
 func formatDelta(delta float64, format func(float64) string) string {
@@ -118,15 +124,42 @@ func (m Model) viewCompare(width int) string {
 				tone = ui.Fg("warn").Render(delta)
 			}
 		}
-		rows = append(rows, []string{ui.Dim(label), style(va, vb), style(vb, va), tone})
+		left, right := style(va, vb), style(vb, va)
+		if width >= 88 && max(va, vb) > 0 {
+			bar := func(v float64, color string) string {
+				return ui.Fg(color).Render(strings.Repeat("━", int(v/max(va, vb)*8+0.5))) + " "
+			}
+			left, right = bar(va, "tool-read")+left, bar(vb, "accent")+right
+		}
+		rows = append(rows, []string{ui.Dim(label), left, right, tone})
 	}
 	count := func(n float64) string { return ui.Count(int(n)) }
 	toks := func(n float64) string { return ui.Tokens(int64(n)) }
 	text("Started", ui.When(a.CreatedAt), ui.When(b.CreatedAt))
-	num("Duration", durationMs(a), durationMs(b), ui.Duration, false)
+	da, okA := durationMs(a)
+	db, okB := durationMs(b)
+	if okA && okB {
+		num("Duration", da, db, ui.Duration, false)
+	} else {
+		format := func(v float64, ok bool) string {
+			if !ok {
+				return "—"
+			}
+			return ui.Duration(v)
+		}
+		text("Duration", format(da, okA), format(db, okB))
+	}
 	colW := max(12, (width-16-12-4)/2)
 	text("Workspace", ui.ClipPath(a.CWD, colW), ui.ClipPath(b.CWD, colW))
-	num("Cost", a.CostUSD, b.CostUSD, func(n float64) string { return ui.Cost(n, false) }, true)
+	if a.UnpricedTokens > 0 || b.UnpricedTokens > 0 {
+		text("Cost", ui.Cost(a.CostUSD, a.UnpricedTokens > 0), ui.Cost(b.CostUSD, b.UnpricedTokens > 0))
+	} else {
+		num("Cost", a.CostUSD, b.CostUSD, func(n float64) string { return ui.Cost(n, false) }, true)
+	}
+	if a.Lines != nil && b.Lines != nil {
+		num("Lines added", float64(a.Lines.Added), float64(b.Lines.Added), count, false)
+		num("Lines removed", float64(a.Lines.Removed), float64(b.Lines.Removed), count, false)
+	}
 	num("Messages", float64(a.Messages), float64(b.Messages), count, false)
 	num("Tool calls", float64(a.ToolCalls), float64(b.ToolCalls), count, false)
 	num("Input tokens", float64(a.Tokens.Input), float64(b.Tokens.Input), toks, false)

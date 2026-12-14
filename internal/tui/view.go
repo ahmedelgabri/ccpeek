@@ -116,7 +116,7 @@ func (m Model) viewFooter() string {
 	case viewScan:
 		help = "j/k move · i ignore/restore · t active/all · enter session · q quit"
 	case viewCompare:
-		help = "w swap · v on Sessions picks · 1-8 pages · q quit"
+		help = "a/b trace · w swap · v on Sessions picks · 1-8 pages · q quit"
 	case viewUsage:
 		help = "h/l group · a/m/d/x filters · j/k ^d/^u gg/G scroll · 1-8 pages · q quit"
 	case viewSessions:

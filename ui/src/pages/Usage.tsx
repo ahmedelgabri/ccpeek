@@ -4,6 +4,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import {
   api,
   fmtCount,
+  fmtCostExact,
   fmtTokens,
   parityApi,
   shortPath,
@@ -189,6 +190,10 @@ export function UsagePage() {
     ? blockRows.some((b) => (b.unpricedTokens ?? 0) > 0)
     : rows.some((r) => r.hasUnpriced);
 
+  const shown = isBlocks ? blockRows : rows;
+  const reported = shown.reduce((sum, r) => sum + r.costReportedUSD, 0);
+  const estimated = shown.reduce((sum, r) => sum + r.costEstimatedUSD, 0);
+  const tokens = shown.reduce((sum, r) => sum + totalTokens(r.tokens), 0);
   const models = (modelRows.data ?? [])
     .map((r) => r.group)
     .filter((m) => m !== "");
@@ -222,6 +227,38 @@ export function UsagePage() {
         />
       </PageHeader>
 
+      {shown.length > 0 && (
+        <section
+          aria-label="Cost sources"
+          className="trace-meta mb-4 rounded-card border border-edge bg-surface-1 p-4"
+        >
+          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+            <strong className="text-ink">{fmtTokens(tokens)} tokens</strong>
+            <span>
+              <span className="text-accent">■</span> Reported{" "}
+              {fmtCostExact(reported)}
+            </span>
+            <span>
+              <span className="text-tool-read">■</span> Estimated{" "}
+              {fmtCostExact(estimated)}
+            </span>
+            {anyIncomplete && (
+              <span className="text-warn">Some tokens are unpriced</span>
+            )}
+          </div>
+          {total > 0 && (
+            <div
+              aria-hidden
+              className="mt-3 flex h-1.5 overflow-hidden rounded bg-tool-read"
+            >
+              <div
+                className="bg-accent"
+                style={{ width: `${(100 * reported) / total}%` }}
+              />
+            </div>
+          )}
+        </section>
+      )}
       {/* Blocks are rolling 5-hour windows; a daily timeline says nothing
           about them, and the date filters are hidden there for the same
           reason. Rendering it anyway cost five whole-history day rollups
@@ -428,7 +465,7 @@ function UsageTable({
                   >
                     {r.costReportedUSD > 0 && (
                       <div
-                        className="bg-accent/70"
+                        className="bg-accent"
                         style={{
                           width: `${(r.costReportedUSD / (r.costUSD || 1)) * 100}%`,
                         }}
@@ -436,7 +473,7 @@ function UsageTable({
                     )}
                     {r.costEstimatedUSD > 0 && (
                       <div
-                        className="bg-accent/30"
+                        className="bg-tool-read"
                         style={{
                           width: `${(r.costEstimatedUSD / (r.costUSD || 1)) * 100}%`,
                         }}
@@ -457,9 +494,9 @@ function UsageTable({
 function CostSplitLegend() {
   return (
     <span className="hidden items-center gap-1.5 font-mono text-micro text-ink-faint sm:inline-flex">
-      <span className="inline-block h-2 w-2 rounded-[2px] bg-accent/70" />
+      <span className="inline-block h-2 w-2 rounded-[2px] bg-accent" />
       reported
-      <span className="ml-1 inline-block h-2 w-2 rounded-[2px] bg-accent/30" />
+      <span className="ml-1 inline-block h-2 w-2 rounded-[2px] bg-tool-read" />
       estimated
     </span>
   );

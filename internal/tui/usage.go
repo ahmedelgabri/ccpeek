@@ -137,14 +137,22 @@ func (m Model) usageMaxScroll() int {
 func (m Model) viewUsage(width int) string {
 	f := m.usage
 	total, incomplete := 0.0, false
+	var reported, estimated float64
+	var tokenCount int64
 	if f.group == "blocks" {
 		for _, b := range m.usageData.blocks {
 			total += b.CostUSD
+			reported += b.CostReportedUSD
+			estimated += b.CostEstimatedUSD
+			tokenCount += tokens(b.Tokens)
 			incomplete = incomplete || b.UnpricedTokens > 0
 		}
 	} else {
 		for _, r := range m.usageData.rows {
 			total += r.CostUSD
+			reported += r.CostReportedUSD
+			estimated += r.CostEstimatedUSD
+			tokenCount += tokens(r.Tokens)
 			incomplete = incomplete || r.HasUnpriced
 		}
 	}
@@ -155,7 +163,7 @@ func (m Model) viewUsage(width int) string {
 	sections := []string{
 		ui.PageHeader("Usage", ui.Cost(total, incomplete)+" "+scope, width),
 		m.usageFilterBar(width),
-		"",
+		ui.Fit(ui.Ink(ui.Tokens(tokenCount)+" tokens  ")+ui.Fg("accent").Render(fmt.Sprintf("■ Reported $%.4f", reported))+ui.Fg("tool-read").Render(fmt.Sprintf("   ■ Estimated $%.4f", estimated)), width),
 	}
 	inner := max(1, width-4)
 	if f.group != "blocks" {
@@ -271,8 +279,8 @@ func (m Model) usageTable(width int) string {
 	for _, r := range rows {
 		maxCost = max(maxCost, r.CostUSD)
 	}
-	reported := theme.FgHex(theme.Mix(theme.RGB("accent"), theme.RGB("surface-2"), 0.7))
-	estimated := theme.FgHex(theme.Mix(theme.RGB("accent"), theme.RGB("surface-2"), 0.3))
+	reported := ui.Fg("accent")
+	estimated := ui.Fg("tool-read")
 	for _, r := range rows {
 		group := ui.Sanitize(r.Group)
 		switch {

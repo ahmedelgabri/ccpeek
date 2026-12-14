@@ -111,6 +111,26 @@ test("chronological edits and request samples link to their source messages", as
   await expect(page).toHaveURL(/seq=\d+/);
 });
 
+test("overview links to activity, usage separates pricing sources and comparison links to traces", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: "Open live monitor" }),
+  ).toHaveAttribute("href", "/live");
+  await page.goto("/usage");
+  const mix = page.getByRole("region", { name: "Cost sources" });
+  await expect(mix).toContainText("Reported");
+  await expect(mix).toContainText("Estimated");
+  const a = "claude-code|11111111-aaaa-bbbb-cccc-111111111111";
+  const b = "claude-code|22222222-aaaa-bbbb-cccc-222222222222";
+  await page.goto("/compare?" + new URLSearchParams({ a, b }));
+  const trace = page.getByRole("link", { name: "Trace A" });
+  await expect(trace).toHaveAttribute("href", session + "?tab=trace");
+  await page.getByRole("button", { name: "Swap compared sessions" }).click();
+  await expect(trace).toHaveAttribute("href", /22222222.*tab=trace/);
+});
+
 test("project drilldown and live monitor open archive sessions", async ({
   page,
 }) => {

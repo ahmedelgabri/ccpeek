@@ -593,6 +593,9 @@ func TestComparePicksTwoSessions(t *testing.T) {
 		}
 	}
 	fitsScreen(t, m, "compare")
+	if opened := press(t, m, "a"); opened.view != viewTail || opened.tail.id != a.ID || opened.sessTab != "trace" {
+		t.Fatal("compare should open trace A")
+	}
 	if m = press(t, m, "w"); m.compare.a.ID != b.ID {
 		t.Error("w did not swap the sessions")
 	}
