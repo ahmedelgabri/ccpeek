@@ -338,7 +338,6 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 	}
 	mo := m.motionFor(msg.String())
-	page := m.bodyHeight()
 	switch m.view {
 	case viewOverview:
 		if msg.String() == "d" {
@@ -412,14 +411,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "n", "N", "t", "enter":
 			return m.recentKey(msg.String())
 		}
-		switch mo {
-		case toTop:
-			m.pageScroll = 0
-		case toBottom:
-			m.pageScroll = 1 << 30 // View clamps the far end; it knows the page height
-		default:
-			m.pageScroll = max(0, min(m.pageScroll, m.overviewMaxScroll())+mo.step(page))
-		}
+		m.scrollPage(mo, m.viewOverview)
 	case viewFind:
 		return m.keyArchive(msg.String(), mo)
 	case viewSessions:
@@ -439,7 +431,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case viewScan:
 		return m.keyScan(msg.String(), mo)
 	case viewCompare:
-		m.pageScroll = scrollPage(m.pageScroll, mo, m.bodyHeight(), m.viewCompare(m.bodyWidth()))
+		m.scrollPage(mo, m.viewCompare)
 		return m.keyCompare(msg.String())
 	}
 	return m, nil

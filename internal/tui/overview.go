@@ -283,9 +283,3 @@ func (m Model) recentKey(key string) (Model, tea.Cmd) {
 	}
 	return m, nil
 }
-
-// overviewMaxScroll is how far the Overview page can scroll.
-func (m Model) overviewMaxScroll() int {
-	lines := strings.Count(m.viewOverview(m.bodyWidth()), "\n") + 1
-	return max(0, lines-m.bodyHeight())
-}

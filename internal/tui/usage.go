@@ -96,7 +96,7 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 				delta = -1
 			}
 			m.usageIndex = (i + delta + len(rows)) % len(rows)
-			m.pageScroll = max(0, m.usageMaxScroll()-(len(rows)-1-m.usageIndex)*2)
+			m.pageScroll = max(0, m.pageBottom(m.viewUsage)-(len(rows)-1-m.usageIndex)*2)
 			return m, nil
 		case "enter":
 			group := rows[i].Group
@@ -152,20 +152,8 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 		m.pageScroll = 0
 		return m, m.loadUsage()
 	}
-	switch mo {
-	case toTop:
-		m.pageScroll = 0
-	case toBottom:
-		m.pageScroll = 1 << 30
-	default:
-		m.pageScroll = max(0, min(m.pageScroll, m.usageMaxScroll())+mo.step(m.bodyHeight()))
-	}
+	m.scrollPage(mo, m.viewUsage)
 	return m, nil
-}
-
-func (m Model) usageMaxScroll() int {
-	lines := strings.Count(m.viewUsage(m.bodyWidth()), "\n") + 1
-	return max(0, lines-m.bodyHeight())
 }
 
 func (m Model) viewUsage(width int) string {

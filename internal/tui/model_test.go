@@ -654,6 +654,23 @@ func TestComparePicksTwoSessions(t *testing.T) {
 	}
 }
 
+func TestReportScrollAfterResize(t *testing.T) {
+	m := press(t, start(t, newFixture(t).svc).m, "2")
+	m = press(t, press(t, press(t, m, "v"), "j"), "v")
+	m = press(t, m, "G")
+	for _, height := range []int{10, 14} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: m.width, Height: height})
+		m = next.(Model)
+		if !strings.Contains(m.View(), "Cache write") {
+			t.Fatalf("expected the last comparison row at height %d", height)
+		}
+	}
+	m = press(t, m, "k")
+	if strings.Contains(m.View(), "Cache write") || !strings.Contains(m.View(), "Cache read") {
+		t.Fatalf("one key should scroll up one visible row after resize:\n%s", m.View())
+	}
+}
+
 // TestBroadRefreshesAreThrottled: the first change refreshes lists and
 // pages at once; a change right after a refresh waits for the interval
 // instead of reloading again, and is not dropped.

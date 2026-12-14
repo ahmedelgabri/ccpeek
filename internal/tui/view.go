@@ -26,21 +26,15 @@ func (m Model) View() string {
 	case viewFind:
 		body = m.viewArchive(m.bodyWidth())
 	case viewOverview:
-		lines := strings.Split(m.viewOverview(m.bodyWidth()), "\n")
-		scroll := min(m.pageScroll, max(0, len(lines)-h))
-		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
+		body = m.visiblePage(m.viewOverview(m.bodyWidth()))
 	case viewSessions:
 		body = m.viewSessionsPage(m.bodyWidth())
 	case viewTail:
 		body = m.viewSession(m.bodyWidth())
-	case viewInsights, viewCompare:
-		page := m.viewInsights
-		if m.view == viewCompare {
-			page = m.viewCompare
-		}
-		lines := strings.Split(page(m.bodyWidth()), "\n")
-		scroll := min(m.pageScroll, max(0, len(lines)-h))
-		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
+	case viewInsights:
+		body = m.visiblePage(m.viewInsights(m.bodyWidth()))
+	case viewCompare:
+		body = m.visiblePage(m.viewCompare(m.bodyWidth()))
 	case viewCommands:
 		body = m.viewCommands(m.bodyWidth())
 	case viewArtifacts:
@@ -50,9 +44,7 @@ func (m Model) View() string {
 	case viewScan:
 		body = m.viewScan(m.bodyWidth())
 	case viewUsage:
-		lines := strings.Split(m.viewUsage(m.bodyWidth()), "\n")
-		scroll := min(m.pageScroll, max(0, len(lines)-h))
-		body = strings.Join(lines[scroll:min(len(lines), scroll+h)], "\n")
+		body = m.visiblePage(m.viewUsage(m.bodyWidth()))
 	}
 	body = lipgloss.NewStyle().Width(m.bodyWidth()).Height(h).MaxHeight(h).Render(body)
 	return m.canvas.FlushUploads() + lipgloss.JoinVertical(lipgloss.Left, m.viewNavigation(), body, m.viewFooter())
@@ -60,6 +52,13 @@ func (m Model) View() string {
 
 func (m Model) bodyHeight() int { return max(1, m.height-2) }
 func (m Model) bodyWidth() int  { return max(1, m.width) }
+
+func (m Model) visiblePage(page string) string {
+	lines := strings.Split(page, "\n")
+	height := m.bodyHeight()
+	start := min(m.pageScroll, max(0, len(lines)-height))
+	return strings.Join(lines[start:min(len(lines), start+height)], "\n")
+}
 
 func (m Model) viewNavigation() string {
 	brand := ui.Ink(lipgloss.NewStyle().Bold(true).Render("ccpeek"))

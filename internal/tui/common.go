@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -36,6 +37,27 @@ func (r dateRange) label() string {
 		return "all time"
 	}
 	return fmt.Sprintf("last %d days", r)
+}
+
+func (m Model) pageBottom(render func(int) string) int {
+	return max(0, strings.Count(render(m.bodyWidth()), "\n")+1-m.bodyHeight())
+}
+
+func (m *Model) scrollPage(mo motion, render func(int) string) {
+	switch mo {
+	case noMotion:
+		return
+	case toTop:
+		m.pageScroll = 0
+	case toBottom:
+		// Keep the end visible as the terminal or report changes size.
+		m.pageScroll = math.MaxInt
+	default:
+		// After a resize the stored offset can be past the last visible row.
+		bottom := m.pageBottom(render)
+		current := min(m.pageScroll, bottom)
+		m.pageScroll = max(0, min(bottom, current+mo.step(m.bodyHeight())))
+	}
 }
 
 func (m Model) previewPage() int {

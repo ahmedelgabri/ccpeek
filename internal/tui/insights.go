@@ -172,7 +172,7 @@ func (m Model) keyInsights(key string, mo motion) (Model, tea.Cmd) {
 		m.pageScroll = 0
 		return m, m.loadInsights()
 	}
-	m.pageScroll = scrollPage(m.pageScroll, mo, m.bodyHeight(), m.viewInsights(m.bodyWidth()))
+	m.scrollPage(mo, m.viewInsights)
 	return m, nil
 }
 
@@ -188,18 +188,6 @@ func stepIn(list []string, current string, forward bool) string {
 		return list[(at+1)%len(list)]
 	}
 	return list[(at+len(list)-1)%len(list)]
-}
-
-// scrollPage applies a motion to a scrolling page whose content is page.
-func scrollPage(scroll int, mo motion, height int, page string) int {
-	bottom := max(0, strings.Count(page, "\n")+1-height)
-	switch mo {
-	case toTop:
-		return 0
-	case toBottom:
-		return bottom
-	}
-	return max(0, min(bottom, scroll+mo.step(height)))
 }
 
 func (m Model) viewInsights(width int) string {
