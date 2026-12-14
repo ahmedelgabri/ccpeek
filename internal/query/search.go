@@ -79,6 +79,7 @@ func (s *Service) Find(ctx context.Context, q string, f SearchFilter) (FindResul
 func (s *Service) Search(ctx context.Context, q string, f SearchFilter) ([]SearchHit, error) {
 	return s.search(ctx, q, f, nil)
 }
+
 func (s *Service) search(ctx context.Context, q string, f SearchFilter, count *int) ([]SearchHit, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {

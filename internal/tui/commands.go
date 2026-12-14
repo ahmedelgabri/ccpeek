@@ -27,8 +27,10 @@ type commandsMsg struct {
 	rows    []query.CommandRow
 }
 
-const commandsPage = 200
-const commandPreviewWidth = 100
+const (
+	commandsPage        = 200
+	commandPreviewWidth = 100
+)
 
 func (m Model) loadCommands(limit int) tea.Cmd {
 	return m.fetchCommands(m.cmdFilter, limit, false)

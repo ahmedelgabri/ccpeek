@@ -246,36 +246,36 @@ The terminal view is experimental: its keys, layout and graphics may change betw
 
 The terminal uses the same archive, change feed and colour palette as the web UI. It follows the terminal’s light or dark background.
 
-| Key                                                     | Action                                                                                 |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `1`–`8`                                                 | Overview, Projects, Usage, Insights, Commands, Artifacts, Scan, Compare                |
-| `P`, `F`, `tab`                                         | Projects, Find, cycle through all pages                                               |
-| `j` `k`, `ctrl+d` `ctrl+u`, `ctrl+f` `ctrl+b`, `gg` `G` | Move or scroll (arrows, page keys and home/end work too)                               |
-| `enter`, `esc`                                          | Open the selected item, go back                                                        |
-| `←` `→` or `[` `]`, `0` | Overall: previous or next recorded year, latest year |
-| `d`, `[` `]`, `h` `l`, `enter` `D` `W` | Overview: hourly view, week, occupied hour, open matching hour/day/week |
-| `n` `N`, `t` | Overview: select a recent session and open its Trace |
-| `b`, `i`, `f`, `A` | Projects: toggle the wide sidebar, toggle activity preview, follow newest, open project artifacts |
-| `n` `N`, `enter` | Usage: select a row and open matching sessions |
-| `h` `l`                                                 | Switch tabs (session page, Insights) or grouping (Usage)                               |
-| `p`                                                     | Projects: choose a project with `j/k` or search with `/`, then press `enter`             |
-| `t`                                                     | Projects or session page: open the tool trace                                          |
-| `p`, `[` `]`                                              | Transcript: open Replay, jump to the previous or next prompt                           |
-| `j` `k`, `space`, `+`, `n`, `enter`, `o`                     | Trace or Replay: step, play or pause, change speed, next failure, inspect, open message |
-| `n` `N`, `i`, `esc` | Transcript: select a visible call, inspect it, return to the same position |
-| `=` | Trace: open the next identical command when the inspected call shows a repeat |
-| `[` `]` | Trace: switch tracks. Context: jump between requests after compaction |
-| `z`, `c` | Subagents: fold a branch. Files: inspect the selected file history, switch to or from all changes |
-| `b`, `u`, `t` | Commands: switch between grouped and chronological lists, toggle exact runs, open the selected call |
-| `p`, `[` `]`, `s` | Artifacts: preview, select a linked session in detail, open that session |
-| `c` `C`, `e` | Insights: select an error cell, inspect occurrences |
-| `p`, `h` `l`, `t` | Find: filter by project, change category, open a matching call |
-| `a` `b`                                                 | Compare: open the first or second session’s trace                                     |
-| `f`                                                     | Transcript: toggle following new messages (`G` also resumes it)                        |
-| `a` `m` `d` `k` `/` `s` `c` `x`                         | Filters: agent, model, date range, artifact kind, text, subagents, compact rows, clear |
-| `v`                                                     | Projects: pick two sessions to compare (`w` swaps them)                                |
-| `i`, `t`                                                | Scan: ignore or restore a finding, show active or all                                  |
-| `r`, `q`                                                | Reload, quit                                                                           |
+| Key                                                     | Action                                                                                              |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `1`–`8`                                                 | Overview, Projects, Usage, Insights, Commands, Artifacts, Scan, Compare                             |
+| `P`, `F`, `tab`                                         | Projects, Find, cycle through all pages                                                             |
+| `j` `k`, `ctrl+d` `ctrl+u`, `ctrl+f` `ctrl+b`, `gg` `G` | Move or scroll (arrows, page keys and home/end work too)                                            |
+| `enter`, `esc`                                          | Open the selected item, go back                                                                     |
+| `←` `→` or `[` `]`, `0`                                 | Overall: previous or next recorded year, latest year                                                |
+| `d`, `[` `]`, `h` `l`, `enter` `D` `W`                  | Overview: hourly view, week, occupied hour, open matching hour/day/week                             |
+| `n` `N`, `t`                                            | Overview: select a recent session and open its Trace                                                |
+| `b`, `i`, `f`, `A`                                      | Projects: toggle the wide sidebar, toggle activity preview, follow newest, open project artifacts   |
+| `n` `N`, `enter`                                        | Usage: select a row and open matching sessions                                                      |
+| `h` `l`                                                 | Switch tabs (session page, Insights) or grouping (Usage)                                            |
+| `p`                                                     | Projects: choose a project with `j/k` or search with `/`, then press `enter`                        |
+| `t`                                                     | Projects or session page: open the tool trace                                                       |
+| `p`, `[` `]`                                            | Transcript: open Replay, jump to the previous or next prompt                                        |
+| `j` `k`, `space`, `+`, `n`, `enter`, `o`                | Trace or Replay: step, play or pause, change speed, next failure, inspect, open message             |
+| `n` `N`, `i`, `esc`                                     | Transcript: select a visible call, inspect it, return to the same position                          |
+| `=`                                                     | Trace: open the next identical command when the inspected call shows a repeat                       |
+| `[` `]`                                                 | Trace: switch tracks. Context: jump between requests after compaction                               |
+| `z`, `c`                                                | Subagents: fold a branch. Files: inspect the selected file history, switch to or from all changes   |
+| `b`, `u`, `t`                                           | Commands: switch between grouped and chronological lists, toggle exact runs, open the selected call |
+| `p`, `[` `]`, `s`                                       | Artifacts: preview, select a linked session in detail, open that session                            |
+| `c` `C`, `e`                                            | Insights: select an error cell, inspect occurrences                                                 |
+| `p`, `h` `l`, `t`                                       | Find: filter by project, change category, open a matching call                                      |
+| `a` `b`                                                 | Compare: open the first or second session’s trace                                                   |
+| `f`                                                     | Transcript: toggle following new messages (`G` also resumes it)                                     |
+| `a` `m` `d` `k` `/` `s` `c` `x`                         | Filters: agent, model, date range, artifact kind, text, subagents, compact rows, clear              |
+| `v`                                                     | Projects: pick two sessions to compare (`w` swaps them)                                             |
+| `i`, `t`                                                | Scan: ignore or restore a finding, show active or all                                               |
+| `r`, `q`                                                | Reload, quit                                                                                        |
 
 In terminals that support the Kitty graphics protocol (Kitty, Ghostty, Rex and others), charts are images; elsewhere they are drawn with text in the same colours. Set `CCPEEK_GRAPHICS=text` or `CCPEEK_GRAPHICS=kitty` to skip detection. Under tmux, images need `set -g allow-passthrough on`.
 

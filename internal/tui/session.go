@@ -58,6 +58,7 @@ func (m Model) openCall(ref sessionRef, seq int) (Model, tea.Cmd) {
 	m.pendingCall = &seq
 	return m, cmd
 }
+
 func (m Model) openTrace(ref sessionRef) (Model, tea.Cmd) {
 	m, cmd := m.openSession(ref)
 	m.sessTab = "trace"

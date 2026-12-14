@@ -740,6 +740,7 @@ func (h *handlers) find(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, hits)
 }
+
 func (h *handlers) search(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
 	f := query.SearchFilter{

@@ -30,13 +30,15 @@ var insightTabLabel = map[string]string{
 // errorKinds is the web page's ERROR_KINDS.
 const errorKinds = "api_error,aborted,tool_denied"
 
-type errorCell struct{ kind, class, day string }
-type insightsFilter struct {
-	cell  errorCell
-	agent string
-	days  dateRange
-	tab   string
-}
+type (
+	errorCell      struct{ kind, class, day string }
+	insightsFilter struct {
+		cell  errorCell
+		agent string
+		days  dateRange
+		tab   string
+	}
+)
 
 // insightsMsg is one tab's data; only the fields its tab reads are set.
 type insightsMsg struct {
@@ -403,6 +405,7 @@ func errorGrid(d insightsMsg, width, inner, height int) string {
 	}
 	return ui.Panel("Errors by class · active days", strings.Join(append(lines, rest...), "\n"), width)
 }
+
 func eventPanel(label string, events []query.EventRow, empty string, width, inner int) string {
 	body := ui.Faint(empty)
 	if len(events) > 0 {

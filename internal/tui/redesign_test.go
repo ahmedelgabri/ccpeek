@@ -66,6 +66,7 @@ func TestOverviewSelectAndProjectPreview(t *testing.T) {
 		t.Fatal("follow newest did not select first session")
 	}
 }
+
 func TestOverviewYears(t *testing.T) {
 	m := start(t, newFixture(t).svc).m
 	m.width, m.height = 60, 16
@@ -138,6 +139,7 @@ func TestUsageDrillDown(t *testing.T) {
 		t.Fatalf("missing usage day %s: %s", day, m.View())
 	}
 }
+
 func TestErrorGridSelection(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "4")
 	m.width, m.height = 60, 16
@@ -394,13 +396,13 @@ func TestSubagentBranchNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested := filepath.Join(dir, "workflows", "wf_1")
-	if err := os.MkdirAll(nested, 0755); err != nil {
+	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nested, "agent-leaf.jsonl"), []byte(strings.ReplaceAll(turn, "Audit login logs", "Nested audit")), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(nested, "agent-leaf.jsonl"), []byte(strings.ReplaceAll(turn, "Audit login logs", "Nested audit")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nested, "agent-leaf.meta.json"), []byte(`{"parentAgentId":"child","agentType":"workflow-subagent"}`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(nested, "agent-leaf.meta.json"), []byte(`{"parentAgentId":"child","agentType":"workflow-subagent"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	fx.run()
@@ -485,6 +487,7 @@ func TestInspectFromTranscriptAndFiles(t *testing.T) {
 		t.Fatal("lost grouped file")
 	}
 }
+
 func TestTraceRepeatsExactCommand(t *testing.T) {
 	fx := newFixture(t)
 	f, err := os.OpenFile(fx.source, os.O_APPEND|os.O_WRONLY, 0)

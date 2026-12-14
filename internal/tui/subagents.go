@@ -2,9 +2,10 @@ package tui
 
 import (
 	"fmt"
-	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ahmedelgabri/ccpeek/internal/query"
 	"github.com/ahmedelgabri/ccpeek/internal/tui/ui"

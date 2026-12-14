@@ -154,6 +154,7 @@ func TestProjectActivity(t *testing.T) {
 		}
 	}
 }
+
 func TestOverviewArchiveYears(t *testing.T) {
 	ctx := context.Background()
 	store, table := newStore(t)
@@ -473,6 +474,7 @@ func TestFindCombinesSources(t *testing.T) {
 		t.Fatal("no traceable file match")
 	}
 }
+
 func TestArchiveSearchScopes(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()

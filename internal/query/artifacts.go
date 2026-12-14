@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/ahmedelgabri/ccpeek/internal/db"
 	"strings"
+
+	"github.com/ahmedelgabri/ccpeek/internal/db"
 )
 
 // ArtifactSummary is one row of the `artifacts` op.

@@ -46,6 +46,7 @@ func (m *Model) previewSession(s query.SessionSummary) tea.Cmd {
 		return previewLoaded{request, data}
 	}
 }
+
 func (m Model) previewLines(width int) []string {
 	mode := "Selected · f follow newest"
 	if m.view == viewTail {
