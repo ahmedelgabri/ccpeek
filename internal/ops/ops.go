@@ -248,10 +248,13 @@ func Registry() []Op {
 			Params: []Param{
 				{Name: "query", Type: "string", Desc: "Search terms", Required: true, Positional: true, Variadic: true},
 				agentParam,
+				{Name: "scope", Type: "string", Desc: "Restrict to message or artifact text, or search literal file paths (file) or commands (command)"},
+				{Name: "project", Type: "string", Desc: "Filter by workspace path substring"},
 				limitParam("Maximum hits", query.SearchLimit),
 			},
 			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
 				out, err := svc.Search(ctx, a.Str["query"], query.SearchFilter{
+					Scope: a.Str["scope"], Project: a.Str["project"],
 					Agent: a.Str["agent"], Limit: a.Int["limit"],
 				})
 				return markSnippets(out), len(out) == 0, err

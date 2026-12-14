@@ -400,8 +400,8 @@ export const api = {
     limit?: string;
   }) => get<UsageRow[]>("/usage", filters),
 
-  search: (q: string, agent = "", limit = "20") =>
-    get<SearchHit[]>("/search", { query: q, agent, limit }),
+  search: (q: string, agent = "", limit = "20", scope = "", project = "") =>
+    get<SearchHit[]>("/search", { query: q, agent, limit, scope, project }),
 
   stats: () => get<Stats>("/stats"),
   projects: () => get<(WorkspaceStat & { usage?: UsageRow })[]>("/projects"),

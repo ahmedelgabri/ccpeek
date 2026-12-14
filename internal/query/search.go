@@ -24,8 +24,10 @@ type SearchHit struct {
 
 // SearchFilter narrows the search op.
 type SearchFilter struct {
-	Agent string
-	Limit int
+	Agent   string
+	Scope   string
+	Project string
+	Limit   int
 }
 
 // Snippet match delimiters. FTS5 wraps matched terms in these, and the
@@ -53,8 +55,25 @@ func (s *Service) Search(ctx context.Context, q string, f SearchFilter) ([]Searc
 
 	where := ""
 	args := []any{ftsQuery(q)}
+	switch f.Scope {
+	case "command", "file":
+		return s.searchToolText(ctx, q, f)
+	case "message":
+		where = " AND d.session_id IS NOT NULL"
+	case "artifact":
+		where = " AND d.artifact_id IS NOT NULL"
+	case "":
+	default:
+		return nil, fmt.Errorf("%w: unknown search scope %q", ErrBadRequest, f.Scope)
+	}
+	if f.Project != "" {
+		where += ` AND (instr(lower(se.cwd),lower(?))>0 OR EXISTS (
+			SELECT 1 FROM artifact_sessions x JOIN sessions src ON src.id=x.session_id
+			WHERE x.artifact_id=d.artifact_id AND instr(lower(src.cwd),lower(?))>0))`
+		args = append(args, f.Project, f.Project)
+	}
 	if f.Agent != "" {
-		where = `AND COALESCE(sa.slug, aa.slug) = ?`
+		where += ` AND COALESCE(sa.slug, aa.slug) = ?`
 		args = append(args, f.Agent)
 	}
 	args = append(args, f.Limit)
@@ -88,6 +107,41 @@ func (s *Service) Search(ctx context.Context, q string, f SearchFilter) ([]Searc
 		}
 		h.SessionID = sessionID.String
 		h.Artifact = artifact.String
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// File paths and commands are not FTS documents. Match the literal text
+// (including punctuation) and return only a window around the first hit.
+func (s *Service) searchToolText(ctx context.Context, q string, f SearchFilter) ([]SearchHit, error) {
+	column := "tc.file_path"
+	if f.Scope == "command" {
+		column = "tc.command"
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, `
+		WITH hits AS (
+		SELECT a.slug,se.external_id,se.title,tc.message_seq,`+column+` AS body,
+			instr(lower(`+column+`),lower(?1)) AS pos
+		FROM tool_calls tc JOIN sessions se ON tc.session_id=se.id JOIN agents a ON a.id=se.agent_id
+		WHERE (?2='' OR a.slug=?2) AND (?3='' OR instr(lower(se.cwd),lower(?3))>0)
+		  AND instr(lower(`+column+`),lower(?1))>0
+		ORDER BY tc.started_at DESC,tc.id DESC LIMIT ?4
+		)
+		SELECT slug,external_id,title,message_seq,
+			substr(body,max(1,pos-60),min(60,pos-1)) || char(2) ||
+			substr(body,pos,length(?1)) || char(3) || substr(body,pos+length(?1),90)
+		FROM hits`, q, f.Agent, f.Project, f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SearchHit
+	for rows.Next() {
+		h := SearchHit{DocType: f.Scope}
+		if err := rows.Scan(&h.Agent, &h.SessionID, &h.Title, &h.Seq, &h.Snippet); err != nil {
+			return nil, err
+		}
 		out = append(out, h)
 	}
 	return out, rows.Err()

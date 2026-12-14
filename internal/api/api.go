@@ -690,6 +690,7 @@ func (h *handlers) pricing(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) search(w http.ResponseWriter, r *http.Request) {
 	p := newParams(r)
 	f := query.SearchFilter{
+		Scope: p.Str("scope"), Project: p.Str("project"),
 		Agent: p.Str("agent"),
 		Limit: p.Int("limit"),
 	}

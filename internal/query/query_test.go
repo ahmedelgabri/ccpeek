@@ -369,6 +369,34 @@ func TestSearch(t *testing.T) {
 	}
 }
 
+func TestArchiveSearchScopes(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	for scope, q := range map[string]string{"file": "login.go", "message": "rate limiting", "artifact": "rate limiting"} {
+		hits, err := s.Search(ctx, q, SearchFilter{Scope: scope})
+		if err != nil || len(hits) == 0 {
+			t.Fatalf("%s search: %v %v", scope, hits, err)
+		}
+		for _, h := range hits {
+			if (scope == "artifact") != (h.Artifact != "") || !strings.Contains(h.Snippet, SnippetOpen) {
+				t.Fatalf("unexpected %s result: %+v", scope, h)
+			}
+		}
+		hits, err = s.Search(ctx, q, SearchFilter{Scope: scope, Project: "/not-a-fixture/"})
+		if err != nil || len(hits) != 0 {
+			t.Fatalf("project filter: %v %v", hits, err)
+		}
+	}
+	cmds, err := s.Commands(ctx, CommandsFilter{Limit: 1})
+	if err != nil || len(cmds) == 0 {
+		t.Fatalf("missing fixture command: %v", err)
+	}
+	hits, err := s.Search(ctx, cmds[0].Command, SearchFilter{Scope: "command", Agent: cmds[0].Agent})
+	if err != nil || len(hits) == 0 || hits[0].SessionID != cmds[0].SessionID {
+		t.Fatalf("command search: %v %v", hits, err)
+	}
+}
+
 // TestReasoningSemanticsAcrossProviders pins the provider-specific
 // reasoning contract end to end: OpenCode reports reasoning ADDITIVELY
 // (folded into billable output by its adapter), Codex reports it as a
