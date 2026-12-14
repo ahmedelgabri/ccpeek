@@ -291,6 +291,10 @@ test("Overview opens sessions with recorded activity in the selected UTC hour", 
   await page.getByLabel("Week ending").fill("2026-07-01");
   const grid = page.getByRole("region", { name: "Messages per hour" });
   await expect(grid.getByText("2026-06-25 – 2026-07-01")).toBeVisible();
+  await grid.getByRole("button", { name: "Previous week" }).click();
+  await expect(page.getByLabel("Week ending")).toHaveValue("2026-06-24");
+  await grid.getByRole("button", { name: "Next week" }).click();
+  await expect(page.getByLabel("Week ending")).toHaveValue("2026-07-01");
   await grid.getByRole("link", { name: /2026-07-01 10:00 UTC:/ }).click();
   await expect(page).toHaveURL(/during=2026-07-01T10/);
   await expect(

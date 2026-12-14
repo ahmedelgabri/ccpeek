@@ -73,6 +73,8 @@ export function fullWhen(ts: string): string | undefined {
 // The day keys, not the display formats: what the heatmap, the sparklines
 // and the date presets index by.
 
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** utcDay is the YYYY-MM-DD an instant falls on in UTC — the key the API's
  *  activity days and `?since=`/`?until=` are written in. */
 export function utcDay(d: Date): string {

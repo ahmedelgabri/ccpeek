@@ -1,4 +1,3 @@
-import { ActivityStrip } from "../ui";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
@@ -14,9 +13,10 @@ import {
   type DayActivity,
   type ActivityWeek,
 } from "../api";
-import { fmtWhen, fullWhen, todayUTC, utcDay } from "../time";
+import { DAY_MS, fmtWhen, fullWhen, todayUTC, utcDay } from "../time";
 import { ErrorPanel } from "../ErrorState";
 import {
+  ActivityStrip,
   AgentChip,
   AgentDot,
   ChartPanel,
@@ -27,6 +27,7 @@ import {
   KindBars,
   Money,
   PageHeader,
+  PeriodNav,
   Panel,
   Sparkline,
   Segmented,
@@ -142,35 +143,31 @@ export function OverviewPage() {
           label="Sessions by day · UTC"
           controls={
             selected && (
-              <div className="ml-auto flex items-center gap-2">
-                <button
-                  type="button"
-                  className="trace-link p-1 disabled:opacity-30"
-                  aria-label="Previous year"
-                  disabled={position <= 0}
-                  onClick={() => setFilter({ year: years[position - 1] })}
+              <div className="ml-auto">
+                <PeriodNav
+                  label="year"
+                  previous={
+                    position > 0
+                      ? () => setFilter({ year: years[position - 1] })
+                      : undefined
+                  }
+                  next={
+                    position < years.length - 1
+                      ? () => setFilter({ year: years[position + 1] })
+                      : undefined
+                  }
                 >
-                  ←
-                </button>
-                <select
-                  aria-label="Activity year"
-                  className="trace-field"
-                  value={selected}
-                  onChange={(e) => setFilter({ year: e.target.value })}
-                >
-                  {years.map((y) => (
-                    <option key={y}>{y}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="trace-link p-1 disabled:opacity-30"
-                  aria-label="Next year"
-                  disabled={position >= years.length - 1}
-                  onClick={() => setFilter({ year: years[position + 1] })}
-                >
-                  →
-                </button>
+                  <select
+                    aria-label="Activity year"
+                    className="trace-field"
+                    value={selected}
+                    onChange={(e) => setFilter({ year: e.target.value })}
+                  >
+                    {years.map((y) => (
+                      <option key={y}>{y}</option>
+                    ))}
+                  </select>
+                </PeriodNav>
               </div>
             )
           }
@@ -437,7 +434,7 @@ function Hourly({
 }) {
   const max = Math.max(1, ...w.hours.flat());
   const day = (offset: number) =>
-    utcDay(new Date(Date.parse(w.since) + offset * 86400000));
+    utcDay(new Date(Date.parse(w.since) + offset * DAY_MS));
   const total = w.hours.flat().reduce((a, b) => a + b, 0);
   return (
     <ChartPanel
@@ -449,29 +446,21 @@ function Hourly({
             {w.since} – {w.until}
           </span>
           <div className="ml-auto flex items-center gap-3">
-            <button
-              className="trace-link"
-              aria-label="Previous week"
-              onClick={() => onChange(day(-1))}
+            <PeriodNav
+              label="week"
+              previous={() => onChange(day(-1))}
+              next={() => onChange(day(13))}
             >
-              ←
-            </button>
-            <label className="trace-meta">
-              Week ending{" "}
-              <input
-                className="trace-field"
-                type="date"
-                value={w.until}
-                onChange={(e) => e.target.value && onChange(e.target.value)}
-              />
-            </label>
-            <button
-              className="trace-link"
-              aria-label="Next week"
-              onClick={() => onChange(day(13))}
-            >
-              →
-            </button>
+              <label className="trace-meta">
+                Week ending{" "}
+                <input
+                  className="trace-field"
+                  type="date"
+                  value={w.until}
+                  onChange={(e) => e.target.value && onChange(e.target.value)}
+                />
+              </label>
+            </PeriodNav>
             <button className="trace-link" onClick={() => onChange("latest")}>
               Latest
             </button>
@@ -678,7 +667,6 @@ function WorkspacesByCost({
 // something the grid can actually answer.
 const CELL = 13;
 const GAP = 3;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS = [
   "Jan",
   "Feb",

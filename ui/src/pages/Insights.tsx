@@ -20,6 +20,7 @@ import {
   LoadError,
   PageHeader,
   PageSplit,
+  PeriodNav,
   Panel,
   Segmented,
   SkeletonRows,
@@ -28,7 +29,7 @@ import {
 } from "../ui";
 import { Link } from "@tanstack/react-router";
 import { InspectorPages } from "../paged";
-import { fmtDuration, fmtWhen, fullWhen, utcDay } from "../time";
+import { DAY_MS, fmtDuration, fmtWhen, fullWhen, utcDay } from "../time";
 import { EventList, groupPRs, PRLink } from "./insights/events";
 import { EffortTab } from "./insights/effort";
 import { TABLE_BODY, TableHead } from "./insights/table";
@@ -126,11 +127,10 @@ function ErrorMatrix({
   const [end, setEnd] = useState("");
   const first = f.since || dates[0];
   const last = f.until || dates.at(-1) || "";
-  const dayMs = 86_400_000;
   const through = Date.parse(end || last);
   const days = Number.isFinite(through)
     ? Array.from({ length: 14 }, (_, i) =>
-        utcDay(new Date(through - (13 - i) * dayMs)),
+        utcDay(new Date(through - (13 - i) * DAY_MS)),
       ).filter((d) => d >= first)
     : [];
   const cells = new Map(rows.map((r) => [errorKey(r) + "/" + r.day, r.count]));
@@ -144,7 +144,7 @@ function ErrorMatrix({
   });
   function shift(n: number) {
     setEnd(
-      utcDay(new Date(Math.min(Date.parse(last), through + n * 14 * dayMs))),
+      utcDay(new Date(Math.min(Date.parse(last), through + n * 14 * DAY_MS))),
     );
     choose(selected);
   }
@@ -153,27 +153,15 @@ function ErrorMatrix({
       <div className="matrix-row microlabel">
         <span>Error class</span>
         {days.length > 0 && (
-          <span className="flex items-center justify-between gap-1">
-            <button
-              aria-label="Previous 14 days"
-              disabled={days[0] <= first}
-              className="disabled:invisible"
-              onClick={() => shift(-1)}
-            >
-              ←
-            </button>
+          <PeriodNav
+            label="14 days"
+            previous={days[0] > first ? () => shift(-1) : undefined}
+            next={end && end < last ? () => shift(1) : undefined}
+          >
             <span title={days[0] + " – " + days.at(-1) + " UTC"}>
               {days[0].slice(5)} – {days.at(-1)?.slice(5)}
             </span>
-            <button
-              aria-label="Next 14 days"
-              disabled={!end || end >= last}
-              className="disabled:invisible"
-              onClick={() => shift(1)}
-            >
-              →
-            </button>
-          </span>
+          </PeriodNav>
         )}
         <span
           className="text-right"

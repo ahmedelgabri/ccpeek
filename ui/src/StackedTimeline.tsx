@@ -17,7 +17,7 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import { cssColor, useResolvedTheme } from "./theme";
 import { EmptyNote, Panel } from "./ui";
-import { utcDay } from "./time";
+import { DAY_MS, utcDay } from "./time";
 
 echarts.use([
   BarChart,
@@ -141,13 +141,13 @@ function buildOption({
       max: hi + pad,
       axisLine: { lineStyle: { color: pal.edge } },
       axisTick: { show: false },
-      minInterval: 86_400_000,
-      splitNumber: hi - lo < 14 * 86_400_000 ? 14 : 6,
+      minInterval: DAY_MS,
+      splitNumber: hi - lo < 14 * DAY_MS ? 14 : 6,
       axisLabel: {
         color: pal.inkDim,
         fontSize: 11,
         hideOverlap: true,
-        formatter: hi - lo < 31 * 86_400_000 ? "{dd}" : undefined,
+        formatter: hi - lo < 31 * DAY_MS ? "{dd}" : undefined,
       },
     },
     yAxis: {
@@ -439,11 +439,10 @@ export function StackedTimeline({
         return;
       // The API accepts inclusive days. Only include midnight samples inside
       // the selected interval, and coalesce wheel and slider events.
-      const day = 86_400_000;
       // The time axis is padded so the outer bars aren't clipped. Never
       // widen the query to include dates in that padding.
       const since = utcDay(
-        new Date(Math.max(lo, Math.ceil(startValue / day) * day)),
+        new Date(Math.max(lo, Math.ceil(startValue / DAY_MS) * DAY_MS)),
       );
       const until = utcDay(new Date(Math.max(lo, Math.min(endValue, hi))));
       timer = window.setTimeout(

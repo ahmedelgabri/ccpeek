@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AGENT_COLOR, fmtCost } from "./api";
-import { todayUTC, utcDay } from "./time";
+import { DAY_MS, todayUTC, utcDay } from "./time";
 
 // The palette's shortcut is Cmd on Apple platforms and Ctrl everywhere
 // else. The handler always accepted both; the hint claimed ⌘ on every
@@ -269,6 +269,42 @@ export function useChartWidth() {
     return () => observer.disconnect();
   }, []);
   return { box, width };
+}
+
+export function PeriodNav({
+  label,
+  previous,
+  next,
+  children,
+}: {
+  label: string;
+  previous?: () => void;
+  next?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className="flex min-w-0 items-center justify-between gap-1">
+      <button
+        type="button"
+        className="trace-link p-1 disabled:opacity-30"
+        aria-label={`Previous ${label}`}
+        disabled={!previous}
+        onClick={previous}
+      >
+        ←
+      </button>
+      {children}
+      <button
+        type="button"
+        className="trace-link p-1 disabled:opacity-30"
+        aria-label={`Next ${label}`}
+        disabled={!next}
+        onClick={next}
+      >
+        →
+      </button>
+    </span>
+  );
 }
 
 export function TimeAxis({ label }: { label: (fraction: number) => string }) {
@@ -1162,7 +1198,7 @@ function presetRange(days: number | "month" | "all"): [string, string] {
     );
     return [utcDay(first), utcDay(today)];
   }
-  const from = new Date(today.getTime() - (days - 1) * 86_400_000);
+  const from = new Date(today.getTime() - (days - 1) * DAY_MS);
   return [utcDay(from), utcDay(today)];
 }
 
