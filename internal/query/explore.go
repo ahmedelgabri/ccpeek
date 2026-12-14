@@ -392,16 +392,22 @@ func (s *Service) RecentFiles(ctx context.Context, project string) ([]FileTouch,
 
 // CommandRow is one shell command with its session context.
 type CommandRow struct {
-	ToolSeq   int    `json:"toolSeq"`
-	Command   string `json:"command"`
-	At        string `json:"at,omitempty"`
-	Agent     string `json:"agent"`
-	SessionID string `json:"sessionId"`
-	CWD       string `json:"cwd,omitempty"`
+	SessionTitle string `json:"sessionTitle,omitempty"`
+	RunID        int    `json:"runId"`
+	Status       string `json:"status,omitempty"`
+	Runs         int    `json:"runs,omitempty"`
+	ToolSeq      int    `json:"toolSeq"`
+	Command      string `json:"command"`
+	At           string `json:"at,omitempty"`
+	Agent        string `json:"agent"`
+	SessionID    string `json:"sessionId"`
+	CWD          string `json:"cwd,omitempty"`
 }
 
 // CommandsFilter narrows the commands op.
 type CommandsFilter struct {
+	Grouped bool
+	SameAs  int
 	Agent   string
 	Project string // substring of the session cwd
 	Query   string // substring of the command text
@@ -425,10 +431,9 @@ const commandsFrom = `
 // newest-first op below and the oldest-first export walk in EachCommand.
 // One text, so a column added to one reading cannot go missing from the
 // other.
-const commandsSelect = `
-	SELECT tc.seq, tc.command,
-	       COALESCE(tc.started_at, ''),
-	       a.slug, se.external_id, se.cwd` + commandsFrom
+const commandFields = `tc.seq, tc.command, COALESCE(tc.started_at, ''),
+       a.slug, se.external_id, se.cwd,tc.id,tc.result_status,substr(se.title,1,160)`
+const commandsSelect = "SELECT " + commandFields + ",0" + commandsFrom
 
 // clauses renders the filter as WHERE fragments and their arguments,
 // shared by both readings so one filter cannot mean two different sets.
@@ -449,6 +454,10 @@ func (f CommandsFilter) clauses() ([]string, []any) {
 	if f.Query != "" {
 		where = append(where, `tc.command LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(f.Query)+"%")
+	}
+	if f.SameAs != 0 {
+		where = append(where, "tc.command = (SELECT command FROM tool_calls WHERE id=? AND kind='shell')")
+		args = append(args, f.SameAs)
 	}
 	// Ordered and filtered on tc.started_at ALONE, not a COALESCE with the
 	// session's timestamp: no index can supply an expression, so the
@@ -473,7 +482,7 @@ func scanCommands(rows *sql.Rows, fn func(CommandRow) error) error {
 	defer rows.Close()
 	for rows.Next() {
 		var c CommandRow
-		if err := rows.Scan(&c.ToolSeq, &c.Command, &c.At, &c.Agent, &c.SessionID, &c.CWD); err != nil {
+		if err := rows.Scan(&c.ToolSeq, &c.Command, &c.At, &c.Agent, &c.SessionID, &c.CWD, &c.RunID, &c.Status, &c.SessionTitle, &c.Runs); err != nil {
 			return err
 		}
 		if err := fn(c); err != nil {
@@ -497,10 +506,19 @@ func (s *Service) Commands(ctx context.Context, f CommandsFilter) ([]CommandRow,
 	where, args := f.clauses()
 	args = append(args, f.Limit, f.Offset)
 
-	rows, err := s.store.ReadDB().QueryContext(ctx, commandsSelect+
-		strings.Join(where, " AND ")+`
-		ORDER BY tc.started_at DESC, tc.id DESC
-		LIMIT ? OFFSET ?`, args...)
+	clause := strings.Join(where, " AND ")
+	sql := commandsSelect + clause + " ORDER BY tc.started_at DESC, tc.id DESC"
+	if f.Grouped {
+		sql = `WITH ranked AS (
+ SELECT tc.id,COUNT(*) OVER (PARTITION BY tc.command) AS runs,
+ ROW_NUMBER() OVER (PARTITION BY tc.command ORDER BY tc.started_at DESC,tc.id DESC) AS position
+ ` + commandsFrom + clause + `)
+ SELECT ` + commandFields + `,ranked.runs FROM ranked
+ JOIN tool_calls tc ON tc.id=ranked.id JOIN sessions se ON se.id=tc.session_id
+ JOIN agents a ON a.id=se.agent_id WHERE ranked.position=1
+ ORDER BY ranked.runs DESC,tc.started_at DESC,tc.id DESC`
+	}
+	rows, err := s.store.ReadDB().QueryContext(ctx, sql+" LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing commands: %w", err)
 	}

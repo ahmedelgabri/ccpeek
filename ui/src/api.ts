@@ -252,6 +252,10 @@ export interface Stats {
 }
 
 export interface CommandRow {
+  sessionTitle?: string;
+  runId: number;
+  runs?: number;
+  status?: string;
   toolSeq: number;
   command: string;
   at?: string;
@@ -436,6 +440,8 @@ export const api = {
     get<FileTouch[]>("/recent-files", { project }),
 
   commands: (filters: {
+    grouped?: string;
+    same_as?: number;
     agent?: string;
     project?: string;
     query?: string;

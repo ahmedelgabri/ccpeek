@@ -268,12 +268,15 @@ func Registry() []Op {
 				agentParam,
 				{Name: "project", Type: "string", Desc: "Substring of the session workspace path"},
 				{Name: "query", Type: "string", Desc: "Substring of the command text"},
+				{Name: "grouped", Type: "boolean", Desc: "Newest run and count per exact command, most frequent first"},
+				{Name: "same_as", Type: "integer", Desc: "Runs with the exact command of this runId in the current index"},
 				sinceParam, untilParam,
 				limitParam("Maximum results", query.CommandsLimit),
 				{Name: "offset", Type: "integer", Desc: "Pagination offset"},
 			},
 			Run: func(ctx context.Context, svc *query.Service, a Args) (any, bool, error) {
 				out, err := svc.Commands(ctx, query.CommandsFilter{
+					Grouped: a.Bool["grouped"], SameAs: a.Int["same_as"],
 					Agent: a.Str["agent"], Project: a.Str["project"],
 					Query: a.Str["query"], Since: a.Str["since"],
 					Until: a.Str["until"], Limit: a.Int["limit"],

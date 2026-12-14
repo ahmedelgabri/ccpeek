@@ -120,7 +120,7 @@ func TestStatsCommandsCountMatchesTheBrowsableList(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessionID, err := w.UpsertSession(canon.Session{
-		Agent: "claude-code", ExternalID: "cmd-tile",
+		Agent: "claude-code", ExternalID: "cmd-tile", Title: "Run diagnostics",
 	}, "h-cmd-tile")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestStatsCommandsCountMatchesTheBrowsableList(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		if err := w.InsertToolCall(sessionID, canon.ToolCall{
 			Seq: i, Name: "Bash", Kind: canon.ToolShell,
-			Command:   fmt.Sprintf("echo %d", i),
+			Command:   fmt.Sprintf("echo %d", i%2),
 			StartedAt: base.Add(time.Duration(i) * time.Minute),
 		}); err != nil {
 			t.Fatal(err)
@@ -160,6 +160,14 @@ func TestStatsCommandsCountMatchesTheBrowsableList(t *testing.T) {
 	}
 	if len(list) != 3 {
 		t.Fatalf("browsable commands = %d, want 3", len(list))
+	}
+	groups, err := svc.Commands(ctx, CommandsFilter{Grouped: true, Limit: 1})
+	if err != nil || len(groups) != 1 || groups[0].Runs != 2 || groups[0].ToolSeq != 2 {
+		t.Fatalf("expected newest of two exact runs: %+v %v", groups, err)
+	}
+	older, err := svc.Commands(ctx, CommandsFilter{SameAs: groups[0].RunID, Offset: 1})
+	if err != nil || len(older) != 1 || older[0].ToolSeq != 0 || older[0].SessionTitle != "Run diagnostics" {
+		t.Fatalf("expected original run: %+v %v", older, err)
 	}
 	if st.Commands != len(list) {
 		t.Errorf("stats commands tile = %d, list shows %d", st.Commands, len(list))

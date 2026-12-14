@@ -582,6 +582,7 @@ func (h *handlers) commands(w http.ResponseWriter, r *http.Request) {
 	// handler consumes visible in one place.
 	format := p.Str("format")
 	f := query.CommandsFilter{
+		Grouped: p.Bool("grouped"), SameAs: p.Int("same_as"),
 		Agent:   p.Str("agent"),
 		Project: p.Str("project"),
 		Query:   p.Str("query"),
