@@ -1,5 +1,13 @@
 # Trace redesign
 
+## Shared controls, previews and terminal charts
+
+- Split the preceding redesign follow-up into 28 local commits (`d2069c23` through `87b6767d`). Verified the committed tree separately with the original pricing snapshot and 116 browser tests. The consolidation below follows that stack.
+- Web: Artifacts, Files history and Subagents now use the same `PageSplit` as Commands, Scan, Find and Insights. Long previews scroll with the document. Fitting panels and the artifact category list stay visible. Long Markdown table cells wrap on narrow screens.
+- Web: shared card, input, action, source link and excerpt styles replace repeated definitions. Date presets now use `Segmented` with arrow keys, Home and End. Custom date bounds remain editable.
+- Terminal: Find, Artifacts, Commands and Insights use `ui.Preview` to size the list and details together. Stacked artifact previews can use the full terminal width. Usage and Effort share `Canvas.DailyBars` for UTC dates, gaps, legends and axis labels. Usage retains zero-cost days and marks agents with unpriced usage as incomplete without drawing a false cost bar.
+- Verified 118 browser tests, Go tests, embedded UI tests, vet, TypeScript, production build and formatting. Checked web layouts at 320, 390, 768, 1024 and 1366 pixels in both themes. Oxlint still reports the existing loop warning in `useSessionData.ts`.
+
 ## Web chart and scrolling follow-up
 
 - Search starts in Cmd+K or the Search button. Find is no longer a main navigation tab. View all results and Cmd/Ctrl+Enter still open the full results with the search filters. The terminal Find shortcut is unchanged.
