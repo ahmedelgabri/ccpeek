@@ -135,7 +135,7 @@ func activitySummary(group []TranscriptMessage) string {
 	return strings.Join(parts, " · ")
 }
 
-var wrapper = regexp.MustCompile(`(?s)^<([a-z_-]+)(?: [^>]*)?>(.*?)</([a-z_-]+)>`)
+var wrapper = regexp.MustCompile(`^<([a-z_-]+)(?: [^>]*)?>`)
 
 // Only consume complete, known envelopes. A pasted tag, a path beginning
 // with "/" or an unfamiliar extension must not swallow a user's request.
@@ -156,14 +156,19 @@ func userEntry(agent, text, images string) (kind, label, body, note string) {
 	var streams []string
 	for strings.HasPrefix(s, "<") {
 		match := wrapper.FindStringSubmatch(s)
-		if match == nil || match[1] != match[3] {
+		if match == nil {
 			break
 		}
-		tag, value := match[1], strings.TrimSpace(match[2])
+		tag := match[1]
+		value, rest, found := strings.Cut(s[len(match[0]):], "</"+tag+">")
+		if !found {
+			break
+		}
+		value, rest = strings.TrimSpace(value), strings.TrimSpace(rest)
 		if (agent == "pi") != (tag == "skill") {
 			break
 		}
-		rest := strings.TrimSpace(s[len(match[0]):])
+
 		switch tag {
 		case "command-name", "command-args", "command-message":
 			if len(streams) > 0 {
@@ -288,12 +293,13 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	if raw == "" {
 		return
 	}
+	type block struct {
+		Type, Text, Thinking string
+		ToolUseID            string `json:"tool_use_id"`
+	}
 	var payload struct {
-		ToolCallID string
-		Content    []struct {
-			Type, Text, Thinking string
-			ToolUseID            string `json:"tool_use_id"`
-		}
+		ToolCallID     string
+		Content, Parts []block
 	}
 	if json.Unmarshal([]byte(raw), &payload) != nil {
 		return
@@ -301,12 +307,15 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	t.resultID = payload.ToolCallID
 	var parts []TimelinePart
 	results := 0
+	if agent == "opencode" {
+		payload.Content = payload.Parts
+	}
 	for _, b := range payload.Content {
 		switch b.Type {
 		case "tool_result":
 			results++
 			t.resultID = b.ToolUseID
-		case "document", "input_image", "input_file":
+		case "document", "input_image", "input_file", "file":
 			t.Context = strings.TrimSpace(t.Context + "\n" + b.Type + " · preview unavailable")
 			if m.Text == "" && len(m.Images) == 0 {
 				t.Type, t.Label = "context", "Attachment"
@@ -315,23 +324,15 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 			if b.Text != "" {
 				parts = append(parts, TimelinePart{"text", b.Text})
 			}
-		case "thinking":
+		case "thinking", "reasoning":
+			if b.Type == "reasoning" {
+				b.Thinking = b.Text
+			}
 			if m.Thinking != "" && strings.TrimSpace(b.Thinking) != "" {
 				parts = append(parts, TimelinePart{"thinking", b.Thinking})
 			}
-		case "tool_use", "toolCall":
+		case "tool_use", "toolCall", "tool":
 			parts = append(parts, TimelinePart{Type: "call"})
-		}
-	}
-	if agent == "opencode" && strings.Contains(raw, `"file"`) {
-		var parts struct{ Parts []struct{ Type string } }
-		if json.Unmarshal([]byte(raw), &parts) == nil {
-			for _, part := range parts.Parts {
-				if part.Type == "file" {
-					t.Context = "File · preview unavailable"
-					break
-				}
-			}
 		}
 	}
 	if results > 1 {

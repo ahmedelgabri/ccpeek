@@ -9,6 +9,7 @@ func TestTimelineAuthorship(t *testing.T) {
 	for _, tc := range []struct{ agent, text, kind, body string }{
 		{"claude-code", "<command-message>review</command-message>\n<command-name>/review</command-name><command-args>map</command-args>", "command", "/review map"},
 		{"claude-code", "<bash-stdout>ok</bash-stdout>\n<bash-stderr>warning</bash-stderr>", "output", "stdout: ok\nstderr: warning"},
+		{"claude-code", "<task-notification><status>done</status></task-notification>", "context", "<status>done</status>"},
 		{"codex", "<task-notification>finished</task-notification>", "context", "finished"},
 		{"pi", "<skill name=\"review\">Keep labels</skill>\nReview the map", "prompt", "Review the map"},
 		{"claude-code", "<system-reminder>Note</system-reminder>\nContinue", "prompt", "Continue"},
@@ -21,6 +22,14 @@ func TestTimelineAuthorship(t *testing.T) {
 		if m.Timeline.Type != tc.kind || m.Text != tc.body {
 			t.Errorf("%q => %+v %q", tc.text, m.Timeline, m.Text)
 		}
+	}
+}
+
+func TestTimelineNativeParts(t *testing.T) {
+	m := TranscriptMessage{Kind: "message", Role: "assistant", Text: "Finished", Thinking: "Look"}
+	m.projectTimeline("opencode", `{"parts":[{"type":"reasoning","text":"Look"},{"type":"tool"},{"type":"text","text":"Finished"}]}`, "")
+	if len(m.Timeline.Parts) != 3 || m.Timeline.Parts[0].Type != "thinking" {
+		t.Fatalf("missing OpenCode parts: %+v", m.Timeline)
 	}
 }
 
