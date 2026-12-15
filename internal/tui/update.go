@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -109,6 +110,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.transcript, m.follow = msg.msgs, false
 			m.tailVer++
 			m.scroll = max(0, len(m.tailLines())-m.sessionBodyHeight())
+			if m.pendingCall != nil {
+				for line, calls := range m.cache.toolLines {
+					if slices.Contains(calls, m.readingCall) {
+						m.scroll = max(0, m.scroll-line+1)
+						break
+					}
+				}
+				m.pendingCall = nil
+			}
 			return m, nil
 		}
 		if !m.follow {
@@ -137,15 +147,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tools = msg.rows
 			m.traceDetail = nil
 			m.tailVer++
-			if m.pendingCall != nil {
+			if m.pendingCall != nil && m.sessTab == "trace" {
 				seq := *m.pendingCall
 				m.pendingCall = nil
-				if m.sessTab == "trace" {
-					for i, t := range m.tools {
-						if t.Seq == seq {
-							m.tabScroll = i
-							return m, m.inspectCall(seq)
-						}
+				for i, t := range m.tools {
+					if t.Seq == seq {
+						m.tabScroll = i
+						return m, m.inspectCall(seq)
 					}
 				}
 			}

@@ -68,8 +68,15 @@ func (m Model) traceRows() []query.ToolCallRow {
 
 func isTurn(row query.ToolCallRow) bool { return row.Kind == "prompt" || row.Kind == "reply" }
 
+func (m Model) jumpToCall(index int) (Model, tea.Cmd) {
+	m.readingCall = index
+	m.pendingCall = &m.tools[index].Seq
+	return m.jumpTo(m.tools[index].MessageSeq)
+}
+
 func (m Model) jumpTo(seq int) (Model, tea.Cmd) {
 	m.anchor, m.sessTab, m.tabScroll = &seq, "transcript", 0
+	m.readingLens, m.expandedActivity = 0, map[int]bool{seq: true}
 	return m, m.loadTail(m.tail, -1)
 }
 
@@ -169,6 +176,9 @@ func (m Model) traceLines(width, height int) []string {
 			label += fmt.Sprintf("  %d ms", *d.DurationMs)
 		}
 		result := ui.SanitizeMultiline(d.ResultExcerpt)
+		if d.ImageResult {
+			result = "Image result"
+		}
 		if result == "" {
 			result = "No result excerpt recorded."
 		}

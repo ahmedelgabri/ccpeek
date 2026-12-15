@@ -92,29 +92,31 @@ type Model struct {
 	activityDeadline            time.Time
 
 	// The open session's page.
-	tail        sessionRef
-	transcript  []query.TranscriptMessage
-	tailVer     int
-	follow      bool
-	scroll      int // transcript lines up from its end
-	detail      *query.SessionDetail
-	tools       []query.ToolCallRow
-	traceDetail *query.ToolCallDetail
-	steps       []query.ToolCallRow
-	anchor      *int
-	replay      *replayTick
-	replaySpeed int
-	changesOnly bool
-	changePath  string
-	fromReading bool
-	readingCall int
-	pendingCall *int
-	branches    []branch
-	folded      map[string]bool
-	events      []query.EventRow
-	context     *query.SessionContext
-	sessTab     string
-	tabScroll   int // lines down in a tab other than the transcript
+	tail             sessionRef
+	transcript       []query.TranscriptMessage
+	tailVer          int
+	follow           bool
+	scroll           int // transcript lines up from its end
+	detail           *query.SessionDetail
+	tools            []query.ToolCallRow
+	traceDetail      *query.ToolCallDetail
+	steps            []query.ToolCallRow
+	anchor           *int
+	replay           *replayTick
+	replaySpeed      int
+	changesOnly      bool
+	changePath       string
+	fromReading      bool
+	readingCall      int
+	readingLens      int
+	expandedActivity map[int]bool
+	pendingCall      *int
+	branches         []branch
+	folded           map[string]bool
+	events           []query.EventRow
+	context          *query.SessionContext
+	sessTab          string
+	tabScroll        int // lines down in a tab other than the transcript
 
 	usage      usageFilter
 	usageData  usageMsg
@@ -170,7 +172,8 @@ type sessionRef struct{ agent, id string }
 type renderCache struct {
 	tailVer, tailWidth int
 	tailLines          []string
-	toolLines          map[int]int
+	toolLines          map[int][]int
+	activityLines      map[int]int
 	prompts            []readingPrompt
 	artVer, artWidth   int
 	artLines           []string
@@ -248,7 +251,7 @@ func (m Model) loadTail(ref sessionRef, from int) tea.Cmd {
 			}
 			start = max(0, detail.Messages-tailLimit)
 		}
-		msgs, err := m.svc.Transcript(m.ctx, ref.agent, ref.id, query.TranscriptOptions{FromSeq: start, Limit: query.TranscriptLimit.Max})
+		msgs, err := m.svc.Transcript(m.ctx, ref.agent, ref.id, query.TranscriptOptions{FromSeq: start, Thinking: true, Timeline: true, Limit: query.TranscriptLimit.Max})
 		if err != nil {
 			return errMsg{err}
 		}

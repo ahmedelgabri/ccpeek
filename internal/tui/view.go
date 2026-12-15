@@ -133,7 +133,7 @@ func (m Model) viewFooter() string {
 			help = "type a title filter · enter apply · esc cancel · ctrl+u clear"
 		}
 	case viewTail:
-		help = "n/N call · i inspect · [ ] prompt · j/k scroll · h/l tabs · t trace · p replay · f follow · esc back"
+		help = "z activity · v lens · n/N call · i inspect · ! failure · [ ] prompt · j/k scroll · h/l tabs · f follow · esc back"
 		switch m.sessTab {
 		case "context":
 			help = "j/k request · [ ] compaction · enter transcript · h/l tabs · esc back"

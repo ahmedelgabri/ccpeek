@@ -452,6 +452,53 @@ func TestNarrowSessionNavigation(t *testing.T) {
 	}
 }
 
+func TestTranscriptReadingModes(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})
+	m = drive(t, m, cmd)
+	m.height = 46
+	check := func(want string, hidden string) {
+		t.Helper()
+		view := strings.Join(m.tailLines(), "\n")
+		if !strings.Contains(view, want) || strings.Contains(view, hidden) {
+			t.Fatalf("want %q, not %q:\n%s", want, hidden, view)
+		}
+	}
+	check("2 calls", "internal/auth/login.go")
+	m = press(t, m, "z")
+	check("internal/auth/login.go", "▹ 2 calls")
+	m = press(t, m, "v")
+	check("login handler first", "2 calls")
+	m = press(t, m, "v")
+	check("Add rate limiting", "login handler first")
+	m = press(t, m, "v")
+	check("internal/auth/login.go", "Add rate limiting")
+	m = press(t, m, "v")
+	check("Compacted conversation history", "login handler first")
+}
+
+func TestTranscriptFailureBelowLongThinking(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	if _, err := fx.store.DB().ExecContext(ctx, `UPDATE tool_calls SET result_status='error' WHERE kind='file_edit'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.store.DB().ExecContext(ctx, `UPDATE messages SET thinking_text=? WHERE seq=3`, strings.Repeat("Long thought. ", 180)); err != nil {
+		t.Fatal(err)
+	}
+	m := start(t, fx.svc).m
+	m.width, m.height = 60, 16
+	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})
+	m = press(t, drive(t, m, cmd), "!")
+	if !strings.Contains(m.View(), "Failed Edit") {
+		t.Fatalf("jump stopped before failed call:\n%s", m.View())
+	}
+	inspected := press(t, m, "i")
+	if inspected.traceDetail == nil || inspected.traceDetail.Kind != "file_edit" {
+		t.Fatal("failure lost on inspection")
+	}
+}
+
 func TestInspectFromTranscriptAndFiles(t *testing.T) {
 	m := start(t, newFixture(t).svc).m
 	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})

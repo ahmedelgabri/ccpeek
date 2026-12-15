@@ -72,6 +72,10 @@ func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 		m.folded = map[string]bool{}
 	}
 	m.tail, m.anchor, m.steps = ref, anchor, nil
+	m.readingLens, m.expandedActivity = 0, map[int]bool{}
+	if anchor != nil {
+		m.expandedActivity[*anchor] = true
+	}
 	m.transcript, m.scroll, m.follow = nil, 0, true
 	m.detail, m.tools, m.events, m.context = nil, nil, nil, nil
 	m.tailVer++
@@ -211,9 +215,7 @@ func (m Model) visibleCalls() ([]int, int) {
 	end := len(m.tailLines()) - m.scroll
 	var calls []int
 	for line := max(0, end-m.sessionBodyHeight()); line < end; line++ {
-		if i, ok := m.cache.toolLines[line]; ok && i < len(m.tools) {
-			calls = append(calls, i)
-		}
+		calls = append(calls, m.cache.toolLines[line]...)
 	}
 	return calls, max(0, slices.Index(calls, m.readingCall))
 }
@@ -226,6 +228,29 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		}
 		if key == "h" || key == "l" || key == "p" || key == "o" {
 			m.fromReading = false
+		}
+	}
+	if m.sessTab == "transcript" {
+		switch key {
+		case "v":
+			m.readingLens = (m.readingLens + 1) % len(readingLenses)
+			m.tailVer++
+			m.scroll = 0
+			if !m.follow {
+				m.scroll = max(0, len(m.tailLines())-m.sessionBodyHeight())
+			}
+			return m, nil
+		case "z", "enter":
+			m.toggleActivity()
+			return m, nil
+		case "!":
+			for i := 1; i <= len(m.tools); i++ {
+				pos := (m.readingCall + i) % len(m.tools)
+				if m.tools[pos].Status == "error" {
+					return m.jumpToCall(pos)
+				}
+			}
+			return m, nil
 		}
 	}
 	if m.sessTab == "transcript" && (key == "n" || key == "N" || key == "i") {
@@ -383,7 +408,15 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		}
 		if m.tracing() && m.tabScroll < len(m.traceRows()) {
 			row := m.traceRows()[m.tabScroll]
-			if key == "o" || isTurn(row) {
+			if isTurn(row) {
+				return m.jumpTo(row.MessageSeq)
+			}
+			if key == "o" {
+				for i, c := range m.tools {
+					if c.Seq == row.Seq {
+						return m.jumpToCall(i)
+					}
+				}
 				return m.jumpTo(row.MessageSeq)
 			}
 			return m, m.inspectCall(row.Seq)
@@ -621,7 +654,10 @@ func (m Model) viewSession(width int) string {
 		if len(calls) > 0 {
 			selected := calls[idx]
 			for j, line := range body {
-				if i, ok := m.cache.toolLines[start+j]; ok && i == selected {
+				if ids := m.cache.toolLines[start+j]; slices.Contains(ids, selected) {
+					if len(ids) > 1 {
+						line += " " + ui.Faint(fmt.Sprintf("%d/%d", slices.Index(ids, selected)+1, len(ids)))
+					}
 					body[j] = ui.Fg("accent").Render("▸ ") + strings.TrimPrefix(line, "  ")
 				}
 			}
@@ -634,7 +670,7 @@ func (m Model) viewSession(width int) string {
 		if !m.follow {
 			state = ui.Faint(fmt.Sprintf("paused · %d lines up · G to follow", m.scroll))
 		}
-		header += "\n" + ui.Fit(state, width)
+		header += "\n" + ui.Fit(ui.Faint(readingLenses[m.readingLens]+" · ")+state, width)
 	} else if m.tracing() {
 		if rows := m.traceRows(); m.sessTab == "files" && width >= 96 && m.tabScroll < len(rows) {
 			call := rows[m.tabScroll]
@@ -697,7 +733,10 @@ func (m Model) readingRail(start, h int) string {
 		if from+j == at {
 			name = ui.Fg("accent").Bold(true).Render(name)
 		}
-		meta := ui.Faint("  " + ui.Plural(p.calls, "call"))
+		meta := ""
+		if m.readingLens == 0 {
+			meta = ui.Faint("  " + ui.Plural(p.calls, "call"))
+		}
 		if p.failed > 0 {
 			meta += ui.Fg("warn").Render(fmt.Sprintf(" · %d failed", p.failed))
 		}
@@ -706,8 +745,34 @@ func (m Model) readingRail(start, h int) string {
 	return lipgloss.NewStyle().Width(railWidth).Render(strings.Join(rows, "\n"))
 }
 
-// tailLines renders prompts in violet, replies in mint, meta entries as faint one-liners, and
-// each message's tool calls as chips beneath it.
+var readingLenses = []string{"All", "Talk", "Prompts", "Tools", "Events"}
+
+// The leading part of a group can fall out of the live tail.
+func (m *Model) toggleActivity() {
+	end := len(m.tailLines()) - m.scroll
+	start := max(0, end-m.sessionBodyHeight())
+	target := -1
+	for line := start; line < end; line++ {
+		if _, ok := m.cache.activityLines[line]; ok {
+			if target < 0 {
+				target = line
+			}
+			if slices.Contains(m.cache.toolLines[line], m.readingCall) {
+				target = line
+				break
+			}
+		}
+	}
+	if target < 0 {
+		return
+	}
+	group := m.cache.activityLines[target]
+	m.expandedActivity[group] = !m.expandedActivity[group]
+	m.tailVer++
+	m.scroll = max(0, len(m.tailLines())-m.sessionBodyHeight()-start)
+	m.follow = false
+}
+
 func (m Model) tailLines() []string {
 	width := m.bodyWidth() - 4
 	if m.bodyWidth() >= 110 {
@@ -719,54 +784,189 @@ func (m Model) tailLines() []string {
 	}
 	wrap := lipgloss.NewStyle().Width(width)
 	var prompts []readingPrompt
-	toolLines := map[int]int{}
+	toolLines := map[int][]int{}
+	activityLines := map[int]int{}
 	byMsg := map[int][]int{}
 	for i, t := range m.tools {
 		byMsg[t.MessageSeq] = append(byMsg[t.MessageSeq], i)
 	}
+	lens := readingLenses[m.readingLens]
 	var lines []string
-	for _, msg := range m.transcript {
-		text := strings.TrimSpace(msg.Text)
-		chips := byMsg[msg.Seq]
-		if text == "" && len(chips) == 0 {
+	for rest := m.transcript; len(rest) > 0; {
+		first := rest[0]
+		t := first.Timeline
+		n := 1
+		for n < len(rest) && rest[n].Timeline.Group == t.Group {
+			n++
+		}
+		group := rest[:n]
+		rest = rest[n:]
+		prompt := t.Type == "prompt"
+		speech := prompt || t.Type == "reply"
+		if lens == "Prompts" && !prompt || lens == "Talk" && !speech {
 			continue
 		}
-		switch {
-		case text == "":
-		case msg.Role == "user" && msg.Kind == "message":
-			prompts = append(prompts, readingPrompt{line: len(lines), seq: msg.Seq, title: ui.OneLine(text)})
-			lines = append(lines, ui.Fg("assistant").Render("You")+"  "+ui.Faint(clock(msg.CreatedAt)))
-			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), ui.Fg("assistant").Bold(true).Render("› "), ui.Fg("ink"))
-		case msg.Role == "assistant":
-			lines = append(lines, ui.Fg("accent").Render(ui.OneLine(m.tail.agent))+"  "+ui.Faint(clock(msg.CreatedAt)))
-			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), ui.Fg("accent").Bold(true).Render("‹ "), ui.Fg("ink"))
-		default:
-			// Meta entries (tool results, system notes) as one dim line.
-			lines = append(lines, ui.Faint("· "+ui.Truncate(ui.OneLine(text), width)))
-		}
-		for _, i := range chips {
-			toolLines[len(lines)] = i
-			t := m.tools[i]
-			if len(prompts) > 0 {
-				p := &prompts[len(prompts)-1]
-				p.calls++
-				if t.Status == "error" {
-					p.failed++
+		var ids []int
+		failures := 0
+		for _, msg := range group {
+			for _, i := range byMsg[msg.Seq] {
+				ids = append(ids, i)
+				if m.tools[i].Status == "error" {
+					failures++
 				}
 			}
-			name := ui.Fg(theme.Tool(t.Kind)).Render("⏵ " + ui.Sanitize(t.Name))
-			if t.Status == "error" {
-				name = ui.Fg("warn").Render("× Failed " + ui.Sanitize(t.Name))
-			}
-			detail := ui.Faint(ui.Truncate(ui.OneLine(t.Detail), max(0, width-lipgloss.Width(name)-4)))
-			lines = append(lines, "  "+name+"  "+detail)
 		}
-		lines = append(lines, "")
+		text := strings.TrimSpace(first.Text)
+		expanded := m.expandedActivity[t.Group] && lens == "All"
+		if speech && lens != "Tools" && lens != "Events" {
+			name := ui.Faint(ui.OneLine(m.tail.agent))
+			if prompt {
+				if text == "" {
+					text = ui.Plural(promptImages(first), "image")
+				}
+				prompts = append(prompts, readingPrompt{line: len(lines), seq: first.Seq, title: ui.OneLine(text)})
+				name = ui.Fg("accent").Bold(true).Render("› You")
+			}
+			lines = append(lines, ui.Fit(name+ui.Faint(fmt.Sprintf("  #%d  %s", first.Seq, clock(first.CreatedAt))), width))
+			if !expanded || len(t.Parts) == 0 {
+				lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(text), "  ", ui.Fg("ink"))
+			}
+			if images := promptImages(first); prompt && images > 0 && first.Text != "" {
+				lines = append(lines, ui.Faint("  "+ui.Plural(images, "image")))
+			}
+		}
+		if lens == "All" && len(prompts) > 0 {
+			p := &prompts[len(prompts)-1]
+			p.calls += len(ids)
+			p.failed += failures
+		}
+		if lens == "All" && (t.Summary != "" || len(ids) > 0 || n > 1 || !speech) {
+			summary := t.Summary
+			if len(ids) > 0 {
+				summary = strings.TrimSuffix(ui.Plural(len(ids), "call")+" · "+summary, " · ")
+			}
+			if summary == "" {
+				summary = "Activity"
+			}
+			marker := "▹ "
+			if expanded {
+				marker = "▾ "
+			} else {
+				toolLines[len(lines)] = ids
+			}
+			if t.Alert != "" {
+				summary = t.Alert + " · " + summary
+			}
+			note := ui.Faint(marker + ui.OneLine(summary))
+			if failures > 0 {
+				note = ui.Fg("warn").Render(fmt.Sprintf("%d failed · ", failures)) + note
+			}
+			activityLines[len(lines)] = t.Group
+			lines = append(lines, "  "+ui.Fit(note, width-2))
+		}
+		if expanded || lens == "Tools" || lens == "Events" {
+			for _, msg := range group {
+				lines = m.appendActivity(lines, msg, byMsg[msg.Seq], toolLines, width)
+			}
+		}
+		if speech && lens != "Tools" && lens != "Events" {
+			lines = append(lines, "")
+		}
 	}
 	if m.cache != nil {
+		m.cache.activityLines = activityLines
 		m.cache.prompts = prompts
 		m.cache.toolLines = toolLines
 		m.cache.tailVer, m.cache.tailWidth, m.cache.tailLines = m.tailVer, width, lines
+	}
+	return lines
+}
+
+func promptImages(msg query.TranscriptMessage) int {
+	count := 0
+	for _, img := range msg.Images {
+		if !img.Result {
+			count++
+		}
+	}
+	return count
+}
+
+func (m Model) appendActivity(lines []string, msg query.TranscriptMessage, chips []int, toolLines map[int][]int, width int) []string {
+	meta := msg.Timeline
+	lens := readingLenses[m.readingLens]
+	wrap := lipgloss.NewStyle().Width(width)
+	if lens == "Tools" && len(chips) == 0 {
+		return lines
+	}
+	if lens == "Events" && len(meta.Events) == 0 && meta.Context == "" && (meta.Type == "prompt" || meta.Type == "reply" || meta.Type == "result" || meta.Type == "activity") {
+		return lines
+	}
+	addCall := func(i int) {
+		t := m.tools[i]
+		toolLines[len(lines)] = []int{i}
+		name := ui.Faint(ui.OneLine(t.Name))
+		if t.Status == "error" {
+			name = ui.Fg("warn").Render("Failed " + ui.OneLine(t.Name))
+		}
+		lines = append(lines, "  "+ui.Fit(name+ui.Faint("  "+ui.OneLine(t.Detail)), width))
+	}
+	note := func(s string) {
+		if s != "" {
+			lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(s), "  ", ui.Fg("ink-faint"))
+		}
+	}
+	if lens != "Tools" {
+		if meta.Label != "" || meta.ResultOf != nil {
+			label := meta.Label
+			if meta.ResultOf != nil {
+				label += fmt.Sprintf(" · call #%d", *meta.ResultOf)
+			}
+			note(fmt.Sprintf("#%d  %s", msg.Seq, label))
+		}
+		if meta.Type != "prompt" && meta.Type != "reply" {
+			note(msg.Text)
+		}
+		note(meta.Context)
+		images := len(msg.Images)
+		if meta.Type == "prompt" {
+			images -= promptImages(msg)
+		}
+		if images > 0 {
+			note(ui.Plural(images, "image"))
+		}
+	}
+	pos := 0
+	if lens == "All" && len(meta.Parts) > 0 {
+		for _, part := range meta.Parts {
+			switch part.Type {
+			case "text":
+				lines = appendWrapped(lines, wrap, ui.SanitizeMultiline(part.Text), "  ", ui.Fg("ink"))
+			case "thinking":
+				note("Thinking · " + part.Text)
+			case "call":
+				if pos < len(chips) {
+					addCall(chips[pos])
+					pos++
+				}
+			}
+		}
+	} else if lens == "All" && msg.Thinking != "" {
+		note("Thinking · " + msg.Thinking)
+	}
+	if lens != "Events" {
+		for _, i := range chips[pos:] {
+			addCall(i)
+		}
+	}
+	if lens != "Tools" {
+		for _, e := range meta.Events {
+			kind := strings.ReplaceAll(e.Kind, "_", " ")
+			if kind == "compaction" && meta.Type == "compaction" {
+				kind = ""
+			}
+			note(strings.TrimSpace(strings.Join([]string{kind, e.Label, e.Status, e.Detail}, " ")))
+		}
 	}
 	return lines
 }
