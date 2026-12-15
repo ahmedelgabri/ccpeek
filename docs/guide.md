@@ -28,7 +28,9 @@ Markdown images do not load automatically. HTML reports are static, sandboxed pr
 
 Projects and Compare place up to 20 recent calls within the recorded session span. If any timestamp is missing or outside that span, the strip shows call order instead. Open **Trace** to inspect the full sequence. Use the slider or **Play calls** to move through calls, and select the message number to open the corresponding transcript entry. The spacing represents call order, not elapsed time. The inspector shows result excerpts and durations when the archive has them.
 
-In **Transcript**, select a prompt to see its recorded edits and failures under **In this turn**. **Next failed call** opens the next recorded failure in the loaded messages. Expand a tool call to see its details directly below it. File reads show recorded output, not the current contents of the file.
+In **Transcript**, **All** keeps the conversation visible. Expand the small lines between messages to read thinking, commands, tool calls and events. **Talk** shows only the conversation and user images. **Prompts**, **Tools** and **Events** narrow the timeline. Tool screenshots stay with the activity, not in the prompt list.
+
+On the web, select a prompt to jump to it. On wide screens, **In this turn** links to its edits and failures. **Next failed call** opens the next recorded failure in the loaded messages. **Milestones** jumps to a recorded command or compaction. Expand a call for its archived result or diff. File reads never use the current workspace. Click outside an image or press Escape to close it.
 
 **Replay** adds prompt and reply previews between the calls. Playback starts at one event every 1.5 seconds. On the web, use `[` and `]` to step, Space to play or pause, `+` to change speed and `0` to rewind. Links between Replay, Trace and Files keep the selected call.
 
@@ -76,7 +78,8 @@ The terminal uses the same archive, change feed and colour palette as the web UI
 | `t`                                                     | Projects or session page: open the tool trace                                                       |
 | `p`, `[` `]`                                            | Transcript: open Replay, jump to the previous or next prompt                                        |
 | `j` `k`, `space`, `+`, `n`, `enter`, `o`                | Trace or Replay: step, play or pause, change speed, next failure, inspect, open message             |
-| `n` `N`, `i`, `esc`                                     | Transcript: select a visible call, inspect it, return to the same position                          |
+| `z`, `v`, `!`                                           | Transcript: expand or fold activity, cycle through views, jump to the next failed call              |
+| `n` `N`, `i`, `esc`                                     | Transcript: select a call in the visible activity, inspect it, return to the same position          |
 | `=`                                                     | Trace: open the next identical command when the inspected call shows a repeat                       |
 | `[` `]`                                                 | Trace: switch tracks. Context: jump between requests after compaction                               |
 | `z`, `c`                                                | Subagents: fold a branch. Files: inspect the selected file history, switch to or from all changes   |
