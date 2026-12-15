@@ -5,7 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useHighlight } from "../../highlight";
 import { useRowWindow } from "../../windowed";
@@ -23,12 +23,10 @@ import {
   EmptyNote,
   LoadError,
   Modal,
-  onDisclosureKey,
   PALETTE_KEY,
   Segmented,
   SkeletonRows,
   openPalette,
-  toolColor,
   useDebounced,
   useSlashFocus,
   useToggleSet,
@@ -37,18 +35,13 @@ import { NextFailure, PositionSlider } from "./Navigation";
 import { CallLinks } from "./Trace";
 import { isCodeKind, ToolExpansion } from "./ToolExpansion";
 
-// Transcript lenses: the reader's filter over a session that can run to
-// thousands of entries.
-type Lens = "all" | "talk" | "prompts" | "tools";
-
-// Claude also records tool results as user messages with no prompt text.
-function isPrompt(m: TranscriptMessage) {
-  return (
-    m.role === "user" &&
-    m.kind === "message" &&
-    (m.text.trim() !== "" || (m.images?.length ?? 0) > 0)
-  );
-}
+import {
+  activityIndex,
+  isPrompt,
+  matches,
+  speech,
+  type Lens,
+} from "./timeline";
 
 // Scrubber bucket count — see the component below.
 const SCRUB_BUCKETS = 160;
@@ -85,15 +78,27 @@ export function Transcript({
     liveAdded,
     ackLive,
   } = transcript;
-  const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
+  const [gallery, setGallery] = useState<Gallery | null>(null);
+  const image = gallery?.photos[gallery.index];
+  function stepPhoto(delta: number) {
+    setGallery(
+      (current) =>
+        current && {
+          ...current,
+          index:
+            (current.index + delta + current.photos.length) %
+            current.photos.length,
+        },
+    );
+  }
   const [treeView, setTreeView] = useState(false);
   const [lens, setLens] = useState<Lens>("all");
   const [find, setFind] = useState("");
   const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
   const findBox = useRef<HTMLInputElement>(null);
   useSlashFocus(findBox);
-  // Meta entries (toolResult, system, …) render as one-line excerpts;
-  // clicking reveals the full stored text.
+  const [expanded, setExpanded] = useState(new Set<number>());
+  const [selectedCall, setSelectedCall] = useState<number>();
   const [openMeta, toggleMeta] = useToggleSet<number>();
   // Thinking starts folded: it is usually longer than the reply it led to.
   // Held at the list level for the same reason as the two sets beside it.
@@ -125,7 +130,7 @@ export function Transcript({
       text: string;
       createdAt: string;
       calls: number;
-      kinds: Map<string, number>;
+
       failed: number;
       changes: ToolCallRow[];
     }[] = [];
@@ -133,10 +138,10 @@ export function Transcript({
       if (isPrompt(m)) {
         turns.push({
           seq: m.seq,
-          text: m.text.trim() || "(no text)",
+          text: m.text.trim() || "Image only",
           createdAt: m.createdAt,
           calls: 0,
-          kinds: new Map(),
+
           failed: 0,
           changes: [],
         });
@@ -153,60 +158,39 @@ export function Transcript({
             c.kind === "file_write"
           )
             turn.changes.push(c);
-          turn.kinds.set(c.kind, (turn.kinds.get(c.kind) ?? 0) + 1);
         }
       }
     }
     return newestFirst ? turns.toReversed() : turns;
   }, [msgs, toolsByMsg, newestFirst]);
 
-  // Tool-only messages carry no prose: fold them into their tool chips
-  // and drop rows that have neither text nor tools (unless deep-linked).
-  // Memoized like its two neighbours above: it runs over the whole loaded
-  // transcript, it feeds the virtualizer's count and key function, and its
-  // identity is a dependency of two effects — so an unmemoized rebuild
-  // costs a pass over every loaded message on every scroll frame.
-  const withContent = useMemo(
-    () =>
-      msgs.filter(
-        (m) =>
-          m.text.trim() !== "" ||
-          Boolean(m.thinking) ||
-          (m.images?.length ?? 0) > 0 ||
-          (toolsByMsg.get(m.seq)?.length ?? 0) > 0 ||
-          m.seq === focusSeq,
-      ),
-    [msgs, toolsByMsg, focusSeq],
+  const { groups, results } = useMemo(
+    () => activityIndex(msgs, toolsByMsg),
+    [msgs, toolsByMsg],
   );
-  // On top of that the reader picks a lens. A thousand-message session is
-  // a document, and "show me only what I asked for" or "only what it ran"
-  // is how you navigate one — scrolling was previously the only tool.
-  // Debounced like every sibling filter (Commands, Sessions, Compare, the
-  // palette): a thousand-message session is megabytes of text, and an
-  // undebounced needle re-scanned all of it — and re-rendered the windowed
-  // list — on every keystroke.
   const needle = useDebounced(find.trim().toLowerCase(), 200);
-  // Lowercased ONCE per loaded page rather than once per keystroke.
-  const haystack = useMemo(
-    () => new Map(withContent.map((m) => [m.seq, m.text.toLowerCase()])),
-    [withContent],
-  );
+  const folding = lens === "all" && !needle && !treeView;
+  const brief = lens === "talk" || lens === "prompts";
   const visible = useMemo(() => {
-    const filtered = withContent.filter((m) => {
-      if (m.seq === focusSeq) return true;
-      const isUser = isPrompt(m);
-      const isAssistant = m.role === "assistant";
-      const hasTools = (toolsByMsg.get(m.seq)?.length ?? 0) > 0;
-      if (lens === "prompts" && !isUser) return false;
-      if (lens === "tools" && !hasTools) return false;
-      if (lens === "talk" && !isUser && !isAssistant) return false;
-      if (needle && !haystack.get(m.seq)?.includes(needle)) return false;
-      return true;
+    const filtered = msgs.filter((m) => {
+      if (!folding) return matches(m, lens, needle, toolsByMsg.get(m.seq));
+      const key = m.timeline?.group ?? m.seq;
+      return key === m.seq || expanded.has(key);
     });
     return newestFirst ? filtered.toReversed() : filtered;
-  }, [withContent, haystack, toolsByMsg, focusSeq, lens, needle, newestFirst]);
-  const hidden = msgs.length - withContent.length;
-  const filteredOut = withContent.length - visible.length;
+  }, [msgs, folding, expanded, lens, needle, toolsByMsg, newestFirst]);
+  const filteredOut = folding ? 0 : msgs.length - visible.length;
+  const disclosure = useRef<{ id: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const prev = disclosure.current;
+    if (!prev) return;
+    disclosure.current = null;
+    const next = document.getElementById(prev.id);
+    if (next) {
+      window.scrollBy(0, next.getBoundingClientRect().top - prev.top);
+      next.focus({ preventScroll: true });
+    }
+  }, [expanded]);
 
   // Rows are keyed by seq so measured heights survive page prepends. The
   // transcript uses the hook rather than WindowedList because it needs the
@@ -221,7 +205,7 @@ export function Transcript({
   // need their code blocks processed (already-highlighted ones are
   // skipped by the :not([data-hl]) selector).
   useHighlight(container, [
-    msgs,
+    visible,
     virtualItems[0]?.key,
     virtualItems[virtualItems.length - 1]?.key,
   ]);
@@ -256,15 +240,35 @@ export function Transcript({
     // grow every row they land in, so an anchor taken before them was
     // pushed off screen by thousands of pixels of chips above it.
     if (focusSeq === undefined || focusDone || !chipsSettled) return;
+    const group = msgs.find((m) => m.seq === focusSeq)?.timeline?.group;
+    if (folding && group !== undefined && !expanded.has(group)) {
+      setExpanded(new Set(expanded).add(group));
+      return;
+    }
     const idx = visible.findIndex((m) => m.seq === focusSeq);
     if (idx < 0) return;
     quietSpy();
-    const row = document.getElementById(`seq-${focusSeq}`);
+    const target = document.getElementById(`seq-${focusSeq}`);
+    const row =
+      target?.querySelector(`[data-call="${selectedCall}"]`) ?? target;
     if (row) {
+      // A folded page can have just a handful of tall rows before the
+      // target. Wait for their actual heights, not the initial estimates.
+      if (
+        virtualItems.some((item) => {
+          if (item.index >= idx) return false;
+          const el = document.getElementById(`seq-${item.key}`);
+          return el && Math.abs(el.offsetHeight - item.size) > 1;
+        })
+      )
+        return;
       // Align the mounted row before paint, then release the gate in the
       // same layout commit. A delayed retry loop can steal the reader's
       // first scroll after the target appears.
-      row.scrollIntoView({ block: "center", behavior: "instant" });
+      row.scrollIntoView({
+        block: row.clientHeight > window.innerHeight ? "start" : "center",
+        behavior: "instant",
+      });
       setFocusDone(true);
     } else {
       // Estimated scrolling only mounts the target. The next mounted
@@ -276,11 +280,14 @@ export function Transcript({
   }, [
     focusSeq,
     focusDone,
+    msgs,
+    selectedCall,
+    expanded,
+    folding,
     chipsSettled,
     visible,
     virtualizer,
-    virtualItems[0]?.key,
-    virtualItems[virtualItems.length - 1]?.key,
+    virtualItems,
     virtualizer.options.scrollMargin,
   ]);
 
@@ -409,6 +416,7 @@ export function Transcript({
     transcript.jumpToSeq(seq);
   };
   function revealCall(t: ToolCallRow) {
+    setSelectedCall(t.seq);
     if (!openTools.has(t.seq)) toggleTool(t.seq);
     if (t.status === "error") setLastFailure(t.seq);
     jumpPrompt(t.messageSeq);
@@ -420,11 +428,11 @@ export function Transcript({
           {total > msgs.length
             ? `${fmtCount(msgs.length)} of ${fmtCount(total)} messages`
             : plural(total, "message")}
-          {hidden > 0 && ` · ${fmtCount(hidden)} empty folded`}
+
           {filteredOut > 0 && ` · ${fmtCount(filteredOut)} filtered out`}
         </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {chipsSettled && failures.length > 0 && (
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          {!brief && chipsSettled && failures.length > 0 && (
             <NextFailure
               count={failures.length}
               label="Next failed call"
@@ -457,7 +465,7 @@ export function Transcript({
             <select
               aria-label="Jump to prompt"
               value=""
-              className="trace-field max-w-48"
+              className="trace-field min-w-0 max-sm:flex-1 sm:w-44"
               onChange={(e) => jumpPrompt(Number(e.currentTarget.value))}
             >
               <option value="" disabled>
@@ -470,24 +478,51 @@ export function Transcript({
               ))}
             </select>
           )}
+          {!brief &&
+            msgs.some(
+              (m) => m.timeline?.type === "command" || m.kind === "compaction",
+            ) && (
+              <select
+                className="trace-field w-28"
+                value=""
+                aria-label="Jump to command or compaction"
+                onChange={(e) => jumpPrompt(Number(e.currentTarget.value))}
+              >
+                <option disabled value="">
+                  Milestones
+                </option>
+                {msgs
+                  .filter(
+                    (m) =>
+                      m.timeline?.type === "command" || m.kind === "compaction",
+                  )
+                  .map((m) => (
+                    <option key={m.seq} value={m.seq}>
+                      #{m.seq} · {m.timeline?.label} {m.text.slice(0, 60)}
+                    </option>
+                  ))}
+              </select>
+            )}
           <input
             ref={findBox}
             value={find}
             onChange={(e) => setFind(e.target.value)}
-            placeholder="Find in transcript…"
+            placeholder="Find in session…"
             aria-label="Find in loaded transcript"
             title="Press / to focus"
-            className="trace-field w-44"
+            className="trace-field w-36 grow sm:grow-0"
           />
           <Segmented
+            className="order-first max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:px-1"
             label="Transcript lens"
             value={lens}
             onChange={setLens}
             options={[
-              { value: "all", label: "all" },
-              { value: "talk", label: "talk" },
-              { value: "prompts", label: "prompts" },
-              { value: "tools", label: "tools" },
+              { value: "all", label: "All" },
+              { value: "talk", label: "Talk" },
+              { value: "prompts", label: "Prompts" },
+              { value: "tools", label: "Tools" },
+              { value: "events", label: "Events" },
             ]}
           />
           <button
@@ -534,88 +569,216 @@ export function Transcript({
           </button>
         </div>
       )}
-      {/* The rail is a sibling in a flex row, not an overlay: it reserves
-          its own column so it can never sit on top of the transcript. */}
-      <div className="flex gap-3">
-        {prompts.length > 0 && (
-          <nav
-            aria-label="Loaded prompts"
-            className="trace-card trace-list sticky top-16 hidden max-h-[80dvh] w-72 shrink-0 self-start overflow-auto xl:block"
-          >
-            <h2 className="microlabel p-3">
-              Prompts · {prompts.length} loaded
-            </h2>
-            {prompts.slice(startPrompt, startPrompt + 8).map((m) => (
-              <button
-                type="button"
-                className="trace-row"
-                key={m.seq}
-                aria-pressed={prompts[activeIndex] === m}
-                onClick={() => jumpPrompt(m.seq)}
-              >
-                <span className="mb-1 flex items-center gap-2 font-mono text-xs text-ink-faint">
-                  <span className="text-assistant">#{m.seq}</span>
-                  {localClock(m.createdAt)}
-                  {chipsSettled && m.calls > 0 && (
-                    <span className="ml-auto">{plural(m.calls, "tool")}</span>
-                  )}
-                </span>
-                <span className="line-clamp-2 wrap-anywhere">
-                  {m.text.slice(0, 160)}
-                </span>
-                {chipsSettled && m.calls > 0 && (
-                  <span className="mt-1 flex flex-wrap gap-2 font-mono text-xs">
-                    {Array.from(m.kinds, ([kind, n]) => (
-                      <span key={kind} style={{ color: toolColor(kind) }}>
-                        {n} {kind.replace(/^file_/, "").replaceAll("_", " ")}
-                      </span>
-                    ))}
-                  </span>
-                )}
-                {chipsSettled && m.failed > 0 && (
-                  <span className="mt-1 block font-mono text-xs text-warn">
-                    {m.failed} failed
-                  </span>
-                )}
-              </button>
-            ))}
-            {chipsSettled && activePrompt?.changes.length > 0 && (
-              <div className="p-3 space-y-2 border-t border-edge">
-                <h3 className="microlabel">In this turn</h3>
-                {activePrompt.changes.map((t) => (
+      <div>
+        <div className="z-10 mb-1 border-b border-edge bg-surface py-1 sm:sticky sm:top-14">
+          {prompts.length > 0 && (
+            <nav aria-label="Loaded prompts">
+              <div className="flex items-center gap-1">
+                {prompts.slice(startPrompt, startPrompt + 8).map((m) => (
                   <button
                     type="button"
-                    key={t.seq}
-                    onClick={() => revealCall(t)}
-                    className={`block w-full truncate text-left font-mono text-meta hover:underline ${t.status === "error" ? "text-warn" : "text-accent"}`}
+                    className="min-w-0 flex-1 rounded-control border border-transparent px-1 py-1 text-left text-meta text-ink-faint hover:text-ink aria-pressed:border-accent/40 aria-pressed:bg-accent/5 aria-pressed:text-ink"
+                    key={m.seq}
+                    title={m.text.slice(0, 160)}
+                    aria-pressed={activePrompt === m}
+                    onClick={() => jumpPrompt(m.seq)}
                   >
-                    {t.status === "error" ? "Failed" : "Change"} ·{" "}
-                    {t.detail || t.name} ↗
+                    <span className="hidden truncate sm:block">
+                      {m.text.slice(0, 120)}
+                    </span>
+                    <span className="block truncate text-center font-mono text-micro sm:text-left">
+                      #{m.seq}
+                      {!brief && chipsSettled && m.calls > 0 && (
+                        <span className="hidden lg:inline">
+                          {" "}
+                          · {plural(m.calls, "tool")}
+                          {m.failed > 0 && (
+                            <span className="text-warn">
+                              {" "}
+                              · {m.failed} failed
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 ))}
               </div>
-            )}
-          </nav>
-        )}
+              {!brief &&
+                chipsSettled &&
+                prompts.some((p) => p.changes.length > 0) && (
+                  <div className="hidden h-6 items-center gap-3 overflow-x-auto font-mono text-micro whitespace-nowrap text-ink-faint xl:flex">
+                    <span>
+                      {activePrompt?.changes.length
+                        ? "In this turn"
+                        : activePrompt
+                          ? plural(activePrompt.calls, "recorded call")
+                          : "Before first prompt"}
+                    </span>
+                    {activePrompt?.changes.map((t) => (
+                      <button
+                        type="button"
+                        className={`max-w-60 shrink-0 truncate hover:underline ${t.status === "error" ? "text-warn" : ""}`}
+                        key={t.seq}
+                        onClick={() => revealCall(t)}
+                      >
+                        {t.status === "error" ? "Failed" : "Change"} ·{" "}
+                        {t.detail || t.name} ↗
+                      </button>
+                    ))}
+                  </div>
+                )}
+            </nav>
+          )}
+          <Scrubber
+            msgs={visible}
+            toolsByMsg={toolsByMsg}
+            rangeStart={rangeStart}
+            rangeEnd={rangeEnd}
+            onJump={(i) => {
+              quietSpy();
+              setReadingSeq(visible[i]?.seq);
+              virtualizer.scrollToIndex(i, { align: "center" });
+            }}
+          />
+        </div>
         <ol
           ref={listRef}
-          className="relative min-w-0 flex-1"
+          className="relative mx-auto max-w-[68rem] min-w-0 px-1"
           style={{ height: virtualizer.getTotalSize() }}
         >
           {virtualItems.map((vi) => {
             const m = visible[vi.index];
-            const msgTools = toolsByMsg.get(m.seq) ?? [];
-            const isUser = isPrompt(m);
-            const isAssistant = m.role === "assistant";
-            const isMeta = !isUser && !isAssistant;
-            const glyph = isUser ? "You" : isAssistant ? agent : m.role;
+            const inspecting = lens === "tools" || lens === "events";
+            const msgTools =
+              lens === "events" ? [] : (toolsByMsg.get(m.seq) ?? []);
+            const isUser = !inspecting && isPrompt(m);
+            const t = m.timeline;
+            const key = t?.group ?? m.seq;
+            const group = groups.get(key);
+            const calls = group?.calls ?? [];
+            const failed = calls.filter((c) => c.status === "error");
+            const label = [
+              calls.length ? plural(calls.length, "call") : "",
+              t?.summary,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const speaking = !inspecting && speech(m);
+            const details = !brief && (!folding || expanded.has(key));
+            const leader =
+              folding &&
+              key === m.seq &&
+              (label || !speaking || (group?.size ?? 0) > 1);
+            const activity = leader && (
+              <div className="flex items-baseline gap-2 text-meta text-ink-faint">
+                <button
+                  type="button"
+                  className="min-w-0 py-1 text-left wrap-anywhere hover:text-ink"
+                  id={`activity-${key}`}
+                  aria-expanded={details}
+                  onClick={(e) => {
+                    quietSpy();
+                    const button = e.currentTarget;
+                    disclosure.current = {
+                      id: button.id,
+                      top: button.getBoundingClientRect().top,
+                    };
+                    const next = new Set(expanded);
+                    if (details) next.delete(key);
+                    else next.add(key);
+                    setExpanded(next);
+                  }}
+                >
+                  <span aria-hidden>{details ? "▾" : "▸"}</span>{" "}
+                  {label || "Activity"}
+                </button>
+                {t?.alert && <span className="text-warn">{t.alert}</span>}
+                {failed.length > 0 && (
+                  <button
+                    type="button"
+                    className="shrink-0 text-warn hover:underline"
+                    onClick={() => revealCall(failed[0])}
+                  >
+                    {failed.length} failed ↗
+                  </button>
+                )}
+              </div>
+            );
+            const images = (
+              entry: TranscriptMessage,
+              origin?: "result" | "user",
+            ) => (
+              <MessageImages
+                key={entry.seq}
+                agent={agent}
+                sessionId={sessionId}
+                m={entry}
+                origin={origin}
+                onOpen={setGallery}
+              />
+            );
+            const thinking = (text: string) => (
+              <Thinking
+                text={text}
+                open={
+                  openThinking.has(m.seq) ||
+                  Boolean(needle && text.toLowerCase().includes(needle))
+                }
+                onToggle={() => toggleThinking(m.seq)}
+              />
+            );
+            const callList = (list: ToolCallRow[]) => (
+              <MessageTools
+                agent={agent}
+                sessionId={sessionId}
+                tools={list}
+                open={openTools}
+                onToggle={toggleTool}
+                selected={selectedCall}
+                needle={needle}
+                result={(id, excerpt) =>
+                  results.get(id)?.map((r) => (
+                    <div key={r.seq}>
+                      {!!r.images?.length && images(r, "result")}
+                      {r.timeline?.type === "result" &&
+                        r.text &&
+                        r.text.trim() !== excerpt?.trim() && (
+                          <details>
+                            <summary className="trace-meta cursor-pointer">
+                              Archived output · #{r.seq}
+                            </summary>
+                            <Excerpt text={r.text} />
+                          </details>
+                        )}
+                    </div>
+                  ))
+                }
+              />
+            );
+            const ordered =
+              details &&
+              !inspecting &&
+              t?.parts &&
+              t.parts.filter((p) => p.type === "call").length ===
+                msgTools.length
+                ? t.parts
+                : null;
+            const attached =
+              t?.resultOf !== undefined &&
+              openTools.has(t.resultOf) &&
+              folding &&
+              expanded.has(key) &&
+              calls.some((c) => c.seq === t.resultOf);
+            const showHeader = details || speaking;
+            let position = 0;
             return (
               <li
                 key={vi.key}
                 id={`seq-${m.seq}`}
                 data-index={vi.index}
                 ref={virtualizer.measureElement}
-                className="absolute top-0 left-0 w-full pb-1"
+                className="absolute top-0 left-0 w-full scroll-mt-44"
                 style={{
                   transform: `translateY(${vi.start - virtualizer.options.scrollMargin}px)`,
                 }}
@@ -624,151 +787,148 @@ export function Transcript({
                   style={
                     treeView
                       ? {
-                          marginLeft: `${Math.min(depths.get(m.seq) ?? 0, 12) * 16}px`,
+                          marginLeft: `${Math.min(depths.get(m.seq) ?? 0, 8) * 10}px`,
                         }
                       : undefined
                   }
-                  className={`border-l-2 px-3 sm:px-5 ${m.seq === focusSeq ? "border-accent bg-accent/5" : isUser ? "border-assistant bg-assistant/5" : "border-transparent"} ${isMeta ? "py-1" : "py-2.5"} ${m.isSidechain ? "border-dashed" : ""} ${m.isSidechain && !treeView ? "ml-8" : ""}`}
+                  data-speech={speaking}
+                  data-prompt={isUser}
+                  data-focus={m.seq === focusSeq}
+                  className={`timeline-entry ${speaking ? "pt-5 pb-3" : "py-1"} ${m.isSidechain && !treeView ? "ml-4" : ""}`}
                 >
-                  {/* An expandable meta line is a disclosure control, so it
-                      carries the semantics of one: reachable by tab, opened
-                      with enter or space, and announced as expanded or
-                      collapsed. It was a mouse-only <div>. */}
-                  <div
-                    {...(isMeta && m.text.trim() !== ""
-                      ? {
-                          role: "button",
-                          tabIndex: 0,
-                          "aria-expanded": openMeta.has(m.seq),
-                          onClick: () => toggleMeta(m.seq),
-                          onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) =>
-                            onDisclosureKey(e, () => toggleMeta(m.seq)),
+                  {details && activity}
+                  {showHeader && (
+                    <div className="timeline-byline mb-1 flex min-w-0 flex-wrap items-baseline gap-x-2 font-mono text-meta text-ink-faint">
+                      <span
+                        className={
+                          isUser ? "font-medium text-accent" : "text-ink-dim"
                         }
-                      : {})}
-                    className={`flex min-w-0 gap-2 font-mono text-meta text-ink-faint ${isMeta ? "" : "mb-1"} ${
-                      isMeta && m.text.trim() !== ""
-                        ? "cursor-pointer hover:text-ink-dim"
-                        : ""
-                    }`}
-                  >
-                    {/* Identity and coordinates sit TOGETHER at the head of
-                      the message. The seq and timestamp used to be flung
-                      to the far right edge — 1200px from the role they
-                      belong to, so reading "who said this, and when" meant
-                      crossing the full width of the screen and back. */}
-                    <span
-                      className={`shrink-0 ${
-                        isAssistant
-                          ? "text-accent"
-                          : isUser
-                            ? "font-medium text-assistant"
-                            : ""
-                      }`}
-                    >
-                      {m.isSidechain ? "↳ " : ""}
-                      {glyph}
-                      {m.kind !== "message" ? ` · ${m.kind}` : ""}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        copyPermalink(m.seq);
-                      }}
-                      title="Copy link to this message"
-                      className={`shrink-0 tabular-nums ${
-                        copiedSeq === m.seq ? "text-ok" : "hover:text-accent"
-                      }`}
-                    >
-                      {copiedSeq === m.seq ? "link copied ✓" : `#${m.seq}`}
-                    </button>
-                    {m.createdAt && (
-                      <span
-                        title={fullWhen(m.createdAt)}
-                        className="shrink-0 tabular-nums"
                       >
-                        {localClock(m.createdAt)}
+                        {m.isSidechain ? "↳ " : ""}
+                        {isUser ? "You" : speaking ? agent : t?.label || m.role}
                       </span>
-                    )}
-                    {isMeta && m.text.trim() !== "" && (
-                      <>
-                        <span className="shrink-0 text-accent">
-                          {openMeta.has(m.seq) ? "▾" : "▸"}
-                        </span>
-                        {!openMeta.has(m.seq) && (
-                          <span className="min-w-0 truncate text-ink-faint italic">
-                            {m.text.slice(0, 120)}
-                          </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copyPermalink(m.seq);
+                        }}
+                        title="Copy link to this message"
+                        className={`shrink-0 tabular-nums ${
+                          copiedSeq === m.seq ? "text-ok" : "hover:text-accent"
+                        }`}
+                      >
+                        {copiedSeq === m.seq ? "link copied ✓" : `#${m.seq}`}
+                      </button>
+                      {m.createdAt && (
+                        <time
+                          dateTime={m.createdAt}
+                          title={fullWhen(m.createdAt)}
+                          className="shrink-0 tabular-nums"
+                        >
+                          {localClock(m.createdAt)}
+                        </time>
+                      )}
+                      {details && t?.effort && <span>{t.effort}</span>}
+                      {details && m.model && (
+                        <span className="min-w-0 truncate">{m.model}</span>
+                      )}
+                      {details && t?.resultOf !== undefined && (
+                        <span>Result of call #{t.resultOf}</span>
+                      )}
+                    </div>
+                  )}
+                  {details && lens !== "tools" && t?.context && (
+                    <Excerpt text={t.context} />
+                  )}
+                  {ordered ? (
+                    ordered.map((p, i) => (
+                      <div key={i}>
+                        {p.type === "call" ? (
+                          callList([msgTools[position++]])
+                        ) : p.type === "thinking" ? (
+                          thinking(p.text ?? "")
+                        ) : (
+                          <div className="measure text-[17px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
+                            {p.text}
+                          </div>
                         )}
-                      </>
-                    )}
-                    {m.model && (
-                      <span
-                        title={m.model}
-                        className="ml-auto min-w-0 truncate"
-                      >
-                        {m.model}
-                      </span>
-                    )}
-                  </div>
-                  {isMeta && openMeta.has(m.seq) && (
-                    <pre className="trace-excerpt mt-1.5 max-h-96 whitespace-pre-wrap">
-                      {m.text}
-                    </pre>
-                  )}
-                  {m.thinking && (
-                    <Thinking
-                      text={m.thinking}
-                      open={openThinking.has(m.seq)}
-                      onToggle={() => toggleThinking(m.seq)}
-                    />
-                  )}
-                  {!isMeta &&
-                    m.text.trim() !== "" &&
-                    (m.html ? (
-                      <div
-                        className="prose-msg measure"
-                        dangerouslySetInnerHTML={{ __html: m.html }}
-                      />
-                    ) : (
-                      <div className="measure text-sm leading-relaxed whitespace-pre-wrap">
-                        {m.text}
                       </div>
-                    ))}
-                  {(m.images?.length ?? 0) > 0 && (
-                    <MessageImages
-                      agent={agent}
-                      sessionId={sessionId}
-                      m={m}
-                      onOpen={setImage}
-                    />
+                    ))
+                  ) : (
+                    <>
+                      {details &&
+                        !inspecting &&
+                        m.thinking &&
+                        thinking(m.thinking)}
+                      {speaking &&
+                        m.text.trim() !== "" &&
+                        (m.html ? (
+                          <div
+                            className="prose-msg measure timeline-speech"
+                            data-prompt={isUser}
+                            dangerouslySetInnerHTML={{ __html: m.html }}
+                          />
+                        ) : (
+                          <div
+                            className="measure timeline-speech whitespace-pre-wrap"
+                            data-prompt={isUser}
+                          >
+                            {m.text}
+                          </div>
+                        ))}
+                      {details && !speech(m) && m.text && !attached && (
+                        <Excerpt
+                          text={m.text}
+                          limit={m.kind === "compaction" ? 600 : 1600}
+                        />
+                      )}
+                      {details && msgTools.length > 0 && callList(msgTools)}
+                    </>
                   )}
-                  {msgTools.length > 0 && (
-                    <MessageTools
-                      agent={agent}
-                      sessionId={sessionId}
-                      tools={msgTools}
-                      open={openTools}
-                      onToggle={toggleTool}
-                      className={m.text.trim() !== "" ? "mt-2" : ""}
-                    />
+                  {isUser && images(m, "user")}
+                  {details &&
+                    !attached &&
+                    images(m, isPrompt(m) ? "result" : undefined)}
+                  {details && lens !== "tools" && t?.events && (
+                    <div className="text-meta wrap-anywhere text-ink-dim">
+                      {t.events
+                        .slice(0, openMeta.has(m.seq) || needle ? undefined : 6)
+                        .map((e, i) => (
+                          <div key={i} className="py-1">
+                            {e.kind === "compaction" && m.kind === "compaction"
+                              ? ""
+                              : e.kind.replaceAll("_", " ") + " "}
+                            {[
+                              e.label,
+                              e.status,
+                              e.at && localClock(e.at),
+                              e.durationMs != null ? `${e.durationMs} ms` : "",
+                              e.detail !== m.text ? e.detail : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
+                        ))}
+                      {t.events.length > 6 && !needle && (
+                        <button
+                          className="trace-link"
+                          aria-expanded={openMeta.has(m.seq)}
+                          onClick={() => toggleMeta(m.seq)}
+                        >
+                          {openMeta.has(m.seq)
+                            ? "Show fewer"
+                            : `Show all ${t.events.length} events`}
+                        </button>
+                      )}
+                    </div>
                   )}
+                  {!details && activity}
                 </div>
               </li>
             );
           })}
         </ol>
-        <Scrubber
-          msgs={visible}
-          toolsByMsg={toolsByMsg}
-          rangeStart={rangeStart}
-          rangeEnd={rangeEnd}
-          onJump={(i) => {
-            quietSpy();
-            setReadingSeq(visible[i]?.seq);
-            virtualizer.scrollToIndex(i, { align: "center" });
-          }}
-        />
       </div>
       {liveAdded > 0 && (
         <div className="pointer-events-none sticky bottom-4 z-10 flex justify-center">
@@ -801,14 +961,41 @@ export function Transcript({
         <EmptyNote>No transcript entries.</EmptyNote>
       )}
       {/* A live update can recycle the originating row while the image is open. */}
-      {image && (
+      {gallery && image && (
         <Modal
           label={image.alt}
           className="trace-card m-auto max-h-[95dvh] max-w-[95vw] text-ink shadow-xl backdrop:bg-black/80"
-          onDismiss={() => setImage(null)}
+          onDismiss={() => setGallery(null)}
         >
-          <div className="flex items-center gap-3 p-3 text-xs">
+          <div
+            className="flex flex-wrap items-center gap-3 p-3 text-xs"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") stepPhoto(-1);
+              if (e.key === "ArrowRight") stepPhoto(1);
+            }}
+          >
             <span className="trace-meta mr-auto">{image.alt}</span>
+            {gallery.photos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="trace-action"
+                  aria-label="Previous image"
+                  onClick={() => stepPhoto(-1)}
+                >
+                  ←
+                </button>
+                {gallery.index + 1} / {gallery.photos.length}
+                <button
+                  type="button"
+                  className="trace-action"
+                  aria-label="Next image"
+                  onClick={() => stepPhoto(1)}
+                >
+                  →
+                </button>
+              </>
+            )}
             <a
               className="trace-link"
               href={image.src}
@@ -820,7 +1007,7 @@ export function Transcript({
             <button
               type="button"
               className="trace-action px-3 py-1"
-              onClick={() => setImage(null)}
+              onClick={() => setGallery(null)}
             >
               Close
             </button>
@@ -835,6 +1022,26 @@ export function Transcript({
     </div>
   );
 }
+function Excerpt({ text, limit = 1600 }: { text: string; limit?: number }) {
+  const [end, setEnd] = useState(limit);
+  return (
+    <div className="my-1 min-w-0 text-ink-dim">
+      <pre className="max-h-96 overflow-auto text-data wrap-anywhere whitespace-pre-wrap">
+        {text.slice(0, end)}
+      </pre>
+      {text.length > end && (
+        <button
+          className="trace-link text-meta"
+          onClick={() => setEnd(end + limit)}
+        >
+          Show more
+        </button>
+      )}
+    </div>
+  );
+}
+
+type Gallery = { photos: { src: string; alt: string }[]; index: number };
 // Thinking is the model's reasoning, folded to one dim line until opened.
 function Thinking({
   text,
@@ -853,7 +1060,7 @@ function Thinking({
         aria-expanded={open}
         className="flex w-full min-w-0 items-baseline gap-2 text-left font-mono text-meta text-ink-faint hover:text-ink-dim"
       >
-        <span className="shrink-0 text-assistant/70">
+        <span className="shrink-0 text-ink-faint">
           {open ? "▾" : "▸"} thinking
         </span>
         {!open && (
@@ -861,7 +1068,7 @@ function Thinking({
         )}
       </button>
       {open && (
-        <div className="measure mt-1 border-l-2 border-assistant/30 pl-3 text-sm leading-relaxed whitespace-pre-wrap text-ink-dim italic">
+        <div className="measure mt-1 border-l-2 border-edge pl-3 text-sm leading-relaxed whitespace-pre-wrap text-ink-dim italic">
           {text}
         </div>
       )}
@@ -880,23 +1087,33 @@ function MessageImages({
   agent,
   sessionId,
   m,
+  origin,
   onOpen,
 }: {
   agent: string;
   sessionId: string;
   m: TranscriptMessage;
-  onOpen: (image: { src: string; alt: string }) => void;
+  origin?: "result" | "user";
+  onOpen: (gallery: Gallery) => void;
 }) {
+  const items = m.images?.filter(
+    (img) => !origin || Boolean(img.result) === (origin === "result"),
+  );
+  if (!items?.length) return null;
+  const photos = items.map((img) => ({
+    src: messageImageUrl(agent, sessionId, m.seq, img.index),
+    alt: `Image ${img.index + 1} of message #${m.seq}`,
+  }));
+
   return (
-    <div className="mt-2 flex flex-wrap gap-2">
-      {m.images?.map((img) => {
-        const src = messageImageUrl(agent, sessionId, m.seq, img.index);
-        const alt = `Image ${img.index + 1} of message #${m.seq}`;
+    <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-2">
+      {items.map((img, index) => {
+        const { src, alt } = photos[index];
         return (
           <button
             type="button"
             key={img.index}
-            onClick={() => onOpen({ src, alt })}
+            onClick={() => onOpen({ photos, index })}
             aria-haspopup="dialog"
             title={`Open image ${img.index + 1} (${img.mediaType})`}
             className="block max-w-full cursor-zoom-in overflow-hidden rounded border border-edge hover:border-edge-strong"
@@ -904,7 +1121,7 @@ function MessageImages({
             <img
               src={src}
               alt={alt}
-              className="block h-48 w-auto max-w-full object-contain sm:max-w-xs"
+              className="block h-36 sm:h-44 w-full object-contain"
             />
           </button>
         );
@@ -913,10 +1130,7 @@ function MessageImages({
   );
 }
 
-// MessageTools renders a message's tool calls as kind-colored chips;
-// expandable chips fetch their full payload (diff excerpts, complete
-// command) only when opened — chip rows never carry them.
-//
+// Fetch the archived payload only when a call opens.
 // Expansion state is owned by the transcript and passed in: this component
 // mounts inside a virtualized row, so anything it held itself would be
 // discarded the moment the row scrolled out of the window.
@@ -926,47 +1140,45 @@ function MessageTools({
   tools,
   open,
   onToggle,
-  className = "",
+  result,
+  selected,
+  needle,
 }: {
   agent: string;
   sessionId: string;
   tools: ToolCallRow[];
   open: ReadonlySet<number>;
   onToggle: (seq: number) => void;
-  className?: string;
+  result: (seq: number, excerpt?: string) => ReactNode;
+  selected?: number;
+  needle: string;
 }) {
+  const [count, setCount] = useState(8);
+  const shown = tools.filter(
+    (t, i) =>
+      i < count ||
+      selected === t.seq ||
+      open.has(t.seq) ||
+      (needle &&
+        [t.detail, t.name].some((v) => v?.toLowerCase().includes(needle))),
+  );
   return (
-    <div className={className}>
+    <div className="my-1">
       <div className="grid gap-1">
-        {tools.map((t) => {
+        {shown.map((t) => {
           // Read results, like diffs, are only fetched on expansion.
           const isCode = isCodeKind(t.kind);
           const failed = t.status === "error";
-          const expandable =
-            failed ||
-            t.kind === "file_read" ||
-            t.kind === "file_edit" ||
-            t.kind === "file_write" ||
-            (isCode && Boolean(t.detail)) ||
-            Boolean(t.detail && t.detail.length > 80);
           const isOpen = open.has(t.seq);
           return (
-            <div
-              key={t.seq}
-              className={`min-w-0 max-w-full rounded-control border ${failed ? "border-warn/40 bg-warn/5" : isOpen ? "border-edge bg-surface-1" : "border-transparent"}`}
-            >
+            <div key={t.seq} data-call={t.seq} className="min-w-0 max-w-full">
               <button
-                onClick={expandable ? () => onToggle(t.seq) : undefined}
-                aria-expanded={expandable ? isOpen : undefined}
+                onClick={() => onToggle(t.seq)}
+                aria-expanded={isOpen}
                 title={t.detail}
-                className={`flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left font-mono text-data ${expandable ? "cursor-pointer hover:bg-surface-2" : "cursor-default"}`}
+                className="flex w-full items-baseline gap-2 rounded py-1.5 text-left font-mono text-data text-ink-faint hover:text-ink"
               >
-                <span
-                  aria-hidden
-                  className="inline-block h-1.5 w-1.5 shrink-0 self-center rounded-full"
-                  style={{ background: toolColor(t.kind) }}
-                />
-                <span style={{ color: toolColor(t.kind) }}>{t.name}</span>
+                <span className="max-w-[45%] shrink-0 truncate">{t.name}</span>
                 {t.detail && (
                   <span
                     className={
@@ -983,9 +1195,9 @@ function MessageTools({
                 {failed && (
                   <span className="ml-auto shrink-0 text-warn">Failed</span>
                 )}
-                {expandable && (
-                  <span className="text-ink-faint">{isOpen ? "▾" : "▸"}</span>
-                )}
+                <span aria-hidden className="text-ink-faint">
+                  {isOpen ? "▾" : "▸"}
+                </span>
               </button>
               {isOpen && (
                 <div className="grid gap-3 p-3 border-t border-edge">
@@ -996,12 +1208,21 @@ function MessageTools({
                     seq={t.seq}
                     showResult
                     inlinePath={isCode ? undefined : t.detail}
+                    archived={(excerpt) => result(t.seq, excerpt)}
                   />
                 </div>
               )}
             </div>
           );
         })}
+        {shown.length < tools.length && (
+          <button
+            className="trace-link text-left text-meta"
+            onClick={() => setCount(count + 8)}
+          >
+            More calls · {tools.length - shown.length} remaining
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1057,10 +1278,17 @@ function Scrubber({
       ? last
       : Math.floor((rangeStart + (rangeEnd ?? rangeStart)) / 2);
   return (
-    <div className="hidden w-6 shrink-0 xl:block">
-      <div className="sticky top-16 flex h-[70vh] flex-col rounded border border-edge bg-surface-1 px-1 focus-within:outline-2 focus-within:outline-accent hover:border-edge-strong">
+    <div className="flex items-center gap-3 px-1 font-mono text-micro text-ink-faint">
+      <span>{fmtCount(msgs.length)} rows</span>
+      <div className="relative flex h-5 min-w-0 flex-1 items-center gap-px focus-within:outline-2 focus-within:outline-accent">
         <PositionSlider
-          vertical
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            opacity: 0,
+          }}
           index={position}
           count={msgs.length}
           label="Transcript position"
@@ -1074,21 +1302,22 @@ function Scrubber({
             rangeEnd !== undefined &&
             b.to > rangeStart &&
             b.from <= rangeEnd;
-          const color = b.user
-            ? "var(--color-assistant)"
-            : b.tools
-              ? "var(--color-tool-shell)"
-              : "var(--color-accent)";
+          const color = inView
+            ? "var(--color-accent)"
+            : b.user
+              ? "var(--color-ink)"
+              : "var(--color-ink-faint)";
           return (
             <span
               key={i}
               aria-hidden
-              style={{ background: color, opacity: inView ? 1 : 0.22 }}
-              className="pointer-events-none w-full flex-1 transition-opacity"
+              style={{ background: color, opacity: inView ? 0.7 : 0.25 }}
+              className={`pointer-events-none flex-1 transition-opacity ${inView ? "h-2" : b.tools ? "h-1.5" : "h-1"}`}
             />
           );
         })}
       </div>
+      <span>#{msgs[position]?.seq}</span>
     </div>
   );
 }

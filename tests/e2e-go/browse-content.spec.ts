@@ -184,6 +184,35 @@ test.describe("transcript deep-link paging", () => {
   });
 });
 
+test("Talk keeps the conversation when a linked call is open", async ({
+  page,
+}) => {
+  await page.goto(
+    "/sessions/claude-code/11111111-aaaa-bbbb-cccc-111111111111?seq=4",
+  );
+  const call = page.getByRole("button", { name: /^Edit.*middleware\/auth.go/ });
+  await expect(call).toBeVisible();
+  await page.getByRole("radio", { name: "Talk" }).click();
+  await expect(call).toHaveCount(0);
+  await expect(
+    page.locator("ol").getByText("Updated the middleware function signature."),
+  ).toBeVisible();
+  await expect(page.locator("ol [aria-expanded]")).toHaveCount(0);
+  await page.getByRole("radio", { name: "Tools" }).click();
+  await expect(call).toBeVisible();
+  await expect(
+    page.locator("ol").getByText("Updated the middleware function signature."),
+  ).toHaveCount(0);
+  await page.getByRole("radio", { name: "All", exact: true }).click();
+  await page
+    .getByLabel("Find in loaded transcript")
+    .fill("handlers/refresh.go");
+  await expect(
+    page.getByRole("button", { name: /^Write.*handlers\/refresh.go/ }),
+  ).toBeVisible();
+  await expect(call).toHaveCount(0);
+});
+
 test.describe("lazy tool payloads", () => {
   const editSession = "11111111-aaaa-bbbb-cccc-111111111111";
 
@@ -213,6 +242,17 @@ test.describe("lazy tool payloads", () => {
       ).toContain("compact=1");
     }
 
+    const edit = page.locator("#seq-4");
+    const activity = edit.getByRole("button", { name: /1 call/ });
+    await expect(
+      edit.getByText("Updated the middleware function signature."),
+    ).toBeVisible();
+    await expect(
+      edit.getByRole("button", { name: /Edit.*auth.go/ }),
+    ).toHaveCount(0);
+    await activity.click();
+    await expect(activity).toBeFocused();
+    await expect(activity).toHaveAttribute("aria-expanded", "true");
     // Expanding the Edit chip fetches exactly that call's detail and
     // renders the diff.
     await page.getByRole("button", { name: /Edit/ }).first().click();

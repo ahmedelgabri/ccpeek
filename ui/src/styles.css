@@ -424,6 +424,51 @@ html:has(dialog:modal) {
 .prose-msg {
   @apply text-sm leading-relaxed wrap-anywhere;
 }
+.timeline-entry {
+  @apply relative ml-2 border-l border-edge pr-1 pl-4;
+}
+.timeline-entry[data-prompt="true"] {
+  @apply border-t;
+}
+.timeline-entry[data-speech="true"]::before {
+  content: "";
+  @apply absolute top-[26px] -left-[4px] size-[7px] rounded-full bg-ink-faint ring-4 ring-surface;
+}
+.timeline-entry[data-prompt="true"]::before {
+  @apply rotate-45 rounded-none bg-accent;
+}
+.timeline-entry[data-focus="true"] {
+  @apply border-l-accent;
+}
+.timeline-entry[data-focus="true"]::before {
+  @apply outline-1 outline-offset-3 outline-accent;
+}
+.timeline-byline > span:first-child {
+  @apply mr-auto;
+}
+@media (width >= 56rem) {
+  .timeline-entry {
+    @apply ml-24 pl-36;
+  }
+  .timeline-entry[data-speech="true"] > .timeline-byline {
+    @apply absolute top-6 left-4 w-28;
+  }
+  .timeline-entry[data-speech="true"] > .timeline-byline > button {
+    @apply absolute right-36 top-4;
+  }
+  .timeline-entry[data-speech="true"] > .timeline-byline > time {
+    @apply absolute top-0 right-36;
+  }
+  .timeline-entry[data-speech="true"]::before {
+    top: 29px;
+  }
+}
+.timeline-speech {
+  @apply text-base leading-relaxed wrap-anywhere sm:text-[17px];
+}
+.timeline-speech[data-prompt="true"] {
+  @apply text-[17px] font-medium sm:text-[18px];
+}
 .prose-msg p {
   @apply mb-2 last:mb-0;
 }

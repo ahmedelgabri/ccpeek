@@ -156,7 +156,28 @@ export type InsightFilters = {
   until?: string;
 };
 
+export interface TimelineEntry {
+  group: number;
+  type: string;
+  label?: string;
+  alert?: string;
+  summary?: string;
+  context?: string;
+  effort?: string;
+  resultOf?: number;
+  parts?: { type: string; text?: string }[];
+  events?: {
+    kind: string;
+    label?: string;
+    status?: string;
+    detail?: string;
+    at?: string;
+    durationMs?: number;
+  }[];
+}
+
 export interface TranscriptMessage {
+  timeline?: TimelineEntry;
   seq: number;
   externalId?: string;
   parentId?: string;
@@ -170,7 +191,7 @@ export interface TranscriptMessage {
   html?: string;
   content?: string;
   thinking?: string;
-  images?: { index: number; mediaType: string }[];
+  images?: { index: number; mediaType: string; result?: boolean }[];
 }
 
 /** messageImageUrl addresses one image of a transcript entry; the server
@@ -285,6 +306,7 @@ export interface ToolCallDetail extends ToolCallRow {
   old?: string;
   new?: string;
   resultExcerpt?: string;
+  imageResult?: boolean;
   durationMs?: number;
   nextSameSeq?: number;
 }
@@ -410,6 +432,7 @@ export const api = {
       limit?: string;
       full?: string;
       thinking?: string;
+      timeline?: string;
     },
   ) =>
     get<TranscriptMessage[]>(
@@ -419,6 +442,7 @@ export const api = {
         limit: opts?.limit,
         full: opts?.full,
         thinking: opts?.thinking,
+        timeline: opts?.timeline,
       },
     ),
 

@@ -627,6 +627,7 @@ type ToolCallDetail struct {
 	Old           string `json:"old,omitempty"`
 	New           string `json:"new,omitempty"`
 	ResultExcerpt string `json:"resultExcerpt,omitempty"`
+	ImageResult   bool   `json:"imageResult,omitempty"`
 	DurationMs    *int64 `json:"durationMs,omitempty"`
 	NextSameSeq   *int   `json:"nextSameSeq,omitempty"`
 }
@@ -800,6 +801,9 @@ func (s *Service) SessionToolDetail(ctx context.Context, agentSlug, externalID s
 	if err != nil {
 		return nil, err
 	}
+	// Claude serializes image blocks into the excerpt. The stored prefix
+	// can end mid-image, so decoding it as a complete JSON document fails.
+	d.ImageResult = agentSlug == "claude-code" && strings.HasPrefix(d.ResultExcerpt, `[{"type":"image","source":{"type":"base64",`)
 	return &d, nil
 }
 

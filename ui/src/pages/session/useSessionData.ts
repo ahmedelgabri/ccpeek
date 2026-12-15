@@ -112,6 +112,7 @@ export function useTranscriptWindow(
       api.transcript(agent, sessionId, {
         fromSeq: String(pageParam.from),
         limit: String(pageParam.limit),
+        timeline: "true",
         thinking: "true",
       }),
     initialPageParam: { from: anchor, limit: TRANSCRIPT_PAGE },
@@ -180,6 +181,7 @@ export function useTranscriptWindow(
         (await api.transcript(agent, sessionId, {
           fromSeq: String(start),
           limit: String(TRANSCRIPT_PAGE),
+          timeline: "true",
           thinking: "true",
         })) ?? [];
       if (cancelled) return;

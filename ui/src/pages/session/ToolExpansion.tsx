@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useRef, type ReactNode } from "react";
 import { LoadError } from "../../ui";
 import { useQuery } from "@tanstack/react-query";
 import { useHighlight } from "../../highlight";
@@ -31,12 +31,14 @@ export function ToolExpansion({
   seq,
   showResult = false,
   inlinePath,
+  archived,
 }: {
   agent: string;
   sessionId: string;
   seq: number;
   showResult?: boolean;
   inlinePath?: string;
+  archived?: (excerpt?: string) => ReactNode;
 }) {
   const q = useQuery({
     queryKey: [...sessionKey(agent, sessionId), "tooldetail", seq],
@@ -100,11 +102,12 @@ export function ToolExpansion({
           </div>
           {d.resultExcerpt && (
             <pre className="mt-1 max-h-56 overflow-auto font-mono text-data wrap-anywhere whitespace-pre-wrap">
-              {d.resultExcerpt}
+              {d.imageResult ? "Image result" : d.resultExcerpt}
             </pre>
           )}
         </div>
       )}
+      {archived?.(d.resultExcerpt)}
     </div>
   );
 }

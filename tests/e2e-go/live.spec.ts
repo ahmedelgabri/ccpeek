@@ -407,14 +407,14 @@ test("an open transcript shows appended messages without a reload", async ({
           role: "user",
           content: [
             { type: "text", text: "A live line from the e2e test" },
-            {
+            ...[image, image].map((data) => ({
               type: "image",
               source: {
                 type: "base64",
                 media_type: "image/png",
-                data: image.toString("base64"),
+                data: data.toString("base64"),
               },
-            },
+            })),
           ],
         },
         sessionId: SESSION,
@@ -441,11 +441,95 @@ test("an open transcript shows appended messages without a reload", async ({
     await expect(
       lightbox.getByRole("link", { name: "Open original" }),
     ).toHaveAttribute("href", src ?? "");
+    await lightbox.getByRole("button", { name: "Next image" }).click();
+    await expect(
+      page.getByRole("dialog", { name: /Image 2 of message/ }),
+    ).toBeVisible();
+    await page.keyboard.press("ArrowLeft");
+    await expect(lightbox).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(lightbox).toBeHidden();
+    await thumbnail.click();
+    await page.mouse.click(1, 1);
+    await expect(lightbox).toBeHidden();
+    await expect(thumbnail.locator("..")).toBeFocused();
     expect(navigations).toBe(1);
     expect(transcriptStarts.length).toBeGreaterThan(0);
     expect(Math.min(...transcriptStarts)).toBeGreaterThan(0);
+  }));
+
+test("a tool screenshot stays with its call, outside Talk and the prompt list", async ({
+  page,
+}) =>
+  withArchive(async (origin, sessionFile) => {
+    const image = await page.screenshot({
+      clip: { x: 0, y: 0, width: 64, height: 64 },
+    });
+    const rows = [
+      [
+        "assistant",
+        [
+          {
+            type: "tool_use",
+            id: "capture",
+            name: "browser_screenshot",
+            input: {},
+          },
+        ],
+      ],
+      [
+        "user",
+        [
+          {
+            type: "tool_result",
+            tool_use_id: "capture",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/png",
+                  data: image.toString("base64"),
+                },
+              },
+            ],
+          },
+        ],
+      ],
+      ["user", "<task-notification><status>done</status></task-notification>"],
+      ["user", "Compare the labels."],
+    ] as const;
+    appendFileSync(
+      sessionFile,
+      rows
+        .map(([role, content], i) =>
+          JSON.stringify({
+            type: role,
+            uuid: "gallery-" + i,
+            timestamp: "2026-07-03T10:01:0" + i + "Z",
+            sessionId: SESSION,
+            message: { role, content },
+          }),
+        )
+        .join("\n") + "\n",
+    );
+    await page.goto(`${origin}/sessions/claude-code/${SESSION}`);
+    const prompts = page.getByLabel("Jump to prompt");
+    await expect(prompts).toContainText("Compare the labels.", {
+      timeout: 30000,
+    });
+    await expect(prompts).not.toContainText("task-notification");
+    await expect(prompts).not.toContainText("Image only");
+    const list = page.locator("ol").first();
+    await expect(list.getByRole("img")).toHaveCount(0);
+    await list.getByRole("button", { name: /1 call · 1 image/ }).click();
+    const call = list.getByRole("button", { name: /browser_screenshot/ });
+    await call.click();
+    await expect(call.locator("..").getByRole("img")).toBeVisible();
+    await expect(list).not.toContainText("base64");
+    await page.getByRole("radio", { name: "Talk" }).click();
+    await expect(list.getByRole("img")).toHaveCount(0);
+    await expect(list).toContainText("Compare the labels.");
   }));
 
 test("each file read expands in place with its own recorded result", async ({
@@ -481,7 +565,10 @@ test("each file read expands in place with its own recorded result", async ({
     await page.goto(`${origin}/sessions/claude-code/${SESSION}`);
     const first = page.getByRole("button", { name: /Read.*alpha.ts/ });
     const second = page.getByRole("button", { name: /Read.*beta.ts/ });
-    await expect(first).toBeVisible({ timeout: 30000 });
+    const group = page.locator("ol").getByRole("button", { name: /2 calls/ });
+    await expect(group).toBeVisible({ timeout: 30000 });
+    await group.click();
+    await expect(first).toBeVisible();
     const prompts = page.getByLabel("Jump to prompt");
     await expect(prompts).not.toContainText("(no text)");
     await expect(prompts).toContainText("Done, this looks solid.");
