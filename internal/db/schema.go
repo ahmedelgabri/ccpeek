@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 29
+const schemaVersion = 30
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	effort TEXT NOT NULL DEFAULT '',
 	UNIQUE (session_id, seq)
 );
-CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_created_session ON messages(created_at, session_id);
 CREATE INDEX IF NOT EXISTS idx_messages_model ON messages(model) WHERE model <> '';
 CREATE INDEX IF NOT EXISTS idx_messages_model_session ON messages(model, session_id) WHERE model <> '';
 CREATE INDEX IF NOT EXISTS idx_messages_content_id ON messages(content_id) WHERE content_id <> '';
@@ -861,6 +861,20 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS ` + IdxToolCallsShellCmd + ` ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> ''`,
 			`CREATE INDEX IF NOT EXISTS idx_tool_calls_lines ON tool_calls(started_at, session_id, file_path, lines_added, lines_removed) WHERE lines_added IS NOT NULL`,
 			`INSERT OR REPLACE INTO meta(key,value) VALUES ('rollups_full','1')`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	// v30: replace idx_messages_created with a covering (created_at, session_id)
+	// index so Hourly and Sessions(During: ...) resolve active sessions from
+	// the index without touching messages table pages.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_messages_created_session ON messages(created_at, session_id)`,
+			`DROP INDEX IF EXISTS idx_messages_created`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err

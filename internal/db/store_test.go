@@ -156,6 +156,8 @@ func seedV13(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	for _, drop := range []string{
+		`DROP INDEX IF EXISTS idx_messages_created_session`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at)`,
 		`DROP INDEX IF EXISTS idx_tool_calls_lines`,
 		`DROP INDEX IF EXISTS idx_tool_calls_shell_cmd`,
 		`DROP TABLE IF EXISTS session_rollups`,

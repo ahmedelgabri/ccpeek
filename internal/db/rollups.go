@@ -428,7 +428,7 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 	// threshold or effective-date boundary. Scan canonical rows and fold exact
 	// automatic reported-first amounts into the daily and per-session materializations.
 	// For small incremental dirty sets, use sargable date ranges per dirty day
-	// so idx_messages_created and idx_sessions_created avoid a full table scan.
+	// so idx_messages_created_session and idx_sessions_created avoid a full table scan.
 	allModes := scanMode{includeDaily: true, includeEffort: true, includeSession: true}
 	switch {
 	case full:
