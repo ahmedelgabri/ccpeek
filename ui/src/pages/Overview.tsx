@@ -10,11 +10,13 @@ import {
   plural,
   shortPath,
   totalTokens,
+  type SessionSummary,
   type DayActivity,
   type ActivityWeek,
 } from "../api";
 import { DAY_MS, fmtWhen, fullWhen, todayUTC, utcDay } from "../time";
 import { ReportTable } from "../ReportTable";
+import { ActiveSessions, ActivityDot, useActivity } from "../Activity";
 import { ErrorPanel } from "../ErrorState";
 import {
   ActivityStrip,
@@ -76,13 +78,16 @@ export function OverviewPage() {
     const timer = window.setTimeout(() => setShowPartial(true), 100);
     return () => window.clearTimeout(timer);
   }, [loading]);
+  const { recent: active, history } = useActivity(
+    week ? [] : (recent.data ?? []),
+  );
   if (!week && loading && !showPartial) return null;
   const st = stats.data;
   // Archive-wide counts can take longer than either list. Keep the
   // independent panels usable while the totals load or if they fail.
   if (st?.sessions === 0 && !recent.data?.length) return <FirstRun />;
 
-  const rows = week ? hourly.data?.recent : recent.data;
+  const rows = week ? hourly.data?.recent : history;
   const changeWeek = (value: string) => setFilter({ week: value });
   const days = st?.activity ?? [];
   const years = [...new Set(days.map((d) => d.day.slice(0, 4)))];
@@ -239,84 +244,32 @@ export function OverviewPage() {
       )}
 
       <div className={week ? "" : "grid gap-4 xl:grid-cols-5"}>
-        <Panel
-          label={
-            week
-              ? "Sessions with messages this week · full session totals"
-              : "Latest sessions"
-          }
-          className="xl:col-span-3"
-        >
-          {(week ? hourly : recent).isLoading ? (
-            <p className="trace-meta px-3 py-3">Loading sessions…</p>
-          ) : !rows?.length ? (
-            <EmptyNote error={week ? hourly.error : recent.error}>
-              {week ? "No sessions in this week." : "No sessions yet."}
-            </EmptyNote>
-          ) : (
-            <ul className="divide-y divide-edge">
-              {rows.map((s) => (
-                <li key={`${s.agent}/${s.id}`} className="flex items-stretch">
-                  <Link
-                    to="/sessions/$agent/$sessionId"
-                    params={{ agent: s.agent, sessionId: s.id }}
-                    className="block min-w-0 flex-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
-                  >
-                    {/* min-w-0 on the flex child is what lets `truncate`
-                        actually truncate. Without it the title kept its
-                        full intrinsic width and pushed the page's
-                        min-content out to 1222px — a horizontal scrollbar
-                        on every viewport below xl (854px of overflow at
-                        390px wide). */}
-                    <div className="flex min-w-0 items-baseline gap-2">
-                      <AgentDot agent={s.agent} />
-                      <span className="min-w-0 flex-1 truncate text-sm">
-                        {s.title || (
-                          <span className="text-ink-faint">(untitled)</span>
-                        )}
-                      </span>
-                      <Money
-                        usd={s.costUSD}
-                        incomplete={(s.unpricedTokens ?? 0) > 0}
-                        className="shrink-0 text-xs"
-                        title={`$${s.costUSDExact}`}
-                      />
-                    </div>
-                    <div className="mt-0.5 flex min-w-0 gap-3 font-mono text-meta text-ink-faint">
-                      <span title={fullWhen(s.modifiedAt)} className="shrink-0">
-                        {fmtWhen(s.modifiedAt)}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {shortPath(s.cwd)}
-                      </span>
-                      <span className="shrink-0 tabular-nums">
-                        {fmtCount(s.messages)} msgs ·{" "}
-                        {fmtTokens(totalTokens(s.tokens))} tok
-                      </span>
-                    </div>
-                  </Link>
-                  {s.toolCalls > 0 && (
-                    <Link
-                      className="trace-link flex items-center gap-2 px-2 hover:bg-accent/10"
-                      aria-label={`Trace: ${s.title || s.id}`}
-                      to="/sessions/$agent/$sessionId"
-                      params={{ agent: s.agent, sessionId: s.id }}
-                      search={{ tab: "trace" }}
-                    >
-                      <span className="hidden lg:block">
-                        <ActivityStrip
-                          kinds={s.recentTools}
-                          positions={s.recentToolPositions}
-                        />
-                      </span>
-                      ↗
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
+        <div className="min-w-0 xl:col-span-3">
+          {active.length > 0 && (
+            <ActiveSessions count={active.length}>
+              <OverviewSessions sessions={active} active />
+            </ActiveSessions>
           )}
-        </Panel>
+          {(!active.length || !!rows?.length) && (
+            <Panel
+              label={
+                week
+                  ? "Sessions with messages this week · full session totals"
+                  : "Latest sessions"
+              }
+            >
+              {(week ? hourly : recent).isLoading ? (
+                <p className="trace-meta px-3 py-3">Loading sessions…</p>
+              ) : !rows?.length ? (
+                <EmptyNote error={week ? hourly.error : recent.error}>
+                  {week ? "No sessions in this week." : "No sessions yet."}
+                </EmptyNote>
+              ) : (
+                <OverviewSessions sessions={rows} />
+              )}
+            </Panel>
+          )}
+        </div>
 
         {!week && (
           <div className="min-w-0 space-y-4 xl:col-span-2">
@@ -419,6 +372,79 @@ export function OverviewPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function OverviewSessions({
+  sessions,
+  active = false,
+}: {
+  sessions: SessionSummary[];
+  active?: boolean;
+}) {
+  return (
+    <ul
+      className={active ? "divide-y divide-accent/20" : "divide-y divide-edge"}
+    >
+      {sessions.map((s) => (
+        <li key={`${s.agent}/${s.id}`} className="flex items-stretch">
+          <Link
+            to="/sessions/$agent/$sessionId"
+            params={{ agent: s.agent, sessionId: s.id }}
+            className="block min-w-0 flex-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
+          >
+            {/* min-w-0 on the flex child is what lets `truncate`
+                        actually truncate. Without it the title kept its
+                        full intrinsic width and pushed the page's
+                        min-content out to 1222px — a horizontal scrollbar
+                        on every viewport below xl (854px of overflow at
+                        390px wide). */}
+            <div className="flex min-w-0 items-baseline gap-2">
+              {active && <ActivityDot />}
+              <AgentDot agent={s.agent} />
+              <span className="min-w-0 flex-1 truncate text-sm">
+                {s.title || <span className="text-ink-faint">(untitled)</span>}
+              </span>
+              <Money
+                usd={s.costUSD}
+                incomplete={(s.unpricedTokens ?? 0) > 0}
+                className="shrink-0 text-xs"
+                title={`$${s.costUSDExact}`}
+              />
+            </div>
+            <div className="mt-0.5 flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 font-mono text-meta text-ink-faint">
+              <span title={fullWhen(s.modifiedAt)} className="shrink-0">
+                {fmtWhen(s.modifiedAt)}
+              </span>
+              <span className="min-w-0 flex-1 truncate">
+                {shortPath(s.cwd)}
+              </span>
+              <span className="tabular-nums">
+                {fmtCount(s.messages)} msgs · {fmtTokens(totalTokens(s.tokens))}{" "}
+                tok
+              </span>
+            </div>
+          </Link>
+          {s.toolCalls > 0 && (
+            <Link
+              className="trace-link flex items-center gap-2 px-2 hover:bg-accent/10"
+              aria-label={`Trace: ${s.title || s.id}`}
+              to="/sessions/$agent/$sessionId"
+              params={{ agent: s.agent, sessionId: s.id }}
+              search={{ tab: "trace" }}
+            >
+              <span className="hidden lg:block">
+                <ActivityStrip
+                  kinds={s.recentTools}
+                  positions={s.recentToolPositions}
+                />
+              </span>
+              ↗
+            </Link>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

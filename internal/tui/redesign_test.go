@@ -296,6 +296,23 @@ func TestArchiveViews(t *testing.T) {
 	}
 }
 
+func TestOverviewActiveSessions(t *testing.T) {
+	m := start(t, newFixture(t).svc).m
+	row := &m.overview.recent[0]
+	row.Title = "Active session"
+	row.ModifiedAt = time.Now().Add(-time.Minute).Format(time.RFC3339)
+	next, cmd := m.Update(overviewMsg(m.overview))
+	m = next.(Model)
+	view := m.overviewRecent(65)
+	if cmd == nil || !strings.Contains(view, "Active now") || strings.Count(view, "Active session") != 1 || !strings.Contains(view, "●") {
+		t.Fatalf("missing active session or expiry: %s", view)
+	}
+	row.ModifiedAt = time.Now().Add(-recentlyChanged).Format(time.RFC3339)
+	if strings.Contains(m.overviewRecent(65), "Active now") {
+		t.Fatal("expired session still active")
+	}
+}
+
 func TestProjectsShowsRecentSessionAndWorkspace(t *testing.T) {
 	m := press(t, start(t, newFixture(t).svc).m, "2")
 	stamp := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)

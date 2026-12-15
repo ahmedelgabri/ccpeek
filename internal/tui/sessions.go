@@ -396,9 +396,9 @@ func activeUntil(ts string, now time.Time) time.Time {
 type activityExpired time.Time
 
 // Expire dots even when there are no new feed events. One timer covers
-// both the filtered sessions and the independent project list.
+// all activity indicators on the visible page.
 func (m Model) scheduleActivityExpiry() (Model, tea.Cmd) {
-	if m.view != viewSessions {
+	if m.view != viewSessions && m.view != viewOverview {
 		return m, nil
 	}
 	now := time.Now()
@@ -409,11 +409,17 @@ func (m Model) scheduleActivityExpiry() (Model, tea.Cmd) {
 			next = until
 		}
 	}
-	for _, s := range m.sessions {
-		consider(s.ModifiedAt)
-	}
-	for _, p := range m.projects {
-		consider(p.LastActive)
+	if m.view == viewOverview {
+		for _, s := range m.overview.recent {
+			consider(s.ModifiedAt)
+		}
+	} else {
+		for _, s := range m.sessions {
+			consider(s.ModifiedAt)
+		}
+		for _, p := range m.projects {
+			consider(p.LastActive)
+		}
 	}
 	if next.IsZero() || (!m.activityDeadline.IsZero() && !next.Before(m.activityDeadline)) {
 		return m, nil

@@ -12,7 +12,7 @@
 
 **Projects** starts with **All projects** selected. Each session shows its message count above tokens and cost. The agent and workspace sit below the title in regular rows. Use **Hide project sidebar** or **Show project sidebar** on desktop. The browser remembers this setting. On small screens, **Choose project** opens a searchable drawer. Switching projects keeps the session filters. Project totals cover the entire workspace, not just the filtered rows.
 
-**Active now** pins matching sessions updated in the last two minutes at the top of Projects. A mint dot marks each session and its project. It indicates recent recorded activity, not whether an agent process is running. Select **Preview activity** to follow the newest matching session or inspect one session’s last message and recent calls. Projects lists workspaces even if the agent provided no usage data.
+**Active now** shows sessions updated in the last two minutes above **Latest sessions** on Overview → Overall. Projects pins active sessions that match your filters. A mint dot marks each session and its project. It indicates recent recorded activity, not whether an agent process is running. In Projects, select **Preview activity** to follow the newest matching session or inspect one session’s last message and recent calls. Projects lists workspaces even if the agent provided no usage data.
 
 **Artifacts** include plans, todos, tasks, shell snapshots, paste cache, usage data, memories and file history. Open a document to see its linked sessions.
 

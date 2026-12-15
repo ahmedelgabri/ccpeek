@@ -292,6 +292,43 @@ test("Subagents shows nested timing, folds a branch and inspects a child", async
     },
   ));
 
+test("Overview moves live sessions into Active now and back without duplicates", async ({
+  page,
+}) =>
+  withArchive(async (origin, file) => {
+    const timestamp = "2027-03-01T10:00:00Z";
+    await page.clock.install({ time: new Date(timestamp) });
+    await page.goto(origin);
+    await page.setViewportSize({ width: 320, height: 780 });
+    const heading = page.getByRole("heading", { name: /Active now/ });
+    const session = page.locator(`a[href="/sessions/claude-code/${SESSION}"]`);
+    await expect(session).toHaveCount(1);
+    await expect(heading).toHaveCount(0);
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: "user",
+        timestamp,
+        uuid: "dashboard-update",
+        sessionId: SESSION,
+        message: { role: "user", content: "Update archive" },
+      }) + "\n",
+    );
+    await expect(heading).toBeVisible({ timeout: 15000 });
+    await expect(session).toHaveCount(1);
+    await expect(
+      session.getByRole("img", { name: /last 2 minutes/ }),
+    ).toBeVisible();
+    expect(
+      await session.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.clock.fastForward(120000);
+    await expect(heading).toHaveCount(0);
+    await expect(session).toHaveCount(1);
+    await session.click();
+    await expect(page).toHaveURL(new RegExp(SESSION));
+  }));
+
 test("Projects pins live updates once, respects filters and expires idle sessions", async ({
   page,
 }) =>
@@ -333,7 +370,9 @@ test("Projects pins live updates once, respects filters and expires idle session
     await expect
       .poll(() => page.evaluate(() => window.scrollY))
       .toBeGreaterThan(300);
-    await expect(heading).toBeInViewport({ ratio: 1 });
+    // Check the whole sticky card. Chromium rounds its inner clip edge
+    // separately from the heading when a row has a fractional height.
+    await expect(page.locator(".active-sessions")).toBeInViewport({ ratio: 1 });
     await expect(session).toBeInViewport({ ratio: 1 });
     expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(
       (await page.locator("aside nav").boundingBox())!.height,

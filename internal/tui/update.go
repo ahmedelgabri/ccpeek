@@ -231,7 +231,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case overviewMsg:
 		m.err = nil
 		m.overview = overviewData(msg)
-		return m, nil
+		return m.scheduleActivityExpiry()
 	case insightsMsg:
 		if msg.filter == m.insights {
 			m.err = nil
@@ -470,6 +470,7 @@ func (m Model) enterPage(v view) (Model, tea.Cmd) {
 			m.dirtyOverview = false
 			return m, m.loadOverview()
 		}
+		return m.scheduleActivityExpiry()
 	case viewSessions:
 		if m.dirtySessions {
 			m.dirtySessions = false

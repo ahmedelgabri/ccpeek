@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { LiveInspector } from "./session/LiveInspector";
 import { LoadMore, usePagedList } from "../paged";
@@ -33,7 +33,6 @@ import {
   Loading,
   Money,
   PageHeader,
-  pinWhenFits,
   SectionHeading,
   SkeletonRows,
   useSetFilter,
@@ -42,63 +41,14 @@ import {
   useUrlText,
 } from "../ui";
 
+import {
+  ActiveSessions,
+  ActivityDot,
+  useActivity,
+  type Projects,
+} from "../Activity";
+
 const PAGE = 100;
-const pinActivity = pinWhenFits(0.5);
-const ACTIVE = "Active now";
-const ACTIVITY_HINT = "Session updated in the last 2 minutes";
-const ACTIVE_MS = 2 * 60 * 1000;
-type Projects = Awaited<ReturnType<typeof api.projects>>;
-
-function ActivityDot() {
-  return (
-    <span
-      role="img"
-      aria-label={ACTIVITY_HINT}
-      title={ACTIVITY_HINT}
-      className="inline-block size-2 shrink-0 self-center rounded-full bg-accent animate-pulse"
-    />
-  );
-}
-
-function useActivity(sessions: SessionSummary[], projects: Projects) {
-  const now = Date.now();
-  let nextExpiry = Infinity;
-  function active(timestamp?: string) {
-    const at = Date.parse(timestamp ?? "");
-    if (!(at <= now && now - at < ACTIVE_MS)) return false;
-    nextExpiry = Math.min(nextExpiry, at + ACTIVE_MS);
-    return true;
-  }
-
-  // Split the filtered stream, not a second query, so each session has one
-  // row and retains the server's ordering within its section.
-  const recent: SessionSummary[] = [];
-  const history: SessionSummary[] = [];
-  for (const session of sessions) {
-    if (active(session.modifiedAt)) recent.push(session);
-    else history.push(session);
-  }
-  const groups = groupRuns(
-    history,
-    (s) => localDay(s.modifiedAt) || "(no date)",
-  );
-  if (recent.length) groups.unshift({ key: ACTIVE, items: recent });
-  const activeProjects = new Set(
-    projects.filter((p) => active(p.lastActive)).map((p) => p.path),
-  );
-
-  // A quiet archive sends no event when a session ages out.
-  const [, refresh] = useReducer((n) => n + 1, 0);
-  useEffect(() => {
-    if (!Number.isFinite(nextExpiry)) return undefined;
-    const timer = window.setTimeout(
-      refresh,
-      Math.max(0, nextExpiry - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [nextExpiry]);
-  return { groups, activeProjects };
-}
 
 // The primary surface of the session-centric model: a filterable stream
 // grouped by day. Filters live in the URL, so every filtered view is a
@@ -175,7 +125,15 @@ export function ProjectsPage() {
     .map((r) => r.group)
     .filter((m) => m !== "");
 
-  const { groups, activeProjects } = useActivity(sessions, projects.data ?? []);
+  const { recent, history, activeProjects } = useActivity(
+    sessions,
+    projects.data,
+  );
+  const groups = groupRuns(
+    history,
+    (s) => localDay(s.modifiedAt) || "(no date)",
+  );
+
   const activeFilters = [agent, project, model, since, until, during, q].filter(
     Boolean,
   ).length;
@@ -438,7 +396,7 @@ export function ProjectsPage() {
           )}
 
           <div className="space-y-3">
-            {groups.length > 0 && (
+            {sessions.length > 0 && (
               <div
                 aria-hidden
                 className="microlabel hidden items-center border-y border-edge py-2 xl:flex"
@@ -456,63 +414,38 @@ export function ProjectsPage() {
                 </span>
               </div>
             )}
-            {groups.map(({ key, items }) => {
-              const active = key === ACTIVE;
-              const count = plural(items.length, "session");
-              return (
-                <section
-                  key={key}
-                  ref={active ? pinActivity : undefined}
-                  className={active ? "active-sessions" : undefined}
-                >
-                  {active ? (
-                    <h2
-                      className="flex items-center gap-2 border-b border-accent/25 bg-accent/10 px-4 py-2 text-sm font-semibold text-accent"
-                      title={ACTIVITY_HINT}
-                    >
-                      <svg
-                        aria-hidden="true"
-                        viewBox="0 0 24 20"
-                        className="h-4 w-5 shrink-0"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                      >
-                        <path d="M1 10h5l3-8 5 16 3-8h6" />
-                      </svg>
-                      {key}
-                      <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-micro font-medium tabular-nums">
-                        {count}
-                      </span>
-                      <span className="ml-auto font-mono text-micro font-normal text-ink-dim">
-                        Last 2 min
-                      </span>
-                    </h2>
-                  ) : (
-                    <SectionHeading count={count}>{key}</SectionHeading>
-                  )}
-                  <ul
-                    className={
+            {recent.length > 0 && (
+              <ActiveSessions count={recent.length} pin>
+                <ul className="divide-y divide-accent/20">
+                  {recent.map((s) => (
+                    <SessionRow
+                      key={`${s.agent}/${s.id}`}
+                      s={s}
+                      dense={dense}
                       active
-                        ? "divide-y divide-accent/20"
-                        : "trace-card trace-list overflow-hidden"
-                    }
-                  >
-                    {items.map((s) => (
-                      <SessionRow
-                        key={`${s.agent}/${s.id}`}
-                        s={s}
-                        dense={dense}
-                        active={active}
-                      />
-                    ))}
-                  </ul>
-                  {active && <ActivityPreview sessions={items} />}
-                </section>
-              );
-            })}
+                    />
+                  ))}
+                </ul>
+                <ActivityPreview sessions={recent} />
+              </ActiveSessions>
+            )}
+            {groups.map(({ key, items }) => (
+              <section key={key}>
+                <SectionHeading count={plural(items.length, "session")}>
+                  {key}
+                </SectionHeading>
+                <ul className="trace-card trace-list overflow-hidden">
+                  {items.map((s) => (
+                    <SessionRow
+                      key={`${s.agent}/${s.id}`}
+                      s={s}
+                      dense={dense}
+                      active={false}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
           </div>
 
           <LoadMore

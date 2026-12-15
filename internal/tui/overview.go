@@ -180,14 +180,27 @@ func (m Model) overviewRecent(width int) string {
 		return ui.Panel("Latest sessions", ui.Faint("No sessions yet."), width)
 	}
 	var rows []string
+	now := time.Now()
+	wasActive := false
 	for i, s := range m.overview.recent {
+		active := !activeUntil(s.ModifiedAt, now).IsZero()
 		if i > 0 {
 			rows = append(rows, ui.Fg("edge").Render(strings.Repeat("─", inner)))
 		}
+		if active && !wasActive {
+			rows = append(rows, ui.Fg("accent").Render(activeGroup)+"  "+ui.Faint("Last 2 min"))
+		}
+		if !active && wasActive {
+			rows = append(rows, ui.Dim("Earlier"))
+		}
+		wasActive = active
 		cost := ui.Cost(s.CostUSD, s.UnpricedTokens > 0)
 		title := ui.OneLine(s.Title)
 		if title == "" {
 			title = ui.Faint("(untitled)")
+		}
+		if active {
+			title = ui.Fg("accent").Render("● ") + title
 		}
 		if i == min(m.recentIndex, len(m.overview.recent)-1) {
 			title = ui.Fg("accent").Render("▸ ") + title
