@@ -4,7 +4,7 @@ Search conversations, commands and file edits across coding agents. CCPeek index
 
 Works with **Claude Code, Pi, Codex CLI, OpenCode and Antigravity**.
 
-![CCPeek’s web dashboard shows a year of coding activity alongside a terminal trace of a failed test.](docs/ccpeek.png)
+![CCPeek’s web dashboard shows a year of activity across five agents. The terminal traces a failed test in the active session.](docs/ccpeek.png)
 
 ## Quick start
 
