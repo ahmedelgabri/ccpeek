@@ -35,7 +35,7 @@ type Adapter struct {
 
 func New() *Adapter                    { return &Adapter{dbCache: map[string]cachedDB{}} }
 func (*Adapter) Slug() canon.AgentSlug { return Slug }
-func (*Adapter) ParseVersion() int     { return 4 } // v4: reasoning parts as thinking text
+func (*Adapter) ParseVersion() int     { return 5 } // v5: session_v2, subagents and structured activity
 func (*Adapter) RootSpec() agent.RootSpec {
 	return agent.RootSpec{EnvVars: []string{"OPENCODE_DATA_DIR"}, EnvIsList: true, Defaults: []string{"~/.local/share/opencode"}}
 }
@@ -185,35 +185,13 @@ func databaseSessionIDs(ctx context.Context, path string) ([]string, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	// Resolve the actual parser queries without loading message or part data.
-	// Checking only session IDs misses absent tables and required columns.
-	for _, probe := range []struct {
-		query string
-		args  []any
-	}{
-		{databaseSessionsQuery, nil},
-		{databaseMessagesQuery, []any{""}},
-		{databasePartsQuery, []any{""}},
-	} {
-		if err := tx.QueryRowContext(ctx, probe.query+" LIMIT 0", probe.args...).Scan(); !errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("unsupported OpenCode database schema: %w", err)
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM session`)
+	sessions, err := databaseSessions(ctx, tx)
 	if err != nil {
-		return nil, fmt.Errorf("reading OpenCode sessions: %w", err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	ids := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		ids = append(ids, s.ID)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -225,6 +203,7 @@ type sessionDoc struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	ParentID  string `json:"parentID"`
+	ForkID    string `json:"-"`
 	Directory string `json:"directory"`
 	Time      struct {
 		Created int64 `json:"created"`
@@ -232,10 +211,17 @@ type sessionDoc struct {
 	} `json:"time"`
 }
 type messageDoc struct {
-	ID        string `json:"id"`
-	SessionID string `json:"sessionID"`
-	Role      string `json:"role"`
-	Time      struct {
+	Files                   []attachment
+	Type, Text, ParentID    string
+	Status, Reason, Outcome string
+	Command                 string
+	Summary                 json.RawMessage
+	Model                   struct{ ID, ModelID, ProviderID string }
+	Error                   *messageError
+	ID                      string `json:"id"`
+	SessionID               string `json:"sessionID"`
+	Role                    string `json:"role"`
+	Time                    struct {
 		Created int64 `json:"created"`
 	} `json:"time"`
 	ProviderID string   `json:"providerID"`
@@ -253,11 +239,15 @@ type messageDoc struct {
 	Parts []part `json:"parts"`
 }
 type part struct {
-	Type   string          `json:"type"`
-	Text   string          `json:"text"`
-	Tool   string          `json:"tool"`
-	CallID string          `json:"callID"`
-	State  json.RawMessage `json:"state"`
+	attachment
+	ID, Name  string
+	Synthetic bool
+	Time      struct{ Created, Ran, Completed int64 }
+	Type      string     `json:"type"`
+	Text      string     `json:"text"`
+	Tool      string     `json:"tool"`
+	CallID    string     `json:"callID"`
+	State     *toolState `json:"state"`
 }
 
 func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.RecordSink) error {
@@ -336,7 +326,7 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 		}
 		msgs = append(msgs, raw)
 	}
-	return emitSession(ctx, src.Path, doc, msgs, sink)
+	return emitSession(ctx, src.Path, doc, msgs, nil, sink)
 }
 
 func withParts(raw []byte, id, sessionID string, parts []json.RawMessage) ([]byte, error) {
@@ -357,17 +347,23 @@ func withParts(raw []byte, id, sessionID string, parts []json.RawMessage) ([]byt
 	return json.Marshal(object)
 }
 
-func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json.RawMessage, sink agent.RecordSink) error {
+func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json.RawMessage, tx *sql.Tx, sink agent.RecordSink) error {
 	title := strings.TrimSpace(doc.Title)
 	sess := canon.Session{Agent: Slug, ExternalID: doc.ID, Title: canon.TruncateBytes(title, canon.SessionTitleLimit), TitleOverride: title != "", CreatedAt: millis(doc.Time.Created), ModifiedAt: millis(doc.Time.Updated), CWD: doc.Directory, SourcePath: source}
 	if err := sink.Session(sess); err != nil {
 		return err
 	}
 	if doc.ParentID != "" {
-		if err := sink.SessionRelation(canon.SessionRelation{Agent: Slug, FromExternalID: doc.ID, ToExternalID: doc.ParentID, Kind: canon.RelForkOf}); err != nil {
+		if err := sink.SessionRelation(canon.SessionRelation{Agent: Slug, FromExternalID: doc.ID, ToExternalID: doc.ParentID, Kind: canon.RelSubagentOf}); err != nil {
 			return err
 		}
 	}
+	if doc.ForkID != "" {
+		if err := sink.SessionRelation(canon.SessionRelation{Agent: Slug, FromExternalID: doc.ID, ToExternalID: doc.ForkID, Kind: canon.RelForkOf}); err != nil {
+			return err
+		}
+	}
+	var stepError *messageError
 	toolSeq := 0
 	for seq, raw := range raws {
 		if err := ctx.Err(); err != nil {
@@ -381,6 +377,10 @@ func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json
 			return fmt.Errorf("message %s belongs to session %s, not %s", md.ID, md.SessionID, doc.ID)
 		}
 		msg := canon.Message{SessionExternalID: doc.ID, Seq: seq, ExternalID: md.ID, ContentID: md.ID, Role: canon.Role(md.Role), Kind: canon.KindMessage, CreatedAt: millis(md.Time.Created), Provider: md.ProviderID, Model: md.ModelID, CWD: doc.Directory, Content: raw, Text: partsText(md.Parts), Thinking: partsThinking(md.Parts)}
+		msg.ParentExternalID = md.ParentID
+		msg.Model = cmp.Or(msg.Model, md.Model.ID, md.Model.ModelID)
+		msg.Provider = cmp.Or(msg.Provider, md.Model.ProviderID)
+		md.classify(&msg)
 		if md.Tokens != nil || md.Cost != nil {
 			msg.Usage = &canon.Usage{ReportedCostUSD: md.Cost, RequestID: md.ID}
 			if md.Tokens != nil {
@@ -393,15 +393,43 @@ func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json
 				msg.Usage.CacheWriteTokens = md.Tokens.Cache.Write
 			}
 		}
+		if err := md.attachImages(ctx, tx, &msg); err != nil {
+			return err
+		}
 		if err := sink.Message(msg); err != nil {
 			return err
 		}
+		if ev, ok := md.event(msg, stepError); ok {
+			if err := sink.SessionEvent(ev); err != nil {
+				return err
+			}
+		}
+		switch md.Type {
+		case "assistant", "compaction":
+			stepError = md.Error
+		case "idle":
+			stepError = nil
+		}
 		for _, p := range md.Parts {
+			if md.Type == "assistant" {
+				p.Tool, p.CallID = p.Name, p.ID
+			}
 			if p.Type != "tool" || p.Tool == "" {
 				continue
 			}
-			st := decodeToolState(p.State)
-			tc := canon.ToolCall{SessionExternalID: doc.ID, MessageSeq: seq, Seq: toolSeq, ExternalID: p.CallID, Name: p.Tool, Kind: normalizeTool(p.Tool), Input: st.rawInput(), ResultStatus: st.status(), ResultExcerpt: canon.TruncateBytes(st.Output, canon.ToolResultExcerptLimit), FilePath: st.Args.FilePath, Command: st.Args.Command, OldText: st.Args.OldString, NewText: cmp.Or(st.Args.NewString, st.Args.Content), StartedAt: millis(md.Time.Created)}
+			st := p.toolState()
+			start := cmp.Or(p.Time.Ran, st.Time.Start)
+			end := cmp.Or(p.Time.Completed, st.Time.End)
+			tc := canon.ToolCall{
+				SessionExternalID: doc.ID, MessageSeq: seq, Seq: toolSeq, ExternalID: p.CallID,
+				Name: p.Tool, Kind: normalizeTool(p.Tool), Input: st.rawInput(),
+				ResultStatus: st.status(p.Tool), ResultExcerpt: canon.TruncateBytes(st.Output, canon.ToolResultExcerptLimit),
+				FilePath: cmp.Or(st.Args.FilePath, st.Args.Path), Command: st.Args.Command, OldText: st.Args.OldString, NewText: cmp.Or(st.Args.NewString, st.Args.Content),
+				StartedAt: millis(cmp.Or(start, p.Time.Created)),
+			}
+			if start > 0 && end > start {
+				tc.DurationMs = end - start
+			}
 			if err := sink.ToolCall(tc); err != nil {
 				return err
 			}
@@ -434,6 +462,7 @@ func partsText(parts []part) string {
 
 type (
 	opencodeToolArgs struct {
+		Path      string
 		FilePath  string `json:"filePath"`
 		Command   string `json:"command"`
 		OldString string `json:"oldString"`
@@ -441,19 +470,38 @@ type (
 		Content   string `json:"content"`
 	}
 	toolState struct {
-		Status string           `json:"status"`
-		Input  json.RawMessage  `json:"input"`
-		Output string           `json:"output"`
-		Args   opencodeToolArgs `json:"-"`
+		Attachments []attachment
+		Time        struct{ Start, End int64 }
+		Error       json.RawMessage
+		Content     []part
+		Metadata    json.RawMessage
+		Status      string           `json:"status"`
+		Input       json.RawMessage  `json:"input"`
+		Output      string           `json:"output"`
+		Args        opencodeToolArgs `json:"-"`
 	}
 )
 
-func decodeToolState(raw json.RawMessage) toolState {
-	var s toolState
-	if json.Unmarshal(raw, &s) != nil {
+func (p part) toolState() toolState {
+	if p.State == nil {
 		return toolState{}
 	}
+	s := *p.State
 	_ = json.Unmarshal(s.Input, &s.Args)
+	if s.Output == "" {
+		s.Output = partsText(s.Content)
+	}
+	if s.Status == "error" && len(s.Error) > 0 {
+		var detail string
+		if json.Unmarshal(s.Error, &detail) != nil {
+			var e messageError
+			_ = json.Unmarshal(s.Error, &e)
+			detail = e.Message
+		}
+		if detail != "" && detail != s.Output {
+			s.Output = strings.TrimSpace(detail + "\n" + s.Output)
+		}
+	}
 	return s
 }
 
@@ -464,9 +512,24 @@ func (s toolState) rawInput() json.RawMessage {
 	return json.RawMessage(`{}`)
 }
 
-func (s toolState) status() string {
+func (s toolState) status(name string) string {
 	switch s.Status {
 	case "completed":
+		// A completed shell tool can report a failed process or a background launch.
+		if name == "shell" || name == "bash" {
+			var meta struct {
+				Exit           *int
+				Status, Signal string
+				Timeout        bool
+			}
+			_ = json.Unmarshal(s.Metadata, &meta)
+			if meta.Timeout || meta.Signal != "" || meta.Exit != nil && *meta.Exit != 0 {
+				return "error"
+			}
+			if meta.Status == "running" {
+				return "running"
+			}
+		}
 		return "ok"
 	case "error":
 		return "error"
@@ -477,21 +540,21 @@ func (s toolState) status() string {
 
 func normalizeTool(name string) canon.ToolKind {
 	switch name {
-	case "bash":
+	case "bash", "shell":
 		return canon.ToolShell
 	case "read":
 		return canon.ToolFileRead
 	case "write":
 		return canon.ToolFileWrite
-	case "edit", "patch":
+	case "edit", "patch", "apply_patch":
 		return canon.ToolFileEdit
 	case "grep":
 		return canon.ToolSearch
 	case "glob", "list":
 		return canon.ToolDiscovery
-	case "task", "agent":
+	case "task", "agent", "subagent":
 		return canon.ToolSubagent
-	case "webfetch":
+	case "webfetch", "websearch":
 		return canon.ToolWeb
 	default:
 		return canon.ToolOther
@@ -518,13 +581,67 @@ func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Discovery probes these same queries so native precedence requires every
-// table and column that parsing reads, including filter and ordering columns.
-const (
-	databaseSessionsQuery = `SELECT id,title,directory,time_created,time_updated,COALESCE(parent_id,'') FROM session ORDER BY id`
-	databaseMessagesQuery = `SELECT id,data FROM message WHERE session_id=? ORDER BY id`
-	databasePartsQuery    = `SELECT message_id,data FROM part WHERE session_id=? ORDER BY id`
+type (
+	databaseLayout  struct{ sessions, messages, parts string }
+	databaseSession struct {
+		sessionDoc
+		layout databaseLayout
+	}
 )
+
+// OpenCode can keep both generations of tables after migration. Use the
+// projection for migrated IDs, without losing legacy-only sessions.
+func databaseSessions(ctx context.Context, tx *sql.Tx) ([]databaseSession, error) {
+	var legacy, modern bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session'),EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2')`).Scan(&legacy, &modern); err != nil {
+		return nil, err
+	}
+	var layouts []databaseLayout
+	if modern {
+		layouts = append(layouts, databaseLayout{
+			sessions: `SELECT id,coalesce(title,''),directory,time_created,time_updated,coalesce(parent_id,''),coalesce(fork_session_id,'') FROM session_v2 ORDER BY id`,
+			messages: `SELECT id,json_set(data,'$.type',type) FROM session_message WHERE session_id=? ORDER BY seq`,
+			parts:    `SELECT message_id,data FROM session_part WHERE session_id=? ORDER BY message_id,ordinal`,
+		})
+	}
+	if legacy || !modern {
+		layouts = append(layouts, databaseLayout{
+			sessions: `SELECT id,coalesce(title,''),directory,time_created,time_updated,coalesce(parent_id,''),'' FROM session ORDER BY id`,
+			messages: `SELECT id,data FROM message WHERE session_id=? ORDER BY id`,
+			parts:    `SELECT message_id,data FROM part WHERE session_id=? ORDER BY id`,
+		})
+	}
+	var sessions []databaseSession
+	seen := map[string]bool{}
+	for _, layout := range layouts {
+		// Probe even empty databases before letting SQLite suppress legacy JSON.
+		for _, q := range []string{layout.messages, layout.parts} {
+			if err := tx.QueryRowContext(ctx, q+" LIMIT 0", "").Scan(); !errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("unsupported OpenCode database schema: %w", err)
+			}
+		}
+		rows, err := tx.QueryContext(ctx, layout.sessions)
+		if err != nil {
+			return nil, fmt.Errorf("unsupported OpenCode session schema: %w", err)
+		}
+		for rows.Next() {
+			d := databaseSession{layout: layout}
+			if err := rows.Scan(&d.ID, &d.Title, &d.Directory, &d.Time.Created, &d.Time.Updated, &d.ParentID, &d.ForkID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !seen[d.ID] {
+				sessions = append(sessions, d)
+				seen[d.ID] = true
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return sessions, nil
+}
 
 func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink agent.RecordSink) error {
 	db, err := openDatabase(ctx, src.Path)
@@ -537,25 +654,12 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, databaseSessionsQuery)
+	sessions, err := databaseSessions(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("unsupported OpenCode session schema: %w", err)
-	}
-	var sessions []sessionDoc
-	for rows.Next() {
-		var d sessionDoc
-		if err := rows.Scan(&d.ID, &d.Title, &d.Directory, &d.Time.Created, &d.Time.Updated, &d.ParentID); err != nil {
-			rows.Close()
-			return err
-		}
-		sessions = append(sessions, d)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, doc := range sessions {
-		rows, err := tx.QueryContext(ctx, databaseMessagesQuery, doc.ID)
+		rows, err := tx.QueryContext(ctx, doc.layout.messages, doc.ID)
 		if err != nil {
 			return err
 		}
@@ -575,7 +679,7 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, databasePartsQuery, doc.ID)
+		rows, err = tx.QueryContext(ctx, doc.layout.parts, doc.ID)
 		if err != nil {
 			return fmt.Errorf("unsupported OpenCode part schema: %w", err)
 		}
@@ -607,7 +711,7 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 			}
 			messages = append(messages, raw)
 		}
-		if err := emitSession(ctx, src.Path, doc, messages, sink); err != nil {
+		if err := emitSession(ctx, src.Path, doc.sessionDoc, messages, tx, sink); err != nil {
 			return err
 		}
 	}

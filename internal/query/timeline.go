@@ -239,7 +239,7 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	m.Timeline = t
 	for i, ref := range imageRefs(images) {
 		if i < len(m.Images) {
-			m.Images[i].Result = m.Role == "tool" || resultImage(agent, ref.Pointer)
+			m.Images[i].Result = m.Role == "tool" || (agent == "opencode" && m.Role == "assistant") || resultImage(agent, ref.Pointer)
 		}
 	}
 	switch {
@@ -274,6 +274,26 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 		}
 	case m.Role == "tool":
 		t.Type, t.Label = "result", "Tool result"
+	case agent == "opencode" && m.Role == "bashExecution":
+		t.Type, t.Label = "command", "User shell"
+		var shell struct {
+			Exit   *int
+			Status string
+			Output struct {
+				Output    string
+				Truncated bool
+			}
+		}
+		if json.Unmarshal([]byte(raw), &shell) == nil {
+			status := shell.Status
+			if shell.Exit != nil {
+				status = fmt.Sprintf("Exit %d", *shell.Exit)
+			}
+			if shell.Output.Truncated {
+				status += " · truncated"
+			}
+			t.Context = strings.TrimSpace(status + "\n" + previewText(shell.Output.Output, 4096))
+		}
 	case agent == "pi" && m.Role == "bashExecution":
 		t.Type, t.Label = "command", "User shell"
 		var run struct {
@@ -311,6 +331,7 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	var payload struct {
 		ToolCallID     string
 		Content, Parts []block
+		Files          []json.RawMessage
 	}
 	if json.Unmarshal([]byte(raw), &payload) != nil {
 		return
@@ -318,8 +339,15 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	t.resultID = payload.ToolCallID
 	var parts []TimelinePart
 	results := 0
+	available := 0
 	if agent == "opencode" {
 		payload.Content = payload.Parts
+		// User files live in files (v2) or parts (legacy). Each archived
+		// image already has a gallery entry, so only note the missing ones.
+		for range payload.Files {
+			payload.Content = append(payload.Content, block{Type: "file"})
+		}
+		available = len(m.Images)
 	}
 	for _, b := range payload.Content {
 		switch b.Type {
@@ -327,6 +355,10 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 			results++
 			t.resultID = b.ToolUseID
 		case "document", "input_image", "input_file", "file":
+			if b.Type == "file" && available > 0 {
+				available--
+				continue
+			}
 			t.Context = strings.TrimSpace(t.Context + "\n" + b.Type + " · preview unavailable")
 			if m.Text == "" && len(m.Images) == 0 {
 				t.Type, t.Label = "context", "Attachment"

@@ -86,7 +86,7 @@ func TestNativeSeparatePartStorage(t *testing.T) {
 	if call := sink.ToolCalls[0]; call.ExternalID != "call_native" || call.ResultExcerpt != "done" || call.ResultStatus != "ok" {
 		t.Fatalf("call identity/result: %+v", call)
 	}
-	assertForkRelation(t, sink)
+	assertChildRelation(t, sink)
 }
 
 func TestNativeSQLiteAndWAL(t *testing.T) {
@@ -136,7 +136,7 @@ func TestNativeSQLiteAndWAL(t *testing.T) {
 	if len(sink.Messages) != 1 || sink.Messages[0].Text != "WAL text" {
 		t.Fatal(sink.Messages)
 	}
-	assertForkRelation(t, sink)
+	assertChildRelation(t, sink)
 	if _, err := db.ExecContext(ctx, `UPDATE part SET data='{"type":"text","text":"updated"}'`); err != nil {
 		t.Fatal(err)
 	}

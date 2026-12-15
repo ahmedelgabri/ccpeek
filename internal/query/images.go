@@ -66,6 +66,9 @@ func (s *Service) MessageImage(ctx context.Context, agentSlug, externalID string
 	if err := json.Unmarshal(resolvePointer(json.RawMessage(content), ref.Pointer), &encoded); err != nil || encoded == "" {
 		return "", nil, fmt.Errorf("%w: image %d of message %d has no data", ErrNotFound, index, seq)
 	}
+	if agentSlug == "opencode" {
+		encoded = strings.TrimPrefix(encoded, "data:"+ref.MediaType+";base64,")
+	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return "", nil, fmt.Errorf("decoding image %d of message %d: %w", index, seq, err)
