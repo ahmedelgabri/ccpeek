@@ -40,7 +40,7 @@ func init() {
 func skillFile() string {
 	return `---
 name: ccpeek
-description: Query local coding-agent history — sessions, transcripts, token usage, cost, and full-text search across Claude Code, Pi, Codex CLI, OpenCode, and Cursor. Use when asked about past sessions, earlier conversations, what an agent did before, previously run commands, or token/cost spend.
+description: Query local coding-agent history — sessions, transcripts, token usage, cost, and full-text search across Claude Code, Pi, Codex CLI, OpenCode, and Antigravity. Use when asked about past sessions, earlier conversations, what an agent did before, previously run commands, or token/cost spend.
 ---
 
 ` + agentCheatsheet()

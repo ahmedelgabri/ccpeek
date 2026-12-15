@@ -41,7 +41,7 @@ export const theme: Theme = {
       "property.json_key": "accent",
       type: "tool-search",
       namespace: "tool-search",
-      "diff.minus": "agent-cursor",
+      "diff.minus": "diff-minus",
       emphasis: { font_style: "italic" },
       "emphasis.strong": { font_weight: 700 },
     },

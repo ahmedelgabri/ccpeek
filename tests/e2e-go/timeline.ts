@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-// The fixture separates the older Cursor activity from July 2026 by a year.
+// The fixture separates the older unpriced activity from July 2026 by a year.
 export async function selectRecentDays(page: Page) {
   const chart = page.getByRole("img", { name: /drag across the plot/ });
   await expect(chart).toBeVisible();

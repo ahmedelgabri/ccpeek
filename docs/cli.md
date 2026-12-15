@@ -197,7 +197,7 @@ ccpeek docs --agents
 ccpeek skill install
 ```
 
-Agent data roots resolve as: explicit config > the agent's own env override (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `CODEX_HOME`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`; Cursor has none, so ccpeek honors `CCPEEK_CURSOR_DIR`) > platform defaults.
+Agent data roots resolve as: explicit config > the agent's own env override (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `CODEX_HOME`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`) > platform defaults.
 
 ## Development
 

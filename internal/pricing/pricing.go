@@ -431,7 +431,7 @@ var (
 // An empty (or whitespace-only) identifier has no candidates at all:
 // messages.model defaults to ” and adapters attach usage independently
 // of the model field — a Codex token_count that arrives before the
-// turn_context event, a Cursor blob without `model`, an OpenCode message
+// turn_context event, an OpenCode message
 // with tokens but no modelID — so this is ordinary data, and it must
 // resolve to "unpriced", never to a panic on the empty candidate list.
 func Candidates(model string) []string {

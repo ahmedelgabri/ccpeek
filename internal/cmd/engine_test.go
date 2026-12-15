@@ -84,7 +84,6 @@ func TestFirstRunBootstrapImportsV1(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", emptyRoot)
 	t.Setenv("CODEX_HOME", emptyRoot)
 	t.Setenv("OPENCODE_DATA_DIR", emptyRoot)
-	t.Setenv("CCPEEK_CURSOR_DIR", emptyRoot)
 	t.Setenv("ANTIGRAVITY_DATA_DIR", emptyRoot)
 
 	cmd := &cobra.Command{}
@@ -170,7 +169,6 @@ func TestV1ImportFailureRetries(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", emptyRoot)
 	t.Setenv("CODEX_HOME", emptyRoot)
 	t.Setenv("OPENCODE_DATA_DIR", emptyRoot)
-	t.Setenv("CCPEEK_CURSOR_DIR", emptyRoot)
 	t.Setenv("ANTIGRAVITY_DATA_DIR", emptyRoot)
 
 	cmd := &cobra.Command{}
@@ -374,7 +372,6 @@ func TestDataFileIsolation(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", emptyRoot)
 	t.Setenv("CODEX_HOME", emptyRoot)
 	t.Setenv("OPENCODE_DATA_DIR", emptyRoot)
-	t.Setenv("CCPEEK_CURSOR_DIR", emptyRoot)
 	t.Setenv("ANTIGRAVITY_DATA_DIR", emptyRoot)
 	open := func(name string) *engine {
 		t.Helper()
@@ -735,7 +732,6 @@ func pinRoots(t *testing.T, dataFile, claudeDir string) *cobra.Command {
 	t.Setenv("PI_CODING_AGENT_DIR", emptyRoot)
 	t.Setenv("CODEX_HOME", emptyRoot)
 	t.Setenv("OPENCODE_DATA_DIR", emptyRoot)
-	t.Setenv("CCPEEK_CURSOR_DIR", emptyRoot)
 	t.Setenv("ANTIGRAVITY_DATA_DIR", emptyRoot)
 
 	cmd := &cobra.Command{}
@@ -1002,7 +998,6 @@ func TestV1ImportRetriesUnderSkipIndex(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", emptyRoot)
 	t.Setenv("CODEX_HOME", emptyRoot)
 	t.Setenv("OPENCODE_DATA_DIR", emptyRoot)
-	t.Setenv("CCPEEK_CURSOR_DIR", emptyRoot)
 	t.Setenv("ANTIGRAVITY_DATA_DIR", emptyRoot)
 
 	cmd := &cobra.Command{}

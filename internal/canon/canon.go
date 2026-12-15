@@ -18,7 +18,7 @@ import (
 )
 
 // AgentSlug identifies a supported agent adapter, e.g. "claude-code", "pi",
-// "codex", "opencode", "cursor".
+// "codex", "opencode", "antigravity".
 type AgentSlug string
 
 // TruncateBytes cuts s to at most max bytes WITHOUT splitting a UTF-8

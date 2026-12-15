@@ -1261,17 +1261,8 @@ export const FILTER_AGENTS = [
   "pi",
   "codex",
   "opencode",
-  "cursor",
   "antigravity",
 ];
-
-// agentLabel marks experimental adapters wherever agents are offered as
-// options: Cursor's schema is fixture-derived and not yet validated
-// against a real store.db, and users must be able to tell complete
-// support from experimental ingestion.
-export function agentLabel(slug: string): string {
-  return slug === "cursor" ? "cursor (experimental)" : slug;
-}
 
 // Date presets. Reaching for "the last 30 days" through two native date
 // pickers — which render as mm/dd/yyyy in US locale and match nothing
@@ -1411,7 +1402,7 @@ export function FilterBar({
         >
           {FILTER_AGENTS.map((a) => (
             <option key={a} value={a}>
-              {a === "" ? "all agents" : agentLabel(a)}
+              {a === "" ? "all agents" : a}
             </option>
           ))}
         </select>

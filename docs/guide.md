@@ -98,11 +98,10 @@ In terminals that support the Kitty graphics protocol (Kitty, Ghostty, Rex and o
 
 ## Supported agents
 
-| Agent       | Status            | Messages | Usage/cost | Tool calls | Notes                                                                                                                                 |
-| ----------- | ----------------- | -------- | ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | supported         | ✓        | ✓          | ✓          | Sessions, all sidecar artifacts, prompt history, incremental tail parsing                                                             |
-| Pi          | supported         | ✓        | ✓          | ✓          | Documented session format; forks/branches; reported costs                                                                             |
-| Codex CLI   | supported         | ✓        | ✓          | ✓          | Rollout JSONL; cumulative token counts; current `exec_command`/`shell_command` and older command arrays                               |
-| OpenCode    | supported formats | ✓        | ✓          | ✓          | Native SQLite with WAL, and legacy JSON with separate part directories; tested with generated format fixtures                         |
-| Antigravity | supported         | ✓        | ✓          | ✓          | Token counts when recorded, tool calls and results                                                                                    |
-| Cursor      | **experimental**  | ✓        | ✓          | —          | Schema derived from fixtures, not yet validated against a real `store.db`; no tool extraction. Expect gaps until real-data validation |
+| Agent       | Status            | Messages | Usage/cost | Tool calls | Notes                                                                                                       |
+| ----------- | ----------------- | -------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| Claude Code | supported         | ✓        | ✓          | ✓          | Sessions, all sidecar artifacts, prompt history, incremental tail parsing                                   |
+| Pi          | supported         | ✓        | ✓          | ✓          | Documented session format; forks/branches; reported costs                                                   |
+| Codex CLI   | supported         | ✓        | ✓          | ✓          | Rollout JSONL; cumulative token counts; current `exec_command`/`shell_command` and older command arrays     |
+| OpenCode    | supported formats | ✓        | ✓          | ✓          | SQLite (including WAL) and legacy JSON. Tested with OpenCode 2.5.1 and synthetic fixtures for both formats. |
+| Antigravity | supported         | ✓        | ✓          | ✓          | Token counts when recorded, tool calls and results                                                          |

@@ -357,7 +357,7 @@ func (r *Runner) syncHotWatches(watcher *fsnotify.Watcher, opts Options, watched
 // hotFiles discovers indexable source files (and their companions) modified
 // within hotWindow and returns the newest maxHotFiles of them. Scoping to
 // discovered sources keeps non-indexed noise directories (such as Claude debug
-// logs or Cursor browser caches) from evicting live transcripts out of the
+// logs) from evicting live transcripts out of the
 // kqueue watch budget or triggering spurious passes.
 func (r *Runner) hotFiles(opts Options) []string {
 	type hot struct {

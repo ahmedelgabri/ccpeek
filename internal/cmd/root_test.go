@@ -18,7 +18,7 @@ func newRootTestCommand(t *testing.T) *cobra.Command {
 	// directories — pinRoots does exactly that (Claude by flag, the rest by
 	// their env overrides) and also registers --data-file and --root.
 	// Without it the root command's tests ingest (and secret scan) the
-	// developer's real ~/.claude, ~/.codex, ~/.cursor and friends.
+	// developer's real ~/.claude, ~/.codex, ~/.pi and friends.
 	cmd := pinRoots(t, filepath.Join(t.TempDir(), "ccpeek.db"), t.TempDir())
 	cmd.Flags().Int("port", 3000, "")
 	cmd.Flags().Bool("skip-index", false, "")
@@ -226,8 +226,11 @@ func TestRootHelpDescribesTheProduct(t *testing.T) {
 			t.Errorf("Long help does not mention %q:\n%s", want, rootCmd.Long)
 		}
 	}
+	if strings.Contains(long, "cursor") {
+		t.Error("removed adapter in root help")
+	}
 	// All five agents, so nobody has to guess whether theirs is covered.
-	for _, agent := range []string{"claude code", "pi", "codex", "opencode", "cursor"} {
+	for _, agent := range []string{"claude code", "pi", "codex", "opencode", "antigravity"} {
 		if !strings.Contains(long, agent) {
 			t.Errorf("Long help does not mention %q", agent)
 		}
@@ -295,8 +298,8 @@ func TestRootFlagOverridesAnyAgent(t *testing.T) {
 		},
 		{
 			name: "root repeats",
-			args: []string{"--root", "pi=/a", "--root", "cursor=/b"},
-			want: map[canon.AgentSlug][]string{"pi": {"/a"}, "cursor": {"/b"}},
+			args: []string{"--root", "pi=/a", "--root", "opencode=/b"},
+			want: map[canon.AgentSlug][]string{"pi": {"/a"}, "opencode": {"/b"}},
 		},
 		{
 			name: "root and claude-dir compose",

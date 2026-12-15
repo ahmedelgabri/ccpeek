@@ -20,14 +20,13 @@ export default defineConfig({
     url: "http://127.0.0.1:4322/api/v1/ready",
     // Pin every agent root at its fixture corpus: --claude-dir only covers
     // Claude, and without these the suite would ingest (and secret-scan)
-    // the developer's real ~/.codex, ~/.cursor, etc. into the test db.
+    // the developer's real ~/.codex, ~/.pi, etc. into the test db.
     // Each root points at the agent's own fixture layout so the e2e suite
     // exercises all five adapters, not just Claude.
     env: {
       PI_CODING_AGENT_DIR: "testdata/agents/pi",
       CODEX_HOME: "testdata/agents/codex",
       OPENCODE_DATA_DIR: "testdata/agents/opencode",
-      CCPEEK_CURSOR_DIR: "testdata/agents/cursor",
       ANTIGRAVITY_DATA_DIR: "testdata/agents/antigravity",
       // No test downloads LiteLLM's prices.
       CCPEEK_NO_PRICING_REFRESH: "1",

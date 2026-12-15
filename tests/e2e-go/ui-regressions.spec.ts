@@ -224,7 +224,8 @@ test.describe("cost provenance", () => {
         await expect(page.getByRole("status")).toContainText("2026-07-05 UTC");
       } else {
         await expect(table).toContainText("codex");
-        await expect(table).not.toContainText("cursor");
+        expect(original).toContain("claude-code");
+        await expect(table).not.toContainText("claude-code");
       }
       // Redrawing the chart must not reset the UTC window or its table.
       const filtered = await table.innerText();

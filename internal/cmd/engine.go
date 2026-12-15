@@ -17,7 +17,6 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/antigravity"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/claude"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/codex"
-	"github.com/ahmedelgabri/ccpeek/internal/adapters/cursor"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/opencode"
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/pi"
 	"github.com/ahmedelgabri/ccpeek/internal/agent"
@@ -639,13 +638,13 @@ func resolveIndexFile(cmd *cobra.Command, legacy string) (string, error) {
 }
 
 // launchAdapters is THE launch set: Claude Code, Pi,
-// Codex, OpenCode, Cursor. The pipeline, `ccpeek doctor`, and --root's
+// Codex, OpenCode, Antigravity. The pipeline, `ccpeek doctor`, and --root's
 // validator all derive from it — listing them separately meant a sixth
 // adapter needed three coordinated edits, and missing the validator's
 // would reject `--root sixth=/path` for an agent ingest handles fine.
 func launchAdapters() []agent.Adapter {
 	return []agent.Adapter{
-		claude.New(), pi.New(), codex.New(), opencode.New(), cursor.New(), antigravity.New(),
+		claude.New(), pi.New(), codex.New(), opencode.New(), antigravity.New(),
 	}
 }
 

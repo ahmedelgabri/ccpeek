@@ -12,11 +12,11 @@ import (
 
 func TestDailyLegendKeepsIncompleteSeriesVisible(t *testing.T) {
 	var layers []DailySeries
-	for _, agent := range []string{"claude-code", "pi", "codex", "opencode", "antigravity", "cursor"} {
-		layers = append(layers, DailySeries{Style: Series{Name: agent, Token: "accent"}, ByDay: map[string]float64{"2026-07-14": 1}, Incomplete: agent == "cursor"})
+	for _, agent := range []string{"claude-code", "pi", "codex", "opencode", "antigravity", "other"} {
+		layers = append(layers, DailySeries{Style: Series{Name: agent, Token: "accent"}, ByDay: map[string]float64{"2026-07-14": 1}, Incomplete: agent == "other"})
 	}
 	chart := New(false, 0, 0).DailyBars(1, layers, "", 56, 1, nil)
-	if !strings.Contains(ansi.Strip(chart), "cursor · incomplete") {
+	if !strings.Contains(ansi.Strip(chart), "other · incomplete") {
 		t.Fatalf("warning separated from the agent:\n%s", chart)
 	}
 	for _, line := range strings.Split(chart, "\n") {

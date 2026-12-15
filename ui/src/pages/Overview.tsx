@@ -583,14 +583,15 @@ function FirstRun() {
           <p>
             It looks for Claude Code in <Code>~/.claude</Code>, Pi in{" "}
             <Code>~/.pi/agent</Code>, Codex CLI in <Code>~/.codex</Code>,
-            OpenCode in <Code>~/.local/share/opencode</Code>, and Cursor in{" "}
-            <Code>~/.cursor</Code>.
+            OpenCode in <Code>~/.local/share/opencode</Code>, and Antigravity in{" "}
+            <Code>~/.gemini/antigravity-cli</Code> or{" "}
+            <Code>~/.gemini/antigravity</Code>.
           </p>
           <p>
             If your history lives elsewhere, point ccpeek at it with{" "}
             <Code>--claude-dir</Code> or the matching environment variable (
             <Code>PI_CODING_AGENT_DIR</Code>, <Code>CODEX_HOME</Code>,{" "}
-            <Code>OPENCODE_DATA_DIR</Code>, <Code>CCPEEK_CURSOR_DIR</Code>),
+            <Code>OPENCODE_DATA_DIR</Code>, <Code>ANTIGRAVITY_DATA_DIR</Code>),
             then restart with <Code>--rebuild</Code>.
           </p>
           <p className="text-ink-faint">

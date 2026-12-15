@@ -54,7 +54,7 @@ func agentCheatsheet() string {
 	b.WriteString(`# ccpeek — query your coding-agent history
 
 ccpeek indexes local sessions from Claude Code, Pi, Codex CLI, OpenCode,
-Cursor, and Antigravity into one session-centric database with real token usage and
+and Antigravity into one session-centric database with real token usage and
 estimated cost. Everything is local; nothing leaves the machine.
 
 Every response is the envelope {"schema":"ccpeek/v1","data":...}; a
@@ -141,7 +141,7 @@ name, and takes exactly the parameters listed — any other name is a 400.
 		" — every CLI op plus status (index freshness).", "  ", 72))
 	b.WriteString("  Register: claude mcp add ccpeek -- ccpeek mcp\n")
 	b.WriteString(`
-Agent slugs: claude-code, pi, codex, opencode, cursor.
+Agent slugs: claude-code, pi, codex, opencode, antigravity.
 `)
 	return b.String()
 }

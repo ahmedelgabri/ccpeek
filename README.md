@@ -2,7 +2,7 @@
 
 Search conversations, commands and file edits across coding agents. CCPeek indexes your history in one local SQLite archive.
 
-Works with **Claude Code, Pi, Codex CLI, OpenCode and Antigravity**. [Cursor support is experimental](docs/guide.md#supported-agents).
+Works with **Claude Code, Pi, Codex CLI, OpenCode and Antigravity**.
 
 ![CCPeek’s web dashboard shows a year of coding activity alongside a terminal trace of a failed test.](docs/ccpeek.png)
 

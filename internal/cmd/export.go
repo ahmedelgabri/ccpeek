@@ -39,7 +39,7 @@ Examples:
 
 func init() {
 	exportCmd.PersistentFlags().StringP("format", "f", "plain", "Output format: plain, bash, zsh, fish")
-	exportCmd.PersistentFlags().String("agent", "", "Filter by agent slug: claude-code, pi, codex, opencode, cursor")
+	exportCmd.PersistentFlags().String("agent", "", "Filter by agent slug: claude-code, pi, codex, opencode, antigravity")
 	exportCmd.PersistentFlags().String("project", "", "Filter by workspace path (substring of the session cwd)")
 	exportCmd.PersistentFlags().String("search", "", "Filter by command text")
 	exportCmd.PersistentFlags().String("from", "", "Filter from date (YYYY-MM-DD)")

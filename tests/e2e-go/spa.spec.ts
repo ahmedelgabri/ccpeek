@@ -195,9 +195,15 @@ test.describe("/api/v1", () => {
     const agents = (body.data.agents ?? []).map(
       (a: { agent: string }) => a.agent,
     );
-    for (const slug of ["claude-code", "pi", "codex", "opencode", "cursor"]) {
-      expect(agents, `agent ${slug} missing from stats`).toContain(slug);
-    }
+    expect(agents).toEqual(
+      expect.arrayContaining([
+        "antigravity",
+        "claude-code",
+        "codex",
+        "opencode",
+        "pi",
+      ]),
+    );
   });
 
   test("commands endpoint exports shell history", async ({ request }) => {

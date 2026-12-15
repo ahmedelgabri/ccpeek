@@ -1,0 +1,2 @@
+{"type":"user","uuid":"archive-old","sessionId":"99999999-aaaa-bbbb-cccc-999999999999","cwd":"/tmp/older-labels","timestamp":"2025-07-06T09:00:00Z","message":{"role":"user","content":"Check the saved labels."}}
+{"type":"assistant","uuid":"archive-old-reply","sessionId":"99999999-aaaa-bbbb-cccc-999999999999","requestId":"req_archive_old","timestamp":"2025-07-06T09:00:10Z","message":{"role":"assistant","id":"msg_archive_old","model":"archive-fixture-unknown","usage":{"input_tokens":120,"output_tokens":18},"content":"The labels match."}}

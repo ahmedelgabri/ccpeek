@@ -64,7 +64,7 @@
   --color-agent-pi: light-dark(#006b55, #71e4bf);
   --color-agent-codex: light-dark(#165f92, #79bdff);
   --color-agent-opencode: light-dark(#80540c, #f1bd76);
-  --color-agent-cursor: light-dark(#aa3737, #ff8989);
+  --color-diff-minus: light-dark(#aa3737, #ff8989);
   --color-agent-antigravity: light-dark(#a82472, #e879b9);
 
   /* Transcript registers: prompts use violet and replies use mint. Identity never rides on color alone — glyphs, labels, and

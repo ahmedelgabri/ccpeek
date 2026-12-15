@@ -40,7 +40,7 @@ type SourceKind string
 const (
 	SourceFile     SourceKind = "file"     // hash file content
 	SourceDir      SourceKind = "dir"      // hash sorted child names+contents
-	SourceDatabase SourceKind = "database" // e.g. Cursor's per-session store.db
+	SourceDatabase SourceKind = "database" // e.g. OpenCode's opencode.db
 )
 
 // SourceRef is one indexable unit discovered under a root. Path is

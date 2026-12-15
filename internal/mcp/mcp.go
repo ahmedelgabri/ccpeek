@@ -1,5 +1,5 @@
 // Package mcp exposes the query service as an MCP (Model Context
-// Protocol) server over stdio, so any agent — Claude Code, Pi, Cursor —
+// Protocol) server over stdio, so any agent — Claude Code, Pi, OpenCode —
 // can ask "have I solved this before?", pull compact transcripts, or
 // check spend natively.
 //

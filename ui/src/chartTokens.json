@@ -4,7 +4,6 @@
     "pi": "agent-pi",
     "codex": "agent-codex",
     "opencode": "agent-opencode",
-    "cursor": "agent-cursor",
     "antigravity": "agent-antigravity"
   },
   "tools": {
