@@ -93,8 +93,10 @@ func activitySummary(group []TranscriptMessage) string {
 		if t.Type == "command" {
 			commands++
 		}
-		if t.Type != "prompt" {
-			images += len(m.Images)
+		for _, image := range m.Images {
+			if t.Type != "prompt" || image.Result {
+				images++
+			}
 		}
 		if label == "" && t.Type != "result" {
 			label = t.Label
@@ -137,13 +139,17 @@ func activitySummary(group []TranscriptMessage) string {
 
 var wrapper = regexp.MustCompile(`^<([a-z_-]+)(?: [^>]*)?>`)
 
+func resultImage(agent, pointer string) bool {
+	return agent == "claude-code" && strings.Count(pointer, "/content/") >= 2
+}
+
 // Only consume complete, known envelopes. A pasted tag, a path beginning
 // with "/" or an unfamiliar extension must not swallow a user's request.
 func userEntry(agent, text, images string) (kind, label, body, note string) {
 	s := strings.TrimSpace(text)
 	if s == "" {
 		for _, ref := range imageRefs(images) {
-			if agent != "claude-code" || strings.Count(ref.Pointer, "/content/") < 2 {
+			if !resultImage(agent, ref.Pointer) {
 				return "prompt", "", "", ""
 			}
 		}
@@ -231,6 +237,11 @@ func userEntry(agent, text, images string) (kind, label, body, note string) {
 func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	t := &TimelineEntry{Type: m.Kind}
 	m.Timeline = t
+	for i, ref := range imageRefs(images) {
+		if i < len(m.Images) {
+			m.Images[i].Result = m.Role == "tool" || resultImage(agent, ref.Pointer)
+		}
+	}
 	switch {
 	case m.Kind == "compaction":
 		t.Label = "Context compacted"

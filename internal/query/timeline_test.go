@@ -25,6 +25,14 @@ func TestTimelineAuthorship(t *testing.T) {
 	}
 }
 
+func TestTimelineMixedImages(t *testing.T) {
+	m := TranscriptMessage{Kind: "message", Role: "user", Text: "Another view", Images: []TranscriptImage{{Index: 0}, {Index: 1}}}
+	m.projectTimeline("claude-code", "", `[{"pointer":"/content/0/content/0/source/data","mediaType":"image/png"},{"pointer":"/content/1/source/data","mediaType":"image/png"}]`)
+	if m.Timeline.Type != "prompt" || activitySummary([]TranscriptMessage{m}) != "1 image" {
+		t.Fatalf("tool image leaked into conversation: %+v", m)
+	}
+}
+
 func TestTimelineNativeParts(t *testing.T) {
 	m := TranscriptMessage{Kind: "message", Role: "assistant", Text: "Finished", Thinking: "Look"}
 	m.projectTimeline("opencode", `{"parts":[{"type":"reasoning","text":"Look"},{"type":"tool"},{"type":"text","text":"Finished"}]}`, "")

@@ -769,6 +769,7 @@ type TranscriptMessage struct {
 
 // TranscriptImage describes one image of a transcript entry.
 type TranscriptImage struct {
+	Result    bool   `json:"result,omitempty"`
 	Index     int    `json:"index"`
 	MediaType string `json:"mediaType"`
 }
