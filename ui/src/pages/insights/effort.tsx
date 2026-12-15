@@ -3,7 +3,7 @@ import type { TimelineRange } from "../../StackedTimeline";
 import { useQuery } from "@tanstack/react-query";
 import { api, fmtCount, fmtTokens, type InsightFilters } from "../../api";
 import {
-  AgentChip,
+  AgentIcon,
   EmptyNote,
   LoadError,
   Money,
@@ -83,7 +83,7 @@ export function EffortTab({ f }: { f: InsightFilters }) {
             {rows.map((r) => (
               <tr key={`${r.agent}/${r.level}`}>
                 <td>
-                  <AgentChip agent={r.agent ?? ""} />
+                  <AgentIcon agent={r.agent ?? ""} />
                 </td>
                 <td className={r.level ? "" : "text-ink-faint"}>
                   {levelLabel(r.level)}

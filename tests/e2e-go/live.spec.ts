@@ -559,14 +559,19 @@ test("a tool screenshot stays with its call, outside Talk and the prompt list", 
     await expect(prompts).not.toContainText("task-notification");
     await expect(prompts).not.toContainText("Image only");
     const list = page.locator("ol").first();
-    await expect(list.getByRole("img")).toHaveCount(0);
+    const screenshots = list.getByRole("img", {
+      name: /^Image \d+ of message #/,
+    });
+    await expect(screenshots).toHaveCount(0);
     await list.getByRole("button", { name: /1 call · 1 image/ }).click();
     const call = list.getByRole("button", { name: /browser_screenshot/ });
     await call.click();
-    await expect(call.locator("..").getByRole("img")).toBeVisible();
+    await expect(
+      call.locator("..").getByRole("img", { name: /^Image \d+ of message #/ }),
+    ).toBeVisible();
     await expect(list).not.toContainText("base64");
     await page.getByRole("radio", { name: "Talk" }).click();
-    await expect(list.getByRole("img")).toHaveCount(0);
+    await expect(screenshots).toHaveCount(0);
     await expect(list).toContainText("Compare the labels.");
   }));
 

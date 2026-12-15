@@ -7,7 +7,7 @@ import { useHighlight } from "../highlight";
 import { callTarget } from "../nav";
 import { useRowWindow } from "../windowed";
 import {
-  AgentDot,
+  AgentIcon,
   Inspector,
   InspectorRow,
   CopyButton,
@@ -184,7 +184,7 @@ export function CommandsPage() {
               }}
             >
               <div className="mb-1 flex min-w-0 items-center gap-2 font-mono text-meta text-ink-faint">
-                <AgentDot agent={c.agent} />
+                <AgentIcon agent={c.agent} />
                 {c.cwd && (
                   <span className="min-w-0 truncate">{shortPath(c.cwd)}</span>
                 )}
@@ -360,7 +360,7 @@ function CommandRuns({
         runs.map((c) => (
           <div key={c.runId} className="space-y-1 border-t border-edge pt-3">
             <div className="flex items-center gap-2 text-sm">
-              <AgentDot agent={c.agent} />
+              <AgentIcon agent={c.agent} />
               <Link
                 className="truncate hover:text-accent"
                 title={c.sessionTitle}
@@ -369,7 +369,6 @@ function CommandRuns({
               >
                 {c.sessionTitle || c.sessionId.slice(0, 8)}
               </Link>
-              <span className="trace-meta ml-auto shrink-0">{c.agent}</span>
             </div>
             <div className="trace-meta flex gap-2">
               <span className="shrink-0" title={fullWhen(c.at ?? "")}>

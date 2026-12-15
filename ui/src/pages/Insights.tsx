@@ -11,7 +11,7 @@ import {
   type InsightFilters,
 } from "../api";
 import {
-  AgentChip,
+  AgentIcon,
   EmptyNote,
   FilterBar,
   heatRamp,
@@ -480,7 +480,7 @@ function PRsTab({ f }: { f: InsightFilters }) {
                     search={{ seq: s.messageSeq }}
                     className="inline-flex max-w-72 min-w-0 items-baseline gap-1.5 text-meta text-ink-dim hover:text-accent"
                   >
-                    <AgentChip agent={s.agent} />
+                    <AgentIcon agent={s.agent} />
                     <span className="truncate">
                       {s.sessionTitle || s.sessionId.slice(0, 8)}
                     </span>

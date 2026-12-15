@@ -17,7 +17,7 @@ import {
 import { ErrorPanel } from "../ErrorState";
 import { sessionKey } from "../live";
 import {
-  AgentChip,
+  AgentIcon,
   LoadError,
   Loading,
   Money,
@@ -255,7 +255,7 @@ function SessionContent() {
   return (
     <div>
       <div className="mb-1 flex items-baseline gap-3">
-        <AgentChip agent={s.agent} />
+        <AgentIcon agent={s.agent} />
         <h1
           title={s.title}
           className="line-clamp-2 min-w-0 flex-1 text-lg font-semibold wrap-anywhere sm:truncate sm:text-xl"

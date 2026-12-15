@@ -22,7 +22,7 @@ import {
   localTime,
 } from "../time";
 import {
-  AgentChip,
+  AgentIcon,
   EmptyNote,
   FilterBar,
   Modal,
@@ -224,7 +224,7 @@ export function ProjectsPage() {
           )}
           {agent && (
             <FilterPill
-              label={agent}
+              label={<AgentIcon agent={agent} />}
               onClear={() => setFilter({ agent: "" })}
             />
           )}
@@ -328,7 +328,7 @@ export function ProjectsPage() {
                     }
                     aria-pressed={agent === name}
                   >
-                    <AgentChip agent={name} />
+                    <AgentIcon agent={name} />
                     {fmtCount(n)}
                   </button>
                 ))}
@@ -621,7 +621,7 @@ function FilterPill({
   label,
   onClear,
 }: {
-  label: string;
+  label: React.ReactNode;
   onClear: () => void;
 }) {
   return (
@@ -716,7 +716,7 @@ function SessionRow({
           >
             {dense && (
               <span className="inline-flex shrink-0 max-sm:order-last max-sm:ml-auto">
-                <AgentChip agent={s.agent} />
+                <AgentIcon agent={s.agent} />
               </span>
             )}
             <span className="flex min-w-0 items-baseline gap-2">
@@ -743,7 +743,7 @@ function SessionRow({
             </span>
             {!dense && (
               <span className="trace-meta flex min-w-0 items-center gap-2">
-                <AgentChip agent={s.agent} />
+                <AgentIcon agent={s.agent} />
                 <span className="truncate" title={s.cwd}>
                   {shortPath(s.cwd)}
                 </span>

@@ -189,6 +189,33 @@ test.describe("/api/v1", () => {
     expect(body.data.sessions).toBeGreaterThan(0);
   });
 
+  test("agent filters keep named options and use local logos for results", async ({
+    page,
+  }) => {
+    await page.goto("/sessions");
+    const picker = page.getByLabel("Filter by agent");
+    await expect(picker.locator("option")).toHaveCount(6);
+    for (const agent of [
+      "claude-code",
+      "codex",
+      "opencode",
+      "pi",
+      "antigravity",
+    ]) {
+      await picker.selectOption(agent);
+      await expect(picker.locator("option:checked")).toHaveText(agent);
+      const mark = page
+        .getByRole("link")
+        .getByRole("img", { name: agent, exact: true })
+        .first();
+      await expect(mark).toBeVisible();
+      await expect
+        .poll(() => mark.evaluate((el: HTMLImageElement) => el.naturalWidth))
+        .toBeGreaterThan(0);
+      expect(await mark.getAttribute("src")).toMatch(/^(?:data:image\/svg|\/)/);
+    }
+  });
+
   test("all five agents ingest their fixture corpora", async ({ request }) => {
     const res = await request.get("/api/v1/stats");
     const body = await res.json();

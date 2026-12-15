@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { fmtBytes, parityApi } from "../api";
 import { useHighlight } from "../highlight";
 import {
-  AgentChip,
+  AgentIcon,
   CopyButton,
   kindLabel,
   LoadError,
@@ -101,7 +101,7 @@ export function ArtifactContent({
         <Heading className="truncate text-xl font-semibold">{a.name}</Heading>
       </div>
       <div className="mb-4 flex items-center gap-2 text-xs text-ink-dim">
-        <AgentChip agent={a.agent} />
+        <AgentIcon agent={a.agent} />
         <span>·</span>
         <span>{fmtBytes(a.size)}</span>
         <span>·</span>

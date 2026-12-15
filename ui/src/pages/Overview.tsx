@@ -20,8 +20,7 @@ import { ActiveSessions, ActivityDot, useActivity } from "../Activity";
 import { ErrorPanel } from "../ErrorState";
 import {
   ActivityStrip,
-  AgentChip,
-  AgentDot,
+  AgentIcon,
   ChartPanel,
   heatRamp,
   HeatLegend,
@@ -286,9 +285,9 @@ export function OverviewPage() {
                             <Link
                               to="/sessions"
                               search={{ agent: a.agent }}
-                              className="hover:text-accent"
+                              className="inline-flex items-center gap-1.5 align-middle hover:text-accent"
                             >
-                              <AgentChip agent={a.agent} />
+                              <AgentIcon agent={a.agent} showName />
                             </Link>
                           </td>
                           <td className="px-2 text-right text-ink-dim">
@@ -348,7 +347,7 @@ export function OverviewPage() {
                           search={{ tab: "files" }}
                           className="flex min-w-0 items-baseline gap-2 px-3 py-1.5 transition-colors hover:bg-surface-2/40"
                         >
-                          <AgentDot agent={f.agent} />
+                          <AgentIcon agent={f.agent} />
                           {/* Left-clipped: a file path differentiates at its
                           tail, so cutting the end would leave a column of
                           identical "internal/handle…" rows. */}
@@ -401,7 +400,7 @@ function OverviewSessions({
                         390px wide). */}
             <div className="flex min-w-0 items-baseline gap-2">
               {active && <ActivityDot />}
-              <AgentDot agent={s.agent} />
+              <AgentIcon agent={s.agent} />
               <span className="min-w-0 flex-1 truncate text-sm">
                 {s.title || <span className="text-ink-faint">(untitled)</span>}
               </span>

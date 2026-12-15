@@ -15,6 +15,7 @@ import {
   type UsageRow,
 } from "../api";
 import {
+  AgentIcon,
   EmptyNote,
   FilterBar,
   LoadError,
@@ -410,7 +411,11 @@ function UsageTable({
                       : undefined
                   }
                 >
-                  {groupLabel(group, r.group)}
+                  {group === "agent" ? (
+                    <AgentIcon agent={r.group} />
+                  ) : (
+                    groupLabel(group, r.group)
+                  )}
                 </Link>
               )}
               {r.hasUnpriced && (

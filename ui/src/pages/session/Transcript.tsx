@@ -23,6 +23,7 @@ import {
   EmptyNote,
   LoadError,
   Modal,
+  AgentIcon,
   PALETTE_KEY,
   Segmented,
   SkeletonRows,
@@ -805,7 +806,13 @@ export function Transcript({
                         }
                       >
                         {m.isSidechain ? "↳ " : ""}
-                        {isUser ? "You" : speaking ? agent : t?.label || m.role}
+                        {isUser ? (
+                          "You"
+                        ) : speaking ? (
+                          <AgentIcon agent={agent} />
+                        ) : (
+                          t?.label || m.role
+                        )}
                       </span>
                       <button
                         type="button"

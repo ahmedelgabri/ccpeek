@@ -10,7 +10,7 @@ import {
 } from "../api";
 import { fmtWhen, fullWhen } from "../time";
 import {
-  AgentDot,
+  AgentIcon,
   Code,
   GhostButton,
   kindLabel,
@@ -470,7 +470,7 @@ function LocationBody({
 }) {
   return (
     <>
-      <AgentDot agent={agent} />
+      <AgentIcon agent={agent} />
       <span className="truncate">{label}</span>
       {detail && <span>{detail}</span>}
       <span className="text-accent">↗</span>

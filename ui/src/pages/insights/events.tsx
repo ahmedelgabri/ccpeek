@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { EventRow } from "../../api";
 import { fmtDuration, fmtWhen, fullWhen } from "../../time";
-import { AgentChip, EmptyNote } from "../../ui";
+import { AgentIcon, EmptyNote } from "../../ui";
 
 // EVENT_LABEL names each event kind for reading; the stored slug is what
 // filters and URLs carry.
@@ -132,7 +132,7 @@ export function EventList({
             >
               {fmtWhen(e.at ?? "")}
             </span>
-            {showSession && <AgentChip agent={e.agent} />}
+            {showSession && <AgentIcon agent={e.agent} />}
             <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-micro text-accent">
               {EVENT_LABEL[e.kind] ?? e.kind}
             </span>

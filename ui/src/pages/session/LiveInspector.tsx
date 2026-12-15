@@ -14,6 +14,7 @@ import { sessionKey } from "../../live";
 import { fmtWhen, localClock } from "../../time";
 import {
   Inspector,
+  AgentIcon,
   EmptyNote,
   LoadError,
   SkeletonRows,
@@ -45,7 +46,7 @@ export function LiveInspector({ session: s }: { session: SessionSummary }) {
       title={s.title || "(untitled)"}
       meta={
         <>
-          <span className="microlabel">{s.agent}</span>
+          <AgentIcon agent={s.agent} />
           <span className="microlabel">Updated {fmtWhen(s.modifiedAt)}</span>
         </>
       }

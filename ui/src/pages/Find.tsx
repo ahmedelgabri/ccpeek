@@ -12,7 +12,7 @@ import { ToolExpansion } from "./session/ToolExpansion";
 import { callTarget } from "../nav";
 import { stripMarkers } from "../snippet";
 import {
-  AgentChip,
+  AgentIcon,
   Inspector,
   InspectorRow,
   EmptyNote,
@@ -136,7 +136,11 @@ export function FindPage() {
                 key={hitKey(h)}
                 selected={h === active}
                 onSelect={() => select(hitKey(h))}
-                meta={`${kindLabel(h.docType)} · ${h.agent}`}
+                meta={
+                  <>
+                    {kindLabel(h.docType)} · <AgentIcon agent={h.agent} />
+                  </>
+                }
               >
                 <span className="mt-1 block truncate">
                   {h.toolSeq != null
@@ -186,7 +190,7 @@ function MatchPreview({
       label="Match preview"
       meta={
         <>
-          <AgentChip agent={h.agent} />
+          <AgentIcon agent={h.agent} />
           <span className="microlabel">
             {kindLabel(h.docType)} · Match {index} / {count}
           </span>

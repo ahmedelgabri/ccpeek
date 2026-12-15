@@ -12,8 +12,7 @@ import {
 import { durationMs, fmtDuration, fmtWhen } from "../time";
 import { ReportTable } from "../ReportTable";
 import {
-  AgentChip,
-  AgentDot,
+  AgentIcon,
   ActivityStrip,
   EmptyNote,
   LoadError,
@@ -140,11 +139,11 @@ function ComparisonTable({
         <>
           <th className="microlabel">Metric</th>
           <th className="microlabel text-right text-tool-read">
-            A · {left.agent}
+            A · <AgentIcon agent={left.agent} />
           </th>
           <th className="microlabel w-1/4">Relative size</th>
           <th className="microlabel text-right text-accent">
-            B · {right.agent}
+            B · <AgentIcon agent={right.agent} />
           </th>
           <th className="microlabel text-right">Δ B−A</th>
         </>
@@ -269,7 +268,7 @@ function SessionHeading({
           params={{ agent: session.agent, sessionId: session.id }}
           className="flex min-w-0 items-center gap-2 hover:text-accent"
         >
-          <AgentChip agent={session.agent} />
+          <AgentIcon agent={session.agent} />
           <span className="truncate font-medium text-ink">
             {session.title || session.id}
           </span>
@@ -388,7 +387,7 @@ function SessionPicker({
                     }`}
                   >
                     <span className="flex min-w-0 items-baseline gap-2">
-                      <AgentDot agent={s.agent} />
+                      <AgentIcon agent={s.agent} />
                       <span className="min-w-0 flex-1 truncate text-sm">
                         {s.title || s.id}
                       </span>

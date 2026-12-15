@@ -12,7 +12,12 @@ import {
 } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { fmtCost } from "./api";
-import { agentColor, surfaceMix, toolColor } from "./theme";
+import claude from "./agents/claude-code.svg";
+import pi from "./agents/pi.svg";
+import codex from "./agents/codex.svg";
+import opencode from "./agents/opencode.svg";
+import antigravity from "./agents/antigravity.svg";
+import { surfaceMix, toolColor } from "./theme";
 import { tokenMix } from "./chartTokens.json";
 import { markSnippet, stripMarkers } from "./snippet";
 import { DAY_MS, todayUTC, utcDay } from "./time";
@@ -107,24 +112,29 @@ export function MatchSnippet({
   );
 }
 
-// AgentDot is the identity mark: a small square in the agent's fixed
-// color. Identity never rides on color alone — pair it with the slug.
-export function AgentDot({ agent }: { agent: string }) {
+const agentIcons = new Map(
+  Object.entries({ "claude-code": claude, pi, codex, opencode, antigravity }),
+);
+export function AgentIcon({
+  agent,
+  showName = false,
+}: {
+  agent: string;
+  showName?: boolean;
+}) {
+  const src = agentIcons.get(agent);
+  if (!src)
+    return <span className="truncate font-mono text-meta">{agent}</span>;
   return (
-    <span
-      aria-hidden
-      className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
-      style={{ background: agentColor(agent) }}
-    />
-  );
-}
-
-export function AgentChip({ agent }: { agent: string }) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-edge bg-surface-2/60 px-1.5 py-0.5 font-mono text-meta text-ink-dim">
-      <AgentDot agent={agent} />
-      {agent}
-    </span>
+    <>
+      <img
+        className="inline-block size-4 shrink-0 self-center align-middle"
+        src={src}
+        title={showName ? undefined : agent}
+        alt={showName ? "" : agent}
+      />
+      {showName && agent}
+    </>
   );
 }
 
@@ -1255,14 +1265,7 @@ export function Segmented<T extends string>({
 // carries. Values are controlled by the page (URL or state).
 // FILTER_AGENTS is the roster every agent picker offers — the leading ""
 // is "all agents".
-export const FILTER_AGENTS = [
-  "",
-  "claude-code",
-  "pi",
-  "codex",
-  "opencode",
-  "antigravity",
-];
+export const FILTER_AGENTS = ["", ...agentIcons.keys()];
 
 // Date presets. Reaching for "the last 30 days" through two native date
 // pickers — which render as mm/dd/yyyy in US locale and match nothing
@@ -1394,18 +1397,33 @@ export function FilterBar({
         <DateRange since={since ?? ""} until={until ?? ""} onRange={onRange} />
       )}
       {onAgent && (
-        <select
-          value={agent ?? ""}
-          onChange={(e) => onAgent(e.target.value)}
-          className="trace-field"
-          aria-label="Filter by agent"
-        >
-          {FILTER_AGENTS.map((a) => (
-            <option key={a} value={a}>
-              {a === "" ? "all agents" : a}
-            </option>
-          ))}
-        </select>
+        <span className="relative inline-flex items-center">
+          {agent && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute left-2.5 flex forced-colors:hidden"
+            >
+              <AgentIcon agent={agent} />
+            </span>
+          )}
+          <select
+            value={agent ?? ""}
+            onChange={(e) => onAgent(e.target.value)}
+            className={
+              agent
+                ? "trace-field w-15 indent-[100%] forced-colors:w-auto forced-colors:indent-0"
+                : "trace-field"
+            }
+            title={agent || undefined}
+            aria-label="Filter by agent"
+          >
+            {FILTER_AGENTS.map((a) => (
+              <option className="indent-0" key={a} value={a}>
+                {a === "" ? "all agents" : a}
+              </option>
+            ))}
+          </select>
+        </span>
       )}
       {onModel && (
         <select

@@ -5,7 +5,7 @@ import { LoadMore, usePagedList } from "../paged";
 import { Link, useSearch } from "@tanstack/react-router";
 import { fmtBytes, fmtCount, parityApi, plural, shortPath } from "../api";
 import {
-  AgentDot,
+  AgentIcon,
   EmptyNote,
   FilterBar,
   groupRuns,
@@ -235,7 +235,7 @@ export function ArtifactsPage() {
                                 }}
                                 className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
                               >
-                                <AgentDot agent={a.agent} />
+                                <AgentIcon agent={a.agent} />
                                 {/* The name leads. It was third in the row,
                               behind an agent chip and a kind badge that
                               repeated for every row in a filtered list. */}

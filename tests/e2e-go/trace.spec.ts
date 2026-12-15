@@ -230,8 +230,9 @@ test("Projects keeps messages, tokens and cost together in compact and regular r
     for (const compact of [false, true]) {
       if (compact) await page.getByRole("button", { name: "compact" }).click();
       await expect(
-        sessionRow.getByText("codex", { exact: true }),
+        sessionRow.getByRole("img", { name: "codex", exact: true }),
       ).toBeVisible();
+      await expect(sessionRow).not.toContainText("codex");
       await expect(
         sessionRow.getByText("3 messages", { exact: true }),
       ).toBeVisible();
@@ -268,6 +269,10 @@ test("overview links to activity, usage separates pricing sources and comparison
   page,
 }) => {
   await page.goto("/");
+  const agents = page.getByRole("table", { name: "Agents" });
+  const codex = agents.getByRole("link", { name: "codex", exact: true });
+  await expect(codex).toHaveText("codex");
+  await expect(codex.locator("img")).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Browse projects" }),
   ).toHaveAttribute("href", "/sessions");

@@ -14,6 +14,7 @@ import {
   LoadError,
   MatchSnippet,
   Modal,
+  AgentIcon,
   useDebounced,
 } from "./ui";
 import { callTarget, NAV } from "./nav";
@@ -390,7 +391,7 @@ function HitRow({ hit }: { hit: SearchHit }) {
   return (
     <div className="min-w-0 flex-1">
       <div className="mb-0.5 flex min-w-0 items-baseline gap-2 font-mono text-micro text-ink-faint">
-        <span className="shrink-0 text-accent">{hit.agent}</span>
+        <AgentIcon agent={hit.agent} />
         <span className="shrink-0">{kindLabel(hit.docType)}</span>
         {hit.title && <span className="min-w-0 truncate">{hit.title}</span>}
         <span className="ml-auto shrink-0">

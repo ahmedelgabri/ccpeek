@@ -204,6 +204,8 @@ test.describe("cost provenance", () => {
 
       const table = page.locator("table tbody").first();
       await expect(table).toBeVisible();
+      const claude = table.getByRole("img", { name: "claude-code" });
+      if (name === "effort") await expect(claude.first()).toBeVisible();
       const original = await table.innerText();
       const box = await selectRecentDays(page);
       await expect(table).toBeVisible();
@@ -223,9 +225,10 @@ test.describe("cost provenance", () => {
         expect(csv).not.toContain("2025-07-06");
         await expect(page.getByRole("status")).toContainText("2026-07-05 UTC");
       } else {
-        await expect(table).toContainText("codex");
-        expect(original).toContain("claude-code");
-        await expect(table).not.toContainText("claude-code");
+        await expect(
+          table.getByRole("img", { name: "codex" }).first(),
+        ).toBeVisible();
+        await expect(claude).toHaveCount(0);
       }
       // Redrawing the chart must not reset the UTC window or its table.
       const filtered = await table.innerText();
@@ -265,6 +268,7 @@ test.describe("cost provenance", () => {
     const key = legend.getByRole("button", { name: "antigravity" });
     await expect(key).toBeVisible();
     const row = page.getByRole("link", { name: "antigravity", exact: true });
+    await expect(row).toHaveText("");
     await expect(row).toHaveCSS(
       "color",
       await key.evaluate((el) => getComputedStyle(el).color),

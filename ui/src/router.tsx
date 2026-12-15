@@ -17,7 +17,13 @@ import { Palette } from "./Palette";
 import { NAV } from "./nav";
 import { ErrorBoundary, ErrorPanel } from "./ErrorState";
 import { useThemePref, type ThemePref } from "./theme";
-import { Loading, PALETTE_KEY, SkeletonRows, openPalette } from "./ui";
+import {
+  AgentIcon,
+  Loading,
+  PALETTE_KEY,
+  SkeletonRows,
+  openPalette,
+} from "./ui";
 import type { ArchiveStatus } from "./api";
 
 // Keep Overview eager so the landing route renders without an extra chunk
@@ -175,8 +181,8 @@ function ArchiveContent({ children }: { children: ReactNode }) {
           </span>
           {p && p.seen > 0 && (
             <span className="ml-auto shrink-0 font-mono text-xs text-ink-faint tabular-nums">
-              {p.agent} · {p.seen.toLocaleString()} sources checked ·{" "}
-              {p.changed.toLocaleString()} indexed
+              <AgentIcon agent={p.agent} /> {p.seen.toLocaleString()} sources
+              checked · {p.changed.toLocaleString()} indexed
             </span>
           )}
         </div>
