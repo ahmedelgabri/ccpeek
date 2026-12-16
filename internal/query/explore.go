@@ -342,12 +342,16 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 func (s *Service) RecentFiles(ctx context.Context, project string) ([]FileTouch, error) {
 	var args []any
 	scope := ""
+	indexHint := " INDEXED BY " + db.IdxToolCallsRecentFiles
 	if project != "" {
 		scope = " AND tc.session_id IN (" + workspaceSessions + ") AND tc.result_status <> 'error'"
 		args = append(args, db.CanonicalWorkspace(project))
+		// Let the planner drive from workspaces -> session_workspaces -> tool_calls(session_id)
+		// instead of scanning every project's edits through the global partial index.
+		indexHint = ""
 	}
 	// Recent file edits: latest write/edit per path (agentsview-style feed).
-	// Ordered on tc.started_at alone, and PINNED to
+	// Unfiltered, ordered on tc.started_at alone and PINNED to
 	// idx_tool_calls_recent_files, whose partial WHERE is exactly this
 	// one. Left to itself the planner takes idx_tool_calls_kind for the
 	// equality on kind and then sorts the whole result — every file
@@ -358,7 +362,7 @@ func (s *Service) RecentFiles(ctx context.Context, project string) ([]FileTouch,
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT tc.file_path, tc.kind, a.slug, se.external_id,
 		       COALESCE(tc.started_at, '')
-		FROM tool_calls tc INDEXED BY `+db.IdxToolCallsRecentFiles+`
+		FROM tool_calls tc`+indexHint+`
 		JOIN sessions se ON se.id = tc.session_id
 		JOIN agents a ON a.id = se.agent_id
 		WHERE tc.kind IN ('file_write', 'file_edit') AND tc.file_path <> ''`+scope+`
@@ -507,18 +511,33 @@ func (s *Service) Commands(ctx context.Context, f CommandsFilter) ([]CommandRow,
 	args = append(args, f.Limit, f.Offset)
 
 	clause := strings.Join(where, " AND ")
-	sql := commandsSelect + clause + " ORDER BY tc.started_at DESC, tc.id DESC"
+	querySQL := commandsSelect + clause + " ORDER BY tc.started_at DESC, tc.id DESC LIMIT ? OFFSET ?"
 	if f.Grouped {
-		sql = `WITH ranked AS (
- SELECT tc.id,COUNT(*) OVER (PARTITION BY tc.command) AS runs,
- ROW_NUMBER() OVER (PARTITION BY tc.command ORDER BY tc.started_at DESC,tc.id DESC) AS position
- ` + commandsFrom + clause + `)
- SELECT ` + commandFields + `,ranked.runs FROM ranked
- JOIN tool_calls tc ON tc.id=ranked.id JOIN sessions se ON se.id=tc.session_id
- JOIN agents a ON a.id=se.agent_id WHERE ranked.position=1
- ORDER BY ranked.runs DESC,tc.started_at DESC,tc.id DESC`
+		// Group once with SQLite's bare-column MAX() guarantee: every bare
+		// column comes from the row achieving MAX(started_at, id), so we avoid
+		// two full-corpus window partitions and join sessions/agents only for
+		// the paginated output when neither agent nor project is filtered.
+		innerFrom := " FROM tool_calls tc WHERE "
+		if f.Agent != "" || f.Project != "" {
+			innerFrom = commandsFrom
+		}
+		querySQL = `WITH grouped AS (
+	SELECT tc.id, tc.session_id, tc.seq, tc.command, tc.started_at, tc.result_status,
+	       COUNT(*) AS runs,
+	       MAX(COALESCE(char(2) || tc.started_at, char(1)) || char(1) || printf('%020d', tc.id))
+	` + innerFrom + clause + `
+	GROUP BY tc.command
+	ORDER BY runs DESC, tc.started_at DESC, tc.id DESC
+	LIMIT ? OFFSET ?
+)
+SELECT g.seq, g.command, COALESCE(g.started_at, ''),
+       a.slug, se.external_id, se.cwd, g.id, g.result_status, substr(se.title,1,160), g.runs
+FROM grouped g
+JOIN sessions se ON se.id = g.session_id
+JOIN agents a ON a.id = se.agent_id
+ORDER BY g.runs DESC, g.started_at DESC, g.id DESC`
 	}
-	rows, err := s.store.ReadDB().QueryContext(ctx, sql+" LIMIT ? OFFSET ?", args...)
+	rows, err := s.store.ReadDB().QueryContext(ctx, querySQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing commands: %w", err)
 	}

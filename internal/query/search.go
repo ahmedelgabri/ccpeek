@@ -52,19 +52,59 @@ type FindResults struct {
 // The two FTS ranks and tool timestamps aren't comparable. Interleave
 // independent rankings so even a frequent term surfaces every source.
 func (s *Service) Find(ctx context.Context, q string, f SearchFilter) (FindResults, error) {
-	out := FindResults{Hits: []SearchHit{}, Counts: map[string]int{}}
+	out := FindResults{
+		Hits:   []SearchHit{},
+		Counts: map[string]int{"message": 0, "command": 0, "file": 0, "artifact": 0},
+	}
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return out, nil
+	}
 	f.Limit = SearchLimit.Max
-	var groups [][]SearchHit
-	for _, scope := range []string{"message", "command", "file", "artifact"} {
-		f.Scope = scope
-		var count int
-		hits, err := s.search(ctx, q, f, &count)
+
+	msgCount, artCount, err := s.countFTS(ctx, q, f)
+	if err != nil {
+		return FindResults{}, err
+	}
+	out.Counts["message"] = msgCount
+	out.Counts["artifact"] = artCount
+
+	var msgHits, artHits, cmdHits, fileHits []SearchHit
+	if msgCount > 0 {
+		mf := f
+		mf.Scope = "message"
+		msgHits, err = s.search(ctx, q, mf, nil)
 		if err != nil {
 			return FindResults{}, err
 		}
-		out.Counts[scope] = count
-		groups = append(groups, hits)
 	}
+	var cmdCount, fileCount int
+	cf := f
+	cf.Scope = "command"
+	cmdHits, err = s.searchToolText(ctx, q, cf, &cmdCount)
+	if err != nil {
+		return FindResults{}, err
+	}
+	out.Counts["command"] = cmdCount
+
+	ff := f
+	ff.Scope = "file"
+	fileHits, err = s.searchToolText(ctx, q, ff, &fileCount)
+	if err != nil {
+		return FindResults{}, err
+	}
+	out.Counts["file"] = fileCount
+
+	if artCount > 0 {
+		af := f
+		af.Scope = "artifact"
+		artHits, err = s.search(ctx, q, af, nil)
+		if err != nil {
+			return FindResults{}, err
+		}
+	}
+
+	groups := [][]SearchHit{msgHits, cmdHits, fileHits, artHits}
 	for i := range f.Limit {
 		for _, hits := range groups {
 			if i < len(hits) {
@@ -73,6 +113,38 @@ func (s *Service) Find(ctx context.Context, q string, f SearchFilter) (FindResul
 		}
 	}
 	return out, nil
+}
+
+// countFTS computes message and artifact FTS match counts in a single pass,
+// omitting the session/artifact/agent joins when neither filter needs them.
+func (s *Service) countFTS(ctx context.Context, q string, f SearchFilter) (messages, artifacts int, err error) {
+	from := `
+		FROM search_fts
+		JOIN search_docs d ON d.id = search_fts.rowid`
+	where := ` WHERE search_fts MATCH ?`
+	args := []any{ftsQuery(q)}
+	if f.Agent != "" || f.Project != "" {
+		from += `
+		LEFT JOIN sessions se ON se.id = d.session_id
+		LEFT JOIN agents sa ON sa.id = se.agent_id
+		LEFT JOIN artifacts ar ON ar.id = d.artifact_id
+		LEFT JOIN agents aa ON aa.id = ar.agent_id`
+	}
+	if f.Project != "" {
+		where += ` AND (instr(lower(se.cwd),lower(?))>0 OR EXISTS (
+			SELECT 1 FROM artifact_sessions x JOIN sessions src ON src.id=x.session_id
+			WHERE x.artifact_id=d.artifact_id AND instr(lower(src.cwd),lower(?))>0))`
+		args = append(args, f.Project, f.Project)
+	}
+	if f.Agent != "" {
+		where += ` AND COALESCE(sa.slug, aa.slug) = ?`
+		args = append(args, f.Agent)
+	}
+	err = s.store.ReadDB().QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(CASE WHEN d.session_id IS NOT NULL THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN d.artifact_id IS NOT NULL THEN 1 ELSE 0 END), 0)`+from+where,
+		args...).Scan(&messages, &artifacts)
+	return messages, artifacts, err
 }
 
 // Search runs full-text search across everything indexed.
@@ -89,36 +161,69 @@ func (s *Service) search(ctx context.Context, q string, f SearchFilter, count *i
 		return nil, err
 	}
 
-	where := ""
-	args := []any{ftsQuery(q)}
 	switch f.Scope {
 	case "command", "file":
 		return s.searchToolText(ctx, q, f, count)
-	case "message":
-		where = " AND d.session_id IS NOT NULL"
-	case "artifact":
-		where = " AND d.artifact_id IS NOT NULL"
-	case "":
+	case "message", "artifact", "":
 	default:
 		return nil, fmt.Errorf("%w: unknown search scope %q", ErrBadRequest, f.Scope)
 	}
-	if f.Project != "" {
-		where += ` AND (instr(lower(se.cwd),lower(?))>0 OR EXISTS (
+
+	args := []any{ftsQuery(q)}
+	var joins, selectExpr, where string
+	switch f.Scope {
+	case "message":
+		joins = `
+		JOIN sessions se ON se.id = d.session_id
+		JOIN agents sa ON sa.id = se.agent_id`
+		selectExpr = `d.doc_type, sa.slug, se.external_id, d.seq, '', d.title`
+		where = ` AND d.session_id IS NOT NULL`
+		if f.Project != "" {
+			where += ` AND instr(lower(se.cwd),lower(?))>0`
+			args = append(args, f.Project)
+		}
+		if f.Agent != "" {
+			where += ` AND sa.slug = ?`
+			args = append(args, f.Agent)
+		}
+	case "artifact":
+		joins = `
+		JOIN artifacts ar ON ar.id = d.artifact_id
+		JOIN agents aa ON aa.id = ar.agent_id`
+		selectExpr = `d.doc_type, aa.slug, '', d.seq, ar.name, d.title`
+		where = ` AND d.artifact_id IS NOT NULL`
+		if f.Project != "" {
+			where += ` AND EXISTS (
 			SELECT 1 FROM artifact_sessions x JOIN sessions src ON src.id=x.session_id
-			WHERE x.artifact_id=d.artifact_id AND instr(lower(src.cwd),lower(?))>0))`
-		args = append(args, f.Project, f.Project)
-	}
-	if f.Agent != "" {
-		where += ` AND COALESCE(sa.slug, aa.slug) = ?`
-		args = append(args, f.Agent)
-	}
-	from := `
-		FROM search_fts
-		JOIN search_docs d ON d.id = search_fts.rowid
+			WHERE x.artifact_id=d.artifact_id AND instr(lower(src.cwd),lower(?))>0)`
+			args = append(args, f.Project)
+		}
+		if f.Agent != "" {
+			where += ` AND aa.slug = ?`
+			args = append(args, f.Agent)
+		}
+	default:
+		joins = `
 		LEFT JOIN sessions se ON se.id = d.session_id
 		LEFT JOIN agents sa ON sa.id = se.agent_id
 		LEFT JOIN artifacts ar ON ar.id = d.artifact_id
-		LEFT JOIN agents aa ON aa.id = ar.agent_id
+		LEFT JOIN agents aa ON aa.id = ar.agent_id`
+		selectExpr = `d.doc_type, COALESCE(sa.slug, aa.slug, ''), COALESCE(se.external_id, ''), d.seq, COALESCE(ar.name, ''), d.title`
+		if f.Project != "" {
+			where += ` AND (instr(lower(se.cwd),lower(?))>0 OR EXISTS (
+			SELECT 1 FROM artifact_sessions x JOIN sessions src ON src.id=x.session_id
+			WHERE x.artifact_id=d.artifact_id AND instr(lower(src.cwd),lower(?))>0))`
+			args = append(args, f.Project, f.Project)
+		}
+		if f.Agent != "" {
+			where += ` AND COALESCE(sa.slug, aa.slug) = ?`
+			args = append(args, f.Agent)
+		}
+	}
+
+	from := `
+		FROM search_fts
+		JOIN search_docs d ON d.id = search_fts.rowid` + joins + `
  WHERE search_fts MATCH ?` + where
 	if count != nil {
 		if err := s.store.ReadDB().QueryRowContext(ctx, "SELECT COUNT(*) "+from, args...).Scan(count); err != nil {
@@ -127,9 +232,7 @@ func (s *Service) search(ctx context.Context, q string, f SearchFilter, count *i
 	}
 	args = append(args, f.Limit)
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
-		SELECT d.doc_type, COALESCE(sa.slug, aa.slug, ''),
-		       COALESCE(se.external_id, ''), d.seq,
-		       COALESCE(ar.name, ''), d.title,
+		SELECT `+selectExpr+`,
 		       snippet(search_fts, 0, char(2), char(3), '…', 12)
 `+from+` ORDER BY rank LIMIT ?`, args...)
 	if err != nil {
@@ -156,26 +259,67 @@ func (s *Service) search(ctx context.Context, q string, f SearchFilter, count *i
 // (including punctuation) and return only a window around the first hit.
 func (s *Service) searchToolText(ctx context.Context, q string, f SearchFilter, count *int) ([]SearchHit, error) {
 	column := "tc.file_path"
+	scopePred := "tc.file_path <> ''"
 	if f.Scope == "command" {
 		column = "tc.command"
+		scopePred = "tc.kind = 'shell' AND tc.command <> ''"
 	}
 	total := "0"
 	if count != nil {
 		total = "COUNT(*) OVER()"
 	}
-	rows, err := s.store.ReadDB().QueryContext(ctx, `
+
+	var querySQL string
+	args := []any{q}
+	if f.Agent == "" && f.Project == "" {
+		// Defer joining sessions and agents until after LIMIT so scans over
+		// idx_tool_calls_shell_cmd / idx_tool_calls_file only look up session
+		// metadata for the top hits.
+		args = append(args, f.Limit)
+		querySQL = `
 		WITH hits AS (
-		SELECT a.slug,se.external_id,se.title,tc.message_seq,tc.seq,`+total+` AS total,`+column+` AS body,
-			instr(lower(`+column+`),lower(?1)) AS pos
-		FROM tool_calls tc JOIN sessions se ON tc.session_id=se.id JOIN agents a ON a.id=se.agent_id
-		WHERE (?2='' OR a.slug=?2) AND (?3='' OR instr(lower(se.cwd),lower(?3))>0)
-		  AND instr(lower(`+column+`),lower(?1))>0
-		ORDER BY tc.started_at DESC,tc.id DESC LIMIT ?4
+		SELECT tc.id, tc.started_at, tc.session_id, tc.message_seq, tc.seq, ` + total + ` AS total, ` + column + ` AS body,
+			instr(lower(` + column + `), lower(?1)) AS pos
+		FROM tool_calls tc
+		WHERE ` + scopePred + ` AND instr(lower(` + column + `), lower(?1)) > 0
+		ORDER BY tc.started_at DESC, tc.id DESC LIMIT ?2
 		)
-		SELECT slug,external_id,title,message_seq,seq,total,
-			substr(body,max(1,pos-60),min(60,pos-1)) || char(2) ||
-			substr(body,pos,length(?1)) || char(3) || substr(body,pos+length(?1),90)
-		FROM hits`, q, f.Agent, f.Project, f.Limit)
+		SELECT a.slug, se.external_id, se.title, h.message_seq, h.seq, h.total,
+			substr(h.body, max(1, h.pos-60), min(60, h.pos-1)) || char(2) ||
+			substr(h.body, h.pos, length(?1)) || char(3) || substr(h.body, h.pos+length(?1), 90)
+		FROM hits h
+		JOIN sessions se ON se.id = h.session_id
+		JOIN agents a ON a.id = se.agent_id
+		ORDER BY h.started_at DESC, h.id DESC`
+	} else {
+		where := scopePred + ` AND instr(lower(` + column + `), lower(?1)) > 0`
+		if f.Agent != "" {
+			args = append(args, f.Agent)
+			where += fmt.Sprintf(" AND a.slug = ?%d", len(args))
+		}
+		if f.Project != "" {
+			args = append(args, f.Project)
+			where += fmt.Sprintf(" AND instr(lower(se.cwd), lower(?%d)) > 0", len(args))
+		}
+		args = append(args, f.Limit)
+		limitParam := len(args)
+		querySQL = fmt.Sprintf(`
+		WITH hits AS (
+		SELECT a.slug, se.external_id, se.title, tc.message_seq, tc.seq, %s AS total, %s AS body,
+			instr(lower(%s), lower(?1)) AS pos
+		FROM tool_calls tc
+		JOIN sessions se ON tc.session_id = se.id
+		JOIN agents a ON a.id = se.agent_id
+		WHERE %s
+		ORDER BY tc.started_at DESC, tc.id DESC LIMIT ?%d
+		)
+		SELECT slug, external_id, title, message_seq, seq, total,
+			substr(body, max(1, pos-60), min(60, pos-1)) || char(2) ||
+			substr(body, pos, length(?1)) || char(3) || substr(body, pos+length(?1), 90)
+		FROM hits`, total, column, column, where, limitParam)
+	}
+
+	rows, err := s.store.ReadDB().QueryContext(ctx, querySQL, args...)
 	if err != nil {
 		return nil, err
 	}

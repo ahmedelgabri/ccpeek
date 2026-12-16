@@ -208,3 +208,81 @@ func TestToolDetailDiffAcrossAgents(t *testing.T) {
 			d.Old, d.New)
 	}
 }
+
+func TestGroupedCommandsTieBreakingAndFilters(t *testing.T) {
+	ctx := context.Background()
+	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "v2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	table, err := pricing.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := store.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	s1, err := w.UpsertSession(canon.Session{
+		Agent: "claude-code", ExternalID: "s1", Title: "First", CWD: "/repo/alpha",
+		CreatedAt: sameTime, ModifiedAt: sameTime,
+	}, "h-s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := w.UpsertSession(canon.Session{
+		Agent: "pi", ExternalID: "s2", Title: "Second", CWD: "/repo/beta",
+		CreatedAt: sameTime, ModifiedAt: sameTime,
+	}, "h-s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two runs of "go test ./..." at the exact same timestamp: higher id (s2) must win.
+	for _, tc := range []struct {
+		sess   int64
+		seq    int
+		cmd    string
+		status string
+		at     time.Time
+	}{
+		{s1, 0, "go test ./...", "error", sameTime},
+		{s2, 0, "go test ./...", "ok", sameTime},
+		{s1, 1, "git status", "ok", time.Time{}}, // NULL/zero started_at
+	} {
+		if err := w.InsertToolCall(tc.sess, canon.ToolCall{
+			Seq: tc.seq, Name: "Bash", Kind: canon.ToolShell,
+			Command: tc.cmd, ResultStatus: tc.status, StartedAt: tc.at,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(store, table)
+	got, err := svc.Commands(ctx, CommandsFilter{Grouped: true})
+	if err != nil {
+		t.Fatalf("Commands(Grouped): %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("grouped len = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].Command != "go test ./..." || got[0].Runs != 2 || got[0].Agent != "pi" || got[0].Status != "ok" {
+		t.Fatalf("tie-break failed for grouped command: %+v", got[0])
+	}
+	if got[1].Command != "git status" || got[1].Runs != 1 {
+		t.Fatalf("second grouped command = %+v", got[1])
+	}
+
+	filtered, err := svc.Commands(ctx, CommandsFilter{Grouped: true, Agent: "claude-code", Project: "alpha"})
+	if err != nil {
+		t.Fatalf("Commands(Grouped, filtered): %v", err)
+	}
+	if len(filtered) != 2 || filtered[0].Agent != "claude-code" || filtered[0].Runs != 1 {
+		t.Fatalf("filtered grouped commands = %+v", filtered)
+	}
+}
