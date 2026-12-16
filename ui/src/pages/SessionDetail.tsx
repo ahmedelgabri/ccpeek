@@ -419,9 +419,10 @@ function SessionContent() {
           // link was FOR was gone from the URL.
           onChange={(t) =>
             void navigate({
-              search: (prev: { tab?: string; seq?: number }) => ({
+              search: (prev: { tab?: string; seq?: number; call?: number }) => ({
                 ...prev,
                 tab: t === "transcript" ? undefined : t,
+                call: undefined,
               }),
               replace: true,
             })

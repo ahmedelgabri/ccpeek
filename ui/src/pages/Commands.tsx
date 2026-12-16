@@ -71,21 +71,6 @@ export function CommandsPage() {
       }),
     PAGE,
   );
-  // Windowed: each row carries a highlighted <pre>, so a browser scrolled
-  // through five pages was 500 syntax-highlighted blocks in the DOM at
-  // once. Only the on-screen slice is mounted, and highlighting re-runs
-  // for each new slice rather than once over everything.
-  const { listRef, virtualizer, virtualItems } = useRowWindow<
-    CommandRow,
-    HTMLUListElement
-  >(rows, (c, i) => `${c.sessionId}-${c.at}-${i}`, 76);
-  // Keyed on the window's edges: virtualItems is a new array every render,
-  // so depending on its identity ran the pass on all of them.
-  useHighlight(listRef, [
-    rows,
-    virtualItems[0]?.key,
-    virtualItems[virtualItems.length - 1]?.key,
-  ]);
 
   // No limit: the export endpoint pages to completion server-side, and a
   // shell history file that stops at a thousand commands is not the user's
@@ -165,57 +150,7 @@ export function CommandsPage() {
           filters={{ agent, since, until, query: q }}
         />
       )}
-      <ul
-        hidden={grouped}
-        ref={listRef}
-        className="relative overflow-hidden rounded-md border border-edge"
-        style={{ height: virtualizer.getTotalSize() }}
-      >
-        {virtualItems.map((vi) => {
-          const c = rows[vi.index];
-          return (
-            <li
-              key={vi.key}
-              data-index={vi.index}
-              ref={virtualizer.measureElement}
-              className="group absolute top-0 left-0 w-full border-b border-edge bg-surface-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
-              style={{
-                transform: `translateY(${vi.start - virtualizer.options.scrollMargin}px)`,
-              }}
-            >
-              <div className="mb-1 flex min-w-0 items-center gap-2 font-mono text-meta text-ink-faint">
-                <AgentIcon agent={c.agent} />
-                {c.cwd && (
-                  <span className="min-w-0 truncate">{shortPath(c.cwd)}</span>
-                )}
-                <Link
-                  to="/sessions/$agent/$sessionId"
-                  params={{ agent: c.agent, sessionId: c.sessionId }}
-                  search={{ tab: "commands" }}
-                  className="shrink-0 hover:text-accent"
-                >
-                  session {c.sessionId.slice(0, 8)}
-                </Link>
-                <span
-                  title={fullWhen(c.at ?? "")}
-                  className="ml-auto shrink-0 tabular-nums"
-                >
-                  {fmtWhen(c.at ?? "")}
-                </span>
-                <span className={c.status === "error" ? "text-warn" : ""}>
-                  {c.status || "—"}
-                </span>
-                <CopyButton text={c.command} />
-              </div>
-              <pre className="overflow-x-auto text-xs leading-relaxed">
-                <code className="language-bash block break-words whitespace-pre-wrap">
-                  {c.command}
-                </code>
-              </pre>
-            </li>
-          );
-        })}
-      </ul>
+      {!grouped && rows.length > 0 && <CommandList rows={rows} />}
 
       <LoadMore
         hasNextPage={hasNextPage}
@@ -223,6 +158,79 @@ export function CommandsPage() {
         onLoadMore={fetchNextPage}
       />
     </div>
+  );
+}
+
+// Mounted only in ungrouped mode so the virtualizer and syntax highlighter
+// never measure hidden 0px elements or highlight blocks while grouped view is active.
+function CommandList({ rows }: { rows: CommandRow[] }) {
+  // Windowed: each row carries a highlighted <pre>, so a browser scrolled
+  // through five pages was 500 syntax-highlighted blocks in the DOM at
+  // once. Only the on-screen slice is mounted, and highlighting re-runs
+  // for each new slice rather than once over everything.
+  const { listRef, virtualizer, virtualItems } = useRowWindow<
+    CommandRow,
+    HTMLUListElement
+  >(rows, (c, i) => `${c.sessionId}-${c.at}-${i}`, 76);
+  // Keyed on the window's edges: virtualItems is a new array every render,
+  // so depending on its identity ran the pass on all of them.
+  useHighlight(listRef, [
+    rows,
+    virtualItems[0]?.key,
+    virtualItems[virtualItems.length - 1]?.key,
+  ]);
+
+  return (
+    <ul
+      ref={listRef}
+      className="relative overflow-hidden rounded-md border border-edge"
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualItems.map((vi) => {
+        const c = rows[vi.index];
+        return (
+          <li
+            key={vi.key}
+            data-index={vi.index}
+            ref={virtualizer.measureElement}
+            className="group absolute top-0 left-0 w-full border-b border-edge bg-surface-1 px-3 py-2 transition-colors hover:bg-surface-2/40"
+            style={{
+              transform: `translateY(${vi.start - virtualizer.options.scrollMargin}px)`,
+            }}
+          >
+            <div className="mb-1 flex min-w-0 items-center gap-2 font-mono text-meta text-ink-faint">
+              <AgentIcon agent={c.agent} />
+              {c.cwd && (
+                <span className="min-w-0 truncate">{shortPath(c.cwd)}</span>
+              )}
+              <Link
+                to="/sessions/$agent/$sessionId"
+                params={{ agent: c.agent, sessionId: c.sessionId }}
+                search={{ tab: "commands" }}
+                className="shrink-0 hover:text-accent"
+              >
+                session {c.sessionId.slice(0, 8)}
+              </Link>
+              <span
+                title={fullWhen(c.at ?? "")}
+                className="ml-auto shrink-0 tabular-nums"
+              >
+                {fmtWhen(c.at ?? "")}
+              </span>
+              <span className={c.status === "error" ? "text-warn" : ""}>
+                {c.status || "—"}
+              </span>
+              <CopyButton text={c.command} />
+            </div>
+            <pre className="overflow-x-auto text-xs leading-relaxed">
+              <code className="language-bash block break-words whitespace-pre-wrap">
+                {c.command}
+              </code>
+            </pre>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

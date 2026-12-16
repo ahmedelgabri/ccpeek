@@ -169,6 +169,7 @@ export function useTranscriptWindow(
       const data = queryClient.getQueryData<TranscriptPages>(transcriptKey);
       if (!data || data.pages.length === 0) return;
       const loaded = data.pages.flatMap((p) => p ?? []);
+      const first = loaded.length ? loaded[0].seq : undefined;
       const last = loaded.length ? loaded[loaded.length - 1].seq : -1;
       const lastPage = data.pages[data.pages.length - 1] ?? [];
       const lastParam = data.pageParams[data.pageParams.length - 1];
@@ -176,7 +177,17 @@ export function useTranscriptWindow(
       // Past the end of a window that has not reached the end yet: the
       // reader will load it fresh when they page forward.
       if (!atEnd && from > last) return;
-      const start = atEnd ? Math.min(from, last + 1) : from;
+      let start = atEnd ? Math.min(from, last + 1) : from;
+      // Rewind to the preceding loaded group's leader so server-side
+      // groupTimeline keeps newly appended activity in the same turn group
+      // and updates its summary (at most 24 messages back).
+      for (let i = loaded.length - 1; i >= 0; i--) {
+        if (loaded[i].seq < start) {
+          const group = loaded[i].timeline?.group;
+          if (group !== undefined && group < start) start = group;
+          break;
+        }
+      }
       const fresh =
         (await api.transcript(agent, sessionId, {
           fromSeq: String(start),
@@ -185,6 +196,71 @@ export function useTranscriptWindow(
           thinking: "true",
         })) ?? [];
       if (cancelled) return;
+
+      // Incrementally fetch only the suffix of tool chips instead of
+      // re-downloading the entire loaded window on every live message.
+      const keptBefore = loaded.filter((m) => m.seq < start);
+      const nextFirst = keptBefore.length ? keptBefore[0].seq : fresh[0]?.seq;
+      const nextLast = fresh.length
+        ? fresh[fresh.length - 1].seq
+        : keptBefore.length
+          ? keptBefore[keptBefore.length - 1].seq
+          : undefined;
+      if (
+        first !== undefined &&
+        nextFirst === first &&
+        nextLast !== undefined &&
+        nextLast >= first
+      ) {
+        const prevChipsKey = [
+          ...sessionKey(agent, sessionId),
+          "toolchips",
+          first,
+          last,
+        ];
+        const prevChips =
+          queryClient.getQueryData<ToolCallRow[] | null>(prevChipsKey);
+        if (prevChips) {
+          let chipFrom = Math.max(first, Math.min(start, last + 1));
+          for (const c of prevChips) {
+            if (!c.status && c.messageSeq < chipFrom) {
+              chipFrom = Math.max(first, c.messageSeq);
+            }
+          }
+          const suffixChips =
+            (await api.sessionTools(agent, sessionId, {
+              compact: true,
+              fromSeq: chipFrom,
+              toSeq: nextLast,
+            })) ?? [];
+          if (cancelled) return;
+          const seen = new Set<number>();
+          const merged: ToolCallRow[] = [];
+          for (const c of prevChips) {
+            if (c.messageSeq < chipFrom && !seen.has(c.seq)) {
+              seen.add(c.seq);
+              merged.push(c);
+            }
+          }
+          for (const c of suffixChips) {
+            if (!seen.has(c.seq)) {
+              seen.add(c.seq);
+              merged.push(c);
+            }
+          }
+          const nextChipsKey = [
+            ...sessionKey(agent, sessionId),
+            "toolchips",
+            nextFirst,
+            nextLast,
+          ];
+          queryClient.setQueryData<ToolCallRow[]>(nextChipsKey, merged);
+          if (nextLast !== last) {
+            queryClient.removeQueries({ queryKey: prevChipsKey, exact: true });
+          }
+        }
+      }
+
       queryClient.setQueryData<TranscriptPages>(transcriptKey, (old) => {
         if (!old) return old;
         const pages: (TranscriptMessage[] | null)[] = [];
