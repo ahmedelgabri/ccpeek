@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ahmedelgabri/ccpeek/internal/adapters/claude"
@@ -363,5 +364,15 @@ func TestTranscriptThinkingAndImages(t *testing.T) {
 	}
 	if rec := fetch("1"); rec.Code != http.StatusNotFound {
 		t.Errorf("svg served with %d, want 404", rec.Code)
+	}
+
+	// Mixed assistant reply (thinking + text): timeline.parts text items must carry rendered HTML.
+	msgs := transcript(base + "?thinking=true&timeline=true")
+	if len(msgs) < 2 || msgs[1].Timeline == nil || len(msgs[1].Timeline.Parts) != 2 {
+		t.Fatalf("expected 2 timeline parts on mixed reply: %+v", msgs)
+	}
+	textPart := msgs[1].Timeline.Parts[1]
+	if textPart.Type != "text" || !strings.Contains(textPart.HTML, "<p>A pixel.</p>") {
+		t.Errorf("timeline text part missing rendered HTML: %+v", textPart)
 	}
 }

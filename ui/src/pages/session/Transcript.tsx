@@ -240,14 +240,26 @@ export function Transcript({
     // Wait for the range's tool chips: they arrive after the messages and
     // grow every row they land in, so an anchor taken before them was
     // pushed off screen by thousands of pixels of chips above it.
-    if (focusSeq === undefined || focusDone || !chipsSettled) return;
+    if (
+      focusSeq === undefined ||
+      focusDone ||
+      loading ||
+      (msgs.length > 0 && !chipsSettled)
+    )
+      return;
     const group = msgs.find((m) => m.seq === focusSeq)?.timeline?.group;
     if (folding && group !== undefined && !expanded.has(group)) {
       setExpanded(new Set(expanded).add(group));
       return;
     }
     const idx = visible.findIndex((m) => m.seq === focusSeq);
-    if (idx < 0) return;
+    if (idx < 0) {
+      // Target seq is absent from the settled window (out-of-range link or
+      // hidden by the active lens/filter); release the gate so older pages
+      // can still auto-load.
+      setFocusDone(true);
+      return;
+    }
     quietSpy();
     const target = document.getElementById(`seq-${focusSeq}`);
     const row =
@@ -281,6 +293,7 @@ export function Transcript({
   }, [
     focusSeq,
     focusDone,
+    loading,
     msgs,
     selectedCall,
     expanded,
@@ -855,8 +868,17 @@ export function Transcript({
                           callList([msgTools[position++]])
                         ) : p.type === "thinking" ? (
                           thinking(p.text ?? "")
+                        ) : p.html ? (
+                          <div
+                            className="prose-msg measure timeline-speech"
+                            data-prompt={isUser}
+                            dangerouslySetInnerHTML={{ __html: p.html }}
+                          />
                         ) : (
-                          <div className="measure text-[17px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
+                          <div
+                            className="measure timeline-speech whitespace-pre-wrap"
+                            data-prompt={isUser}
+                          >
                             {p.text}
                           </div>
                         )}

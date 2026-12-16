@@ -165,7 +165,7 @@ export interface TimelineEntry {
   context?: string;
   effort?: string;
   resultOf?: number;
-  parts?: { type: string; text?: string }[];
+  parts?: { type: string; text?: string; html?: string }[];
   events?: {
     kind: string;
     label?: string;

@@ -461,14 +461,26 @@ func renderTranscriptMarkdown(msgs []query.TranscriptMessage) {
 		if t != nil && t.Type != "prompt" && t.Type != "reply" {
 			continue
 		}
-		if msgs[i].Kind == "message" && msgs[i].Text != "" {
+		if msgs[i].Kind == "message" && (msgs[i].Text != "" || (t != nil && len(t.Parts) > 0)) {
 			indices = append(indices, i)
+		}
+	}
+	render := func(i int) {
+		if msgs[i].Text != "" {
+			msgs[i].HTML = renderMarkdown(msgs[i].Text)
+		}
+		if t := msgs[i].Timeline; t != nil {
+			for j := range t.Parts {
+				if t.Parts[j].Type == "text" && t.Parts[j].Text != "" {
+					t.Parts[j].HTML = renderMarkdown(t.Parts[j].Text)
+				}
+			}
 		}
 	}
 	workers := min(runtime.GOMAXPROCS(0), 4)
 	if workers <= 1 || len(indices) < 16 {
 		for _, i := range indices {
-			msgs[i].HTML = renderMarkdown(msgs[i].Text)
+			render(i)
 		}
 		return
 	}
@@ -483,7 +495,7 @@ func renderTranscriptMarkdown(msgs []query.TranscriptMessage) {
 		go func() {
 			defer wg.Done()
 			for i := range ch {
-				msgs[i].HTML = renderMarkdown(msgs[i].Text)
+				render(i)
 			}
 		}()
 	}
