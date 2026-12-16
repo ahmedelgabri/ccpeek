@@ -117,7 +117,8 @@ func (m Model) branchLines(width int) []string {
 	if m.tabScroll < len(tree.rows) {
 		s := tree.rows[m.tabScroll].session
 		h := m.sessionBodyHeight()
-		count := min(len(tree.rows), max(1, h-5))
+		// Budget: 2 header lines (heading + parent) + 1 summary line + 5 preview lines = 8.
+		count := min(len(tree.rows), max(1, h-8))
 		start := max(0, min(m.tabScroll-count/2, len(tree.rows)-count))
 		lines = append(lines[:2], lines[2+start:2+start+count]...)
 		lines = append(lines, ui.Fit(ui.OneLine(s.SubagentType)+"  "+ui.When(s.CreatedAt)+"  "+ui.Plural(s.ToolCalls, "call")+" · "+ui.Tokens(tokens(s.Tokens))+" tokens · "+ui.Cost(s.CostUSD, s.UnpricedTokens > 0), width))

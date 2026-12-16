@@ -71,13 +71,13 @@ func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 		m.branches = nil
 		m.folded = map[string]bool{}
 	}
-	m.tail, m.anchor, m.steps = ref, anchor, nil
+	m.tail, m.anchor, m.anchorPending, m.steps = ref, anchor, anchor != nil, nil
 	m.readingLens, m.expandedActivity = 0, map[int]bool{}
 	if anchor != nil {
 		m.expandedActivity[*anchor] = true
 	}
 	m.transcript, m.scroll, m.follow = nil, 0, true
-	m.detail, m.tools, m.events, m.context = nil, nil, nil, nil
+	m.detail, m.tools, m.toolsLoaded, m.events, m.context = nil, nil, false, nil, nil
 	m.tailVer++
 	m.sessTab, m.tabScroll = "transcript", 0
 	m.traceDetail = nil
@@ -92,9 +92,14 @@ func (m Model) openAt(ref sessionRef, anchor *int) (Model, tea.Cmd) {
 // transcript suffix (-1: all of it).
 func (m Model) reloadSession(from int) tea.Cmd {
 	ref := m.tail
-	cmds := []tea.Cmd{m.loadTail(ref, from), m.loadDetail(ref), m.loadTools(ref), m.loadEvents(ref), m.loadContext(ref)}
-	if m.sessTab == "replay" || m.sessTab == "trace" {
+	cmds := []tea.Cmd{m.loadTail(ref, from), m.loadDetail(ref), m.loadTools(ref)}
+	switch m.sessTab {
+	case "replay", "trace":
 		cmds = append(cmds, m.loadReplay())
+	case "events":
+		cmds = append(cmds, m.loadEvents(ref))
+	case "context":
+		cmds = append(cmds, m.loadContext(ref))
 	}
 	return tea.Batch(cmds...)
 }
@@ -176,6 +181,13 @@ func (m Model) tabCount(tab string) int {
 			return len(m.branchTree().rows)
 		}
 	case "events":
+		if d != nil && len(d.Events) > 0 {
+			n := 0
+			for _, c := range d.Events {
+				n += c
+			}
+			return n
+		}
 		return len(m.events)
 	}
 	return -1 // no count shown
@@ -391,6 +403,7 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 			m.sessTab, m.tabScroll = "subagents", parent.selection
 			return m, cmd
 		}
+		m.tail, m.anchor, m.anchorPending, m.pendingCall, m.replay = sessionRef{}, nil, false, nil, nil
 		m.view = m.returnView
 		switch m.view {
 		case viewSessions, viewOverview, viewUsage:
@@ -463,11 +476,15 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		return m, m.loadReplay()
 	case "h", "[", "l", "]":
 		m.sessTab, m.tabScroll = stepIn(m.visibleTabs(), m.sessTab, key == "l" || key == "]"), 0
-		if m.sessTab == "subagents" {
+		switch m.sessTab {
+		case "subagents":
 			return m.previewBranch()
-		}
-		if m.sessTab == "replay" || m.sessTab == "trace" {
+		case "replay", "trace":
 			return m, m.loadReplay()
+		case "events":
+			return m, m.loadEvents(m.tail)
+		case "context":
+			return m, m.loadContext(m.tail)
 		}
 		return m, nil
 	}
@@ -496,8 +513,11 @@ func (m Model) keySession(key string, mo motion) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.anchor != nil && (mo == toBottom || key == "f") {
-		m.anchor, m.follow, m.scroll = nil, true, 0
+		m.anchor, m.anchorPending, m.follow, m.scroll = nil, false, true, 0
 		return m, m.loadTail(m.tail, -1)
+	}
+	if mo != noMotion {
+		m.anchorPending = false
 	}
 	// The transcript counts scroll up from its end, so down is negative.
 	top := max(0, len(m.tailLines())-page)

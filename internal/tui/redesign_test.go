@@ -646,3 +646,93 @@ func TestSessionReplay(t *testing.T) {
 		t.Fatal("reply should open its transcript position")
 	}
 }
+
+func TestSessionEscClearsTailAndToolsRaceRealignsAnchor(t *testing.T) {
+	fx := newFixture(t)
+	m := start(t, fx.svc).m
+	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})
+	m = drive(t, m, cmd)
+
+	// Leaving a session via esc must clear m.tail so subsequent feed events do
+	// not reload the closed session in the background.
+	m = press(t, m, "esc")
+	if m.view == viewTail || m.tail.id != "" {
+		t.Fatalf("esc left view=%v tail=%+v", m.view, m.tail)
+	}
+
+	// Re-open anchored at seq 0, and deliver transcriptMsg BEFORE toolsMsg to
+	// exercise the async arrival race.
+	seq := 0
+	m, _ = m.openAt(sessionRef{"claude-code", tailSession}, &seq)
+	m.readingCall = 0
+	callSeq := 0
+	m.pendingCall = &callSeq
+
+	msgs, err := fx.svc.Transcript(m.ctx, "claude-code", tailSession, query.TranscriptOptions{FromSeq: 0, Thinking: true, Timeline: true, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := fx.svc.SessionTools(m.ctx, "claude-code", tailSession, query.ToolsFilter{Compact: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next, _ := m.Update(transcriptMsg{ref: m.tail, from: -1, anchor: m.anchor, msgs: msgs})
+	m = next.(Model)
+	if m.pendingCall == nil {
+		t.Fatal("pendingCall was dropped before toolsMsg arrived")
+	}
+	next, _ = m.Update(toolsMsg{ref: m.tail, rows: tools})
+	m = next.(Model)
+	if m.pendingCall != nil || !m.toolsLoaded {
+		t.Fatalf("toolsMsg did not resolve pendingCall (pending=%v, loaded=%v)", m.pendingCall, m.toolsLoaded)
+	}
+}
+
+func TestSubagentsPreviewFitsBodyHeight(t *testing.T) {
+	fx := newFixture(t)
+	m := start(t, fx.svc).m
+	m.width, m.height = 100, 24
+	m.view = viewTail
+	m.sessTab = "subagents"
+	children := make([]query.SessionSummary, 30)
+	for i := range children {
+		children[i] = query.SessionSummary{
+			Agent: "claude-code", ID: "sub-" + string(rune('a'+i%26)),
+			Title: "Branch", CreatedAt: "2026-07-01T10:00:00Z", ModifiedAt: "2026-07-01T10:01:00Z",
+		}
+	}
+	m.detail = &query.SessionDetail{
+		SessionSummary: query.SessionSummary{
+			Agent: "claude-code", ID: "parent", Title: "Parent",
+			CreatedAt: "2026-07-01T10:00:00Z", ModifiedAt: "2026-07-01T10:10:00Z",
+		},
+		Subagents: children,
+	}
+	lines := m.branchLines(m.bodyWidth())
+	if got, maxH := len(lines), m.sessionBodyHeight(); got > maxH {
+		t.Fatalf("branchLines returned %d lines, exceeds sessionBodyHeight %d (clips preview)", got, maxH)
+	}
+}
+
+func TestLoadTailRewindsToLastGroupLeader(t *testing.T) {
+	fx := newFixture(t)
+	m := start(t, fx.svc).m
+	m, cmd := m.openSession(sessionRef{"claude-code", tailSession})
+	m = drive(t, m, cmd)
+	if len(m.transcript) < 2 {
+		t.Fatalf("expected at least 2 messages in fixture transcript, got %d", len(m.transcript))
+	}
+	// Simulate a loaded transcript whose last message belongs to an earlier group leader.
+	last := m.transcript[len(m.transcript)-1]
+	leader := m.transcript[0].Seq
+	m.transcript[len(m.transcript)-1].Timeline = &query.TimelineEntry{Group: leader, Type: "result"}
+	msg := m.loadTail(m.tail, last.Seq+1)()
+	tm, ok := msg.(transcriptMsg)
+	if !ok {
+		t.Fatalf("expected transcriptMsg, got %T: %+v", msg, msg)
+	}
+	if tm.from != leader {
+		t.Fatalf("loadTail from = %d, want rewound group leader %d", tm.from, leader)
+	}
+}

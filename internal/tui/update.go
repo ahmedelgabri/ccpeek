@@ -109,15 +109,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.anchor != nil {
 			m.transcript, m.follow = msg.msgs, false
 			m.tailVer++
-			m.scroll = max(0, len(m.tailLines())-m.sessionBodyHeight())
-			if m.pendingCall != nil {
-				for line, calls := range m.cache.toolLines {
-					if slices.Contains(calls, m.readingCall) {
-						m.scroll = max(0, m.scroll-line+1)
-						break
-					}
-				}
-				m.pendingCall = nil
+			m.alignAnchorScroll()
+			if m.toolsLoaded {
+				m.anchorPending = false
 			}
 			return m, nil
 		}
@@ -145,8 +139,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toolsMsg:
 		if msg.ref == m.tail {
 			m.tools = msg.rows
+			m.toolsLoaded = true
 			m.traceDetail = nil
 			m.tailVer++
+			if m.anchor != nil && m.anchorPending && len(m.transcript) > 0 {
+				m.alignAnchorScroll()
+				m.anchorPending = false
+			}
 			if m.pendingCall != nil && m.sessTab == "trace" {
 				seq := *m.pendingCall
 				m.pendingCall = nil
@@ -454,6 +453,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // if a broad refresh arrived while they were off-screen.
 func (m Model) enterPage(v view) (Model, tea.Cmd) {
 	m.view, m.pageScroll, m.err = v, 0, nil
+	if v != viewTail {
+		m.tail, m.anchor, m.anchorPending, m.pendingCall, m.replay = sessionRef{}, nil, false, nil, nil
+	}
 	m.input = textInput{}
 	m.projectFocus = false
 	m.showPreview, m.followNewest, m.latest = false, false, nil
@@ -505,15 +507,32 @@ func (m Model) pageLoad() tea.Cmd {
 	return nil
 }
 
+func (m *Model) alignAnchorScroll() {
+	m.scroll = max(0, len(m.tailLines())-m.sessionBodyHeight())
+	if m.pendingCall != nil && m.sessTab == "transcript" {
+		if !m.toolsLoaded {
+			return
+		}
+		for line, calls := range m.cache.toolLines {
+			if slices.Contains(calls, m.readingCall) {
+				m.scroll = max(0, m.scroll-line+1)
+				break
+			}
+		}
+		m.pendingCall = nil
+	}
+}
+
 // applyFeed turns one feed batch into the reloads it calls for. The list
 // and cost reloads are cheap queries; the tail fetches only the changed
 // suffix of the session on screen.
 func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 	m.lastFeed = time.Now()
+	watching := m.view == viewTail && m.tail.id != ""
 	if f.Reset {
 		m.broad = true
 		var cmd tea.Cmd
-		if m.tail.id != "" {
+		if watching {
 			cmd = m.reloadSession(-1)
 		}
 		return m, tea.Batch(cmd, m.scheduleBroad())
@@ -525,7 +544,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 		switch c.Kind {
 		case db.ChangeSessionTail, db.ChangeSessionUpdate, db.ChangeSessionRemove:
 			ref := sessionRef{c.Agent, c.Session}
-			if ref != m.tail {
+			if !watching || ref != m.tail {
 				continue
 			}
 			switch {
@@ -538,7 +557,7 @@ func (m Model) applyFeed(f query.Feed) (tea.Model, tea.Cmd) {
 			}
 		case db.ChangePricing:
 			// New prices change every cost, the open session's included.
-			if m.tail.id != "" {
+			if watching {
 				tailFrom = -1
 			}
 		}

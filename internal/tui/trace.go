@@ -75,7 +75,7 @@ func (m Model) jumpToCall(index int) (Model, tea.Cmd) {
 }
 
 func (m Model) jumpTo(seq int) (Model, tea.Cmd) {
-	m.anchor, m.sessTab, m.tabScroll = &seq, "transcript", 0
+	m.anchor, m.anchorPending, m.sessTab, m.tabScroll = &seq, true, "transcript", 0
 	m.readingLens, m.expandedActivity = 0, map[int]bool{seq: true}
 	return m, m.loadTail(m.tail, -1)
 }

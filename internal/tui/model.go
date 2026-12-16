@@ -99,9 +99,11 @@ type Model struct {
 	scroll           int // transcript lines up from its end
 	detail           *query.SessionDetail
 	tools            []query.ToolCallRow
+	toolsLoaded      bool
 	traceDetail      *query.ToolCallDetail
 	steps            []query.ToolCallRow
 	anchor           *int
+	anchorPending    bool
 	replay           *replayTick
 	replaySpeed      int
 	changesOnly      bool
@@ -238,18 +240,30 @@ func Follow(ctx context.Context, svc *query.Service, send func(tea.Msg)) error {
 }
 
 // loadTail fetches the selected session's transcript: the newest
-// tailLimit messages when from < 0, otherwise everything from seq from.
+// tailLimit messages when from < 0, otherwise everything from seq from
+// (rewound to the preceding loaded group's leader so timeline grouping stays
+// continuous across live appends).
 func (m Model) loadTail(ref sessionRef, from int) tea.Cmd {
+	if m.anchor == nil && from >= 0 && len(m.transcript) > 0 {
+		for i := len(m.transcript) - 1; i >= 0; i-- {
+			if m.transcript[i].Seq < from {
+				if t := m.transcript[i].Timeline; t != nil && t.Group < from {
+					from = t.Group
+				}
+				break
+			}
+		}
+	}
 	return func() tea.Msg {
 		start := from
 		if m.anchor != nil {
 			start, from = *m.anchor, -1
 		} else if start < 0 {
-			detail, err := m.svc.Session(m.ctx, ref.agent, ref.id)
+			count, err := m.svc.SessionMessageCount(m.ctx, ref.agent, ref.id)
 			if err != nil {
 				return errMsg{err}
 			}
-			start = max(0, detail.Messages-tailLimit)
+			start = max(0, count-tailLimit)
 		}
 		msgs, err := m.svc.Transcript(m.ctx, ref.agent, ref.id, query.TranscriptOptions{FromSeq: start, Thinking: true, Timeline: true, Limit: query.TranscriptLimit.Max})
 		if err != nil {
