@@ -64,4 +64,16 @@ func TestBuiltUIServesIndexWithFallback(t *testing.T) {
 	if rec.Code != 200 || rec.Body.String() != "js" {
 		t.Errorf("asset = %d %q", rec.Code, rec.Body.String())
 	}
+
+	// Overall overview preloads its three API reads, while ?week=... (Hourly) skips them.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if links := rec.Header().Values("Link"); len(links) != 3 {
+		t.Errorf("GET / Link headers = %v, want 3 preloads", links)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/?week=latest", nil))
+	if links := rec.Header().Values("Link"); len(links) != 0 {
+		t.Errorf("GET /?week=latest Link headers = %v, want none", links)
+	}
 }

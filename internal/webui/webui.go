@@ -68,10 +68,13 @@ func handlerFrom(sub fs.FS, prefix string) http.Handler {
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		// Start Overview's independent reads while the browser downloads the
 		// app. The URLs must match OverviewPage's fetches, including query order.
+		// Skip when ?week= is set because Overview switches to the Hourly view.
 		if path == "" {
-			w.Header().Add("Link", "</api/v1/stats>; rel=preload; as=fetch; crossorigin")
-			w.Header().Add("Link", "</api/v1/sessions?limit=18&activity=true>; rel=preload; as=fetch; crossorigin")
-			w.Header().Add("Link", "</api/v1/usage?group=project&limit=9>; rel=preload; as=fetch; crossorigin")
+			if r.URL.Query().Get("week") == "" {
+				w.Header().Add("Link", "</api/v1/stats>; rel=preload; as=fetch; crossorigin")
+				w.Header().Add("Link", "</api/v1/sessions?limit=18&activity=true>; rel=preload; as=fetch; crossorigin")
+				w.Header().Add("Link", "</api/v1/usage?group=project&limit=9>; rel=preload; as=fetch; crossorigin")
+			}
 		} else {
 			if info, err := fs.Stat(sub, path); err == nil && !info.IsDir() {
 				fileServer.ServeHTTP(w, r)

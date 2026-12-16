@@ -49,10 +49,12 @@ export function OverviewPage() {
   });
   const stats = useQuery({
     queryKey: ["stats"],
+    enabled: !week,
     queryFn: api.stats,
   });
   const recent = useQuery({
     queryKey: ["sessions", "recent"],
+    enabled: !week,
     queryFn: () => api.sessions({ limit: "18", activity: "true" }),
   });
   // Workspaces ranked by spend, not by session count: "where does the
@@ -65,6 +67,7 @@ export function OverviewPage() {
   // the blank "no workspace" bucket the panel filters out.
   const byProject = useQuery({
     queryKey: ["usage", "project"],
+    enabled: !week,
     queryFn: () => api.usage({ group: "project", limit: "9" }),
   });
 
@@ -84,7 +87,7 @@ export function OverviewPage() {
   const st = stats.data;
   // Archive-wide counts can take longer than either list. Keep the
   // independent panels usable while the totals load or if they fail.
-  if (st?.sessions === 0 && !recent.data?.length) return <FirstRun />;
+  if (!week && st?.sessions === 0 && !recent.data?.length) return <FirstRun />;
 
   const rows = week ? hourly.data?.recent : history;
   const changeWeek = (value: string) => setFilter({ week: value });
