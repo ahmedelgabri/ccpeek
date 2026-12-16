@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,9 +14,10 @@ import (
 type attachment struct{ Mime, URI, URL, Data string }
 
 // Only archive embedded bytes. Never follow a workspace path or network URL.
-// For media: references keep the original URI and copy the verified blob into
-// the same archive message, so image reads need no access to the source.
-func (m messageDoc) attachImages(ctx context.Context, tx *sql.Tx, msg *canon.Message) error {
+// For media: references keep the original URI and return the verified blobs
+// so the caller can embed them in the same archive message in a single JSON
+// marshal pass, avoiding re-decoding msg.Content.
+func (m messageDoc) attachImages(ctx context.Context, tx *sql.Tx, msg *canon.Message) ([][]byte, error) {
 	var media [][]byte
 	add := func(f attachment, path string) error {
 		switch f.Mime {
@@ -56,14 +56,14 @@ func (m messageDoc) attachImages(ctx context.Context, tx *sql.Tx, msg *canon.Mes
 	}
 	for i, f := range m.Files {
 		if err := add(f, fmt.Sprintf("/files/%d", i)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for i, p := range m.Parts {
 		switch p.Type {
 		case "file":
 			if err := add(p.attachment, fmt.Sprintf("/parts/%d", i)); err != nil {
-				return err
+				return nil, err
 			}
 		case "tool":
 			st := p.State
@@ -72,27 +72,17 @@ func (m messageDoc) attachImages(ctx context.Context, tx *sql.Tx, msg *canon.Mes
 			}
 			for j, f := range st.Attachments {
 				if err := add(f, fmt.Sprintf("/parts/%d/state/attachments/%d", i, j)); err != nil {
-					return err
+					return nil, err
 				}
 			}
 			for j, c := range st.Content {
 				if c.Type == "file" {
 					if err := add(c.attachment, fmt.Sprintf("/parts/%d/state/content/%d", i, j)); err != nil {
-						return err
+						return nil, err
 					}
 				}
 			}
 		}
 	}
-	if len(media) == 0 {
-		return nil
-	}
-	var content map[string]json.RawMessage
-	if err := json.Unmarshal(msg.Content, &content); err != nil {
-		return err
-	}
-	content["ccpeekMedia"], _ = json.Marshal(media)
-	var err error
-	msg.Content, err = json.Marshal(content)
-	return err
+	return media, nil
 }

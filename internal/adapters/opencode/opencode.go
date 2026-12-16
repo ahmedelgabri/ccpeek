@@ -270,7 +270,7 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	var msgs []json.RawMessage
+	var msgs []parsedMessage
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -283,18 +283,14 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 		if err != nil {
 			return err
 		}
-		// Keep parts as raw JSON until emitSession decodes the merged message.
-		// Unknown fields survive without custom part marshal methods.
-		var md struct {
-			ID    string            `json:"id"`
-			Parts []json.RawMessage `json:"parts"`
-		}
+		var md messageDoc
 		if err := json.Unmarshal(raw, &md); err != nil {
 			return fmt.Errorf("invalid message JSON %s: %w", path, err)
 		}
 		if md.ID == "" {
 			md.ID = strings.TrimSuffix(name.Name(), ".json")
 		}
+		var rawParts []json.RawMessage
 		// The filename, not an unchecked JSON id, selects a directory to read.
 		msgFileID := strings.TrimSuffix(name.Name(), ".json")
 		if isSafeID(msgFileID) {
@@ -303,7 +299,8 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 			if err != nil && !os.IsNotExist(err) {
 				return err
 			}
-			var loadedParts []json.RawMessage
+			var loadedRaw []json.RawMessage
+			var loadedParts []part
 			for _, p := range parts {
 				if p.IsDir() || !strings.HasSuffix(p.Name(), ".json") {
 					continue
@@ -312,24 +309,36 @@ func (a *Adapter) Parse(ctx context.Context, src agent.SourceRef, sink agent.Rec
 				if err != nil {
 					return err
 				}
-				loadedParts = append(loadedParts, json.RawMessage(data))
+				var parsed part
+				if err := json.Unmarshal(data, &parsed); err != nil {
+					return err
+				}
+				loadedRaw = append(loadedRaw, json.RawMessage(data))
+				loadedParts = append(loadedParts, parsed)
 			}
-			if len(loadedParts) > 0 {
+			if len(loadedRaw) > 0 {
+				rawParts = loadedRaw
 				md.Parts = loadedParts
 			}
 		}
-		// Preserve unknown message fields; merge the native parts without losing
-		// raw provenance that a newer parser or the secret scanner may need.
-		raw, err = withParts(raw, md.ID, doc.ID, md.Parts)
-		if err != nil {
-			return err
-		}
-		msgs = append(msgs, raw)
+		msgs = append(msgs, parsedMessage{doc: md, raw: raw, rawParts: rawParts, replaceParts: len(rawParts) > 0})
 	}
-	return emitSession(ctx, src.Path, doc, msgs, nil, sink)
+	return emitParsedSession(ctx, src.Path, doc, msgs, nil, sink)
+}
+
+type parsedMessage struct {
+	doc          messageDoc
+	raw          json.RawMessage
+	rawParts     []json.RawMessage
+	replaceParts bool
+	preMerged    bool
 }
 
 func withParts(raw []byte, id, sessionID string, parts []json.RawMessage) ([]byte, error) {
+	return mergeMessageContent(raw, id, sessionID, parts, true, nil)
+}
+
+func mergeMessageContent(raw []byte, id, sessionID string, parts []json.RawMessage, replaceParts bool, media [][]byte) ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return nil, err
@@ -339,15 +348,38 @@ func withParts(raw []byte, id, sessionID string, parts []json.RawMessage) ([]byt
 	}
 	object["id"], _ = json.Marshal(id)
 	object["sessionID"], _ = json.Marshal(sessionID)
-	encoded, err := json.Marshal(parts)
-	if err != nil {
-		return nil, err
+	if replaceParts {
+		encoded, err := json.Marshal(parts)
+		if err != nil {
+			return nil, err
+		}
+		object["parts"] = encoded
+	} else if _, ok := object["parts"]; !ok {
+		object["parts"] = json.RawMessage("null")
 	}
-	object["parts"] = encoded
+	if len(media) > 0 {
+		encoded, err := json.Marshal(media)
+		if err != nil {
+			return nil, err
+		}
+		object["ccpeekMedia"] = encoded
+	}
 	return json.Marshal(object)
 }
 
 func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json.RawMessage, tx *sql.Tx, sink agent.RecordSink) error {
+	msgs := make([]parsedMessage, 0, len(raws))
+	for _, raw := range raws {
+		var md messageDoc
+		if err := json.Unmarshal(raw, &md); err != nil {
+			return err
+		}
+		msgs = append(msgs, parsedMessage{doc: md, raw: raw, preMerged: true})
+	}
+	return emitParsedSession(ctx, source, doc, msgs, tx, sink)
+}
+
+func emitParsedSession(ctx context.Context, source string, doc sessionDoc, msgs []parsedMessage, tx *sql.Tx, sink agent.RecordSink) error {
 	title := strings.TrimSpace(doc.Title)
 	sess := canon.Session{Agent: Slug, ExternalID: doc.ID, Title: canon.TruncateBytes(title, canon.SessionTitleLimit), TitleOverride: title != "", CreatedAt: millis(doc.Time.Created), ModifiedAt: millis(doc.Time.Updated), CWD: doc.Directory, SourcePath: source}
 	if err := sink.Session(sess); err != nil {
@@ -365,18 +397,15 @@ func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json
 	}
 	var stepError *messageError
 	toolSeq := 0
-	for seq, raw := range raws {
+	for seq, pm := range msgs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var md messageDoc
-		if err := json.Unmarshal(raw, &md); err != nil {
-			return err
-		}
+		md := pm.doc
 		if md.SessionID != "" && md.SessionID != doc.ID {
 			return fmt.Errorf("message %s belongs to session %s, not %s", md.ID, md.SessionID, doc.ID)
 		}
-		msg := canon.Message{SessionExternalID: doc.ID, Seq: seq, ExternalID: md.ID, ContentID: md.ID, Role: canon.Role(md.Role), Kind: canon.KindMessage, CreatedAt: millis(md.Time.Created), Provider: md.ProviderID, Model: md.ModelID, CWD: doc.Directory, Content: raw, Text: partsText(md.Parts), Thinking: partsThinking(md.Parts)}
+		msg := canon.Message{SessionExternalID: doc.ID, Seq: seq, ExternalID: md.ID, ContentID: md.ID, Role: canon.Role(md.Role), Kind: canon.KindMessage, CreatedAt: millis(md.Time.Created), Provider: md.ProviderID, Model: md.ModelID, CWD: doc.Directory, Text: partsText(md.Parts), Thinking: partsThinking(md.Parts)}
 		msg.ParentExternalID = md.ParentID
 		msg.Model = cmp.Or(msg.Model, md.Model.ID, md.Model.ModelID)
 		msg.Provider = cmp.Or(msg.Provider, md.Model.ProviderID)
@@ -393,8 +422,20 @@ func emitSession(ctx context.Context, source string, doc sessionDoc, raws []json
 				msg.Usage.CacheWriteTokens = md.Tokens.Cache.Write
 			}
 		}
-		if err := md.attachImages(ctx, tx, &msg); err != nil {
+		media, err := md.attachImages(ctx, tx, &msg)
+		if err != nil {
 			return err
+		}
+		// Preserve unknown message fields and merge native parts plus any
+		// verified media blobs in one marshal pass.
+		if pm.preMerged && len(media) == 0 {
+			msg.Content = pm.raw
+		} else {
+			content, err := mergeMessageContent(pm.raw, md.ID, doc.ID, pm.rawParts, pm.replaceParts, media)
+			if err != nil {
+				return err
+			}
+			msg.Content = content
 		}
 		if err := sink.Message(msg); err != nil {
 			return err
@@ -684,6 +725,7 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 			return fmt.Errorf("unsupported OpenCode part schema: %w", err)
 		}
 		byMessage := map[string][]json.RawMessage{}
+		partsByMessage := map[string][]part{}
 		for rows.Next() {
 			var id string
 			var raw []byte
@@ -691,27 +733,37 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 				rows.Close()
 				return err
 			}
-			// Validate even parts without a matching message.
+			// Decode and validate once here (even for orphan parts without a
+			// matching message) so emitSession doesn't unmarshal parts again.
 			var p part
 			if err := json.Unmarshal(raw, &p); err != nil {
 				rows.Close()
 				return err
 			}
 			byMessage[id] = append(byMessage[id], json.RawMessage(raw))
+			partsByMessage[id] = append(partsByMessage[id], p)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		var messages []json.RawMessage
+		messages := make([]parsedMessage, 0, len(ids))
 		for _, id := range ids {
-			raw, err := withParts(rawByID[id], id, doc.ID, byMessage[id])
-			if err != nil {
+			var md messageDoc
+			if err := json.Unmarshal(rawByID[id], &md); err != nil {
 				return err
 			}
-			messages = append(messages, raw)
+			md.ID = id
+			md.SessionID = doc.ID
+			md.Parts = partsByMessage[id]
+			messages = append(messages, parsedMessage{
+				doc:          md,
+				raw:          rawByID[id],
+				rawParts:     byMessage[id],
+				replaceParts: true,
+			})
 		}
-		if err := emitSession(ctx, src.Path, doc.sessionDoc, messages, tx, sink); err != nil {
+		if err := emitParsedSession(ctx, src.Path, doc.sessionDoc, messages, tx, sink); err != nil {
 			return err
 		}
 	}
