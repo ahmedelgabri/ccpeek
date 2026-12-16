@@ -25,7 +25,16 @@ async function fetchDailyCostByAgent(
 ): Promise<TimelineSeries[]> {
   const agents = f.agent
     ? [f.agent]
-    : ((await api.stats()).agents ?? []).map((a) => a.agent);
+    : (
+        (await api.usage({
+          group: "agent",
+          since: f.since,
+          until: f.until,
+          model: f.model,
+        })) ?? []
+      )
+        .map((a) => a.group)
+        .filter(Boolean);
   const results = await Promise.all(
     agents.map(async (agent) => {
       const rows = await api.usage({

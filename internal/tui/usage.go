@@ -37,6 +37,10 @@ type usageMsg struct {
 }
 
 func (m Model) loadUsage() tea.Cmd {
+	return m.loadUsageWithTimeline(nil)
+}
+
+func (m Model) loadUsageWithTimeline(cachedTimeline []charts.DailySeries) tea.Cmd {
 	f := m.usage
 	return func() tea.Msg {
 		out := usageMsg{filter: f}
@@ -53,13 +57,25 @@ func (m Model) loadUsage() tea.Cmd {
 			return errMsg{err}
 		}
 		out.rows = rows
-		// The timeline: each agent's daily cost, as the web chart fetches it.
-		agents := []string{f.agent}
-		if f.agent == "" {
-			agents = nil
-			if st, err := m.svc.Stats(m.ctx); err == nil {
-				for _, a := range st.Agents {
-					agents = append(agents, a.Agent)
+		if cachedTimeline != nil {
+			out.timeline = cachedTimeline
+			return out
+		}
+		// The timeline: each active agent's daily cost, as the web chart fetches it.
+		var agents []string
+		if f.agent != "" {
+			agents = []string{f.agent}
+		} else {
+			agentRows := rows
+			if f.group != "agent" {
+				agentRows, err = m.svc.Usage(m.ctx, query.UsageFilter{GroupBy: "agent", Model: f.model, Since: f.since()})
+				if err != nil {
+					return errMsg{err}
+				}
+			}
+			for _, a := range agentRows {
+				if a.Group != "" {
+					agents = append(agents, a.Group)
 				}
 			}
 		}
@@ -123,10 +139,17 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 			return m.enterPage(viewSessions)
 		}
 	}
-	var reload bool
+	var reload, keepTimeline bool
 	switch key {
 	case "h", "[", "l", "]":
+		prev := m.usage
 		m.usage.group, reload = stepIn(usageGroups, m.usage.group, key == "l" || key == "]"), true
+		keepTimeline = m.usage.group != "blocks" &&
+			m.usageData.filter.group != "blocks" &&
+			m.usageData.filter.agent == prev.agent &&
+			m.usageData.filter.model == prev.model &&
+			m.usageData.filter.days == prev.days &&
+			m.usageData.timeline != nil
 	case "a":
 		m.usage.agent, reload = cycle(m.agentNames(), m.usage.agent), true
 	case "m":
@@ -139,6 +162,9 @@ func (m Model) keyUsage(key string, mo motion) (Model, tea.Cmd) {
 	if reload {
 		m.usageIndex = 0
 		m.pageScroll = 0
+		if keepTimeline {
+			return m, m.loadUsageWithTimeline(m.usageData.timeline)
+		}
 		return m, m.loadUsage()
 	}
 	m.scrollPage(mo, m.viewUsage)
