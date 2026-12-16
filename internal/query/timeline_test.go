@@ -2,6 +2,8 @@ package query
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -94,5 +96,69 @@ func TestTimelineResultAndImageStops(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("missing image-only prompt")
+	}
+}
+
+func TestTimelineOversizedMessagePreservesMetadata(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	id, err := s.sessionRowID(ctx, "claude-code", claudeSession1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var callExtID string
+	var callSeq int
+	if err := s.store.ReadDB().QueryRowContext(ctx,
+		`SELECT seq, external_id FROM tool_calls WHERE session_id = ? AND external_id <> '' ORDER BY seq LIMIT 1`, id).
+		Scan(&callSeq, &callExtID); err != nil {
+		t.Fatal(err)
+	}
+	bigBlob := strings.Repeat("A", 600*1024)
+
+	// 1. Oversized tool_result with embedded screenshot must still link ResultOf.
+	toolResultPayload, _ := json.Marshal(map[string]any{
+		"role": "user",
+		"content": []any{
+			map[string]any{
+				"type":        "tool_result",
+				"tool_use_id": callExtID,
+				"content": []any{
+					map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": bigBlob}},
+				},
+			},
+		},
+	})
+	// 2. Oversized mixed assistant reply must still keep ordered Parts.
+	replyPayload, _ := json.Marshal(map[string]any{
+		"role": "assistant",
+		"content": []any{
+			map[string]any{"type": "text", "text": "Look at **this**"},
+			map[string]any{"type": "tool_use", "id": "tu-big", "name": "Bash", "input": map[string]any{"data": bigBlob}},
+			map[string]any{"type": "text", "text": "All done."},
+		},
+	})
+	if _, err := s.store.DB().ExecContext(ctx,
+		`UPDATE messages SET role='user', kind='message', text_content='', content=? WHERE session_id=? AND seq=0`,
+		string(toolResultPayload), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.DB().ExecContext(ctx,
+		`UPDATE messages SET role='assistant', kind='message', text_content='Look at **this** All done.', content=? WHERE session_id=? AND seq=1`,
+		string(replyPayload), id); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, err := s.Transcript(ctx, "claude-code", claudeSession1, TranscriptOptions{Timeline: true, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msgs[0].Content != "" || msgs[1].Content != "" {
+		t.Fatalf("oversized raw content should not leak into non-full transcript")
+	}
+	if msgs[0].Timeline.ResultOf == nil || *msgs[0].Timeline.ResultOf != callSeq {
+		t.Fatalf("oversized tool_result lost ResultOf: got %v, want %d", msgs[0].Timeline.ResultOf, callSeq)
+	}
+	if len(msgs[1].Timeline.Parts) != 3 || msgs[1].Timeline.Parts[0].Type != "text" || msgs[1].Timeline.Parts[1].Type != "call" || msgs[1].Timeline.Parts[2].Text != "All done." {
+		t.Fatalf("oversized reply lost ordered Parts: %+v", msgs[1].Timeline.Parts)
 	}
 }

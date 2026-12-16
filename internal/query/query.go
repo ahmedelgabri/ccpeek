@@ -157,6 +157,11 @@ func scanSummary(rows interface{ Scan(...any) error }, sum *SessionSummary, rowI
 }
 
 func scanSummaryWithRollup(rows interface{ Scan(...any) error }, sum *SessionSummary, rowID *int64) (hasRollup bool, err error) {
+	_, hasRollup, err = scanSummaryWithRollupAcc(rows, sum, rowID)
+	return hasRollup, err
+}
+
+func scanSummaryWithRollupAcc(rows interface{ Scan(...any) error }, sum *SessionSummary, rowID *int64) (acc costAcc, hasRollup bool, err error) {
 	var totalNanos, repNanos, estNanos pricing.Amount
 	var unpIn, unpOut, unpCR, unpCW int64
 	if err := rows.Scan(&sum.Agent, rowID, &sum.ID, &sum.Title,
@@ -167,20 +172,24 @@ func scanSummaryWithRollup(rows interface{ Scan(...any) error }, sum *SessionSum
 		&sum.Tokens.Input, &sum.Tokens.Output, &sum.Tokens.CacheRead, &sum.Tokens.CacheWrite,
 		&totalNanos, &repNanos, &estNanos,
 		&unpIn, &unpOut, &unpCR, &unpCW); err != nil {
-		return false, err
+		return costAcc{}, false, err
 	}
 	if hasRollup {
-		sum.CostUSD, sum.CostUSDExact = totalNanos.USD(), totalNanos.String()
-		sum.CostReportedUSD, sum.CostReportedUSDExact = repNanos.USD(), repNanos.String()
-		sum.CostEstimatedUSD, sum.CostEstimatedUSDExact = estNanos.USD(), estNanos.String()
+		acc = costAcc{
+			tokens:    sum.Tokens,
+			amount:    totalNanos,
+			reported:  repNanos,
+			estimated: estNanos,
+		}
 		if n := unpIn + unpOut + unpCR + unpCW; n > 0 {
-			sum.UnpricedTokens = n
-			sum.UnpricedTokenTypes = &TokenTotals{
+			acc.unpriced = n
+			acc.unpricedTypes = &TokenTotals{
 				Input: unpIn, Output: unpOut, CacheRead: unpCR, CacheWrite: unpCW,
 			}
 		}
+		sum.CostTotals = acc.totals()
 	}
-	return hasRollup, nil
+	return acc, hasRollup, nil
 }
 
 // rollupsMatchPricer reports whether materialized cost tables were built with
@@ -495,6 +504,35 @@ type costAcc struct {
 	amount, reported, estimated pricing.Amount
 }
 
+func (a *costAcc) add(other *costAcc) error {
+	a.rows += other.rows
+	a.tokens.Input += other.tokens.Input
+	a.tokens.Output += other.tokens.Output
+	a.tokens.CacheRead += other.tokens.CacheRead
+	a.tokens.CacheWrite += other.tokens.CacheWrite
+	var err error
+	if a.amount, err = a.amount.Add(other.amount); err != nil {
+		return err
+	}
+	if a.reported, err = a.reported.Add(other.reported); err != nil {
+		return err
+	}
+	if a.estimated, err = a.estimated.Add(other.estimated); err != nil {
+		return err
+	}
+	if other.unpricedTypes != nil {
+		addUnpriced(&a.unpriced, &a.unpricedTypes, canon.Usage{
+			InputTokens:      other.unpricedTypes.Input,
+			OutputTokens:     other.unpricedTypes.Output,
+			CacheReadTokens:  other.unpricedTypes.CacheRead,
+			CacheWriteTokens: other.unpricedTypes.CacheWrite,
+		})
+	} else {
+		a.unpriced += other.unpriced
+	}
+	return nil
+}
+
 func (a *costAcc) totals() CostTotals {
 	return CostTotals{
 		Tokens:                a.tokens,
@@ -804,11 +842,15 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 		return nil, err
 	}
 	contentExpr := "''"
+	oversizedExpr := "0"
 	if opts.Full {
 		contentExpr = "m.content"
 	} else if opts.Timeline {
 		// Avoid reading large embedded images just to identify their origin.
-		contentExpr = `CASE WHEN length(CAST(m.content AS BLOB))<=524288 THEN m.content ELSE '' END`
+		// octet_length avoids copying the string via CAST(... AS BLOB); rows
+		// past 512 KiB still get their non-blob metadata via compactTimelineRaw.
+		contentExpr = `CASE WHEN octet_length(m.content)<=524288 THEN m.content ELSE '' END`
+		oversizedExpr = `CASE WHEN octet_length(m.content)>524288 THEN 1 ELSE 0 END`
 	}
 	thinkingExpr := "''"
 	if opts.Thinking {
@@ -817,7 +859,7 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT m.seq, m.external_id, m.parent_external_id,
 		       m.role, m.kind, COALESCE(m.created_at, ''), m.provider, m.model,
-		       m.is_sidechain, m.text_content, `+contentExpr+`, `+thinkingExpr+`, m.images_json,m.effort
+		       m.is_sidechain, m.text_content, `+contentExpr+`, `+oversizedExpr+`, `+thinkingExpr+`, m.images_json,m.effort
 		FROM messages m
 		WHERE m.session_id = ? AND m.seq >= ?
 		ORDER BY m.seq LIMIT ?`, rowID, opts.FromSeq, opts.Limit)
@@ -825,15 +867,21 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 		return nil, err
 	}
 	defer rows.Close()
+	type oversizedRef struct {
+		idx    int
+		images string
+		effort string
+	}
 	var out []TranscriptMessage
+	var oversized []oversizedRef
 	for rows.Next() {
 		var tm TranscriptMessage
-		var sidechain int
+		var sidechain, isOversized int
 		var text sql.NullString
 		var content, images, effort string
 		if err := rows.Scan(&tm.Seq, &tm.ExternalID, &tm.ParentID,
 			&tm.Role, &tm.Kind, &tm.CreatedAt, &tm.Provider,
-			&tm.Model, &sidechain, &text, &content, &tm.Thinking, &images, &effort); err != nil {
+			&tm.Model, &sidechain, &text, &content, &isOversized, &tm.Thinking, &images, &effort); err != nil {
 			return nil, err
 		}
 		for i, ref := range imageRefs(images) {
@@ -842,8 +890,12 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 		tm.IsSidechain = sidechain != 0
 		tm.Text = text.String
 		if opts.Timeline {
-			tm.projectTimeline(agentSlug, content, images)
-			tm.Timeline.Effort = effort
+			if isOversized != 0 {
+				oversized = append(oversized, oversizedRef{idx: len(out), images: images, effort: effort})
+			} else {
+				tm.projectTimeline(agentSlug, content, images)
+				tm.Timeline.Effort = effort
+			}
 		}
 		if opts.Full {
 			tm.Content = content
@@ -853,7 +905,17 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
 	if opts.Timeline {
+		for _, ref := range oversized {
+			tm := &out[ref.idx]
+			compact, err := s.compactTimelineRaw(ctx, rowID, tm.Seq, agentSlug, tm.Role, tm.Kind)
+			if err != nil {
+				return nil, err
+			}
+			tm.projectTimeline(agentSlug, compact, ref.images)
+			tm.Timeline.Effort = ref.effort
+		}
 		if err := s.timelineDetails(ctx, rowID, out); err != nil {
 			return nil, err
 		}
@@ -874,9 +936,28 @@ func (s *Service) sessionRowID(ctx context.Context, agentSlug, externalID string
 	return id, err
 }
 
+// SessionMessageCount returns a session's message count without loading full
+// session detail, relations, subagents, or pricing.
+func (s *Service) SessionMessageCount(ctx context.Context, agentSlug, externalID string) (int, error) {
+	rowID, err := s.sessionRowID(ctx, agentSlug, externalID)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = s.store.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, rowID).Scan(&n)
+	return n, err
+}
+
 // attachSubagents lists a session's direct subagents and totals all of
 // its descendants.
 func (s *Service) attachSubagents(ctx context.Context, rowID int64, detail *SessionDetail) error {
+	useRollups := s.rollupsMatchPricer(ctx)
+	cols := summaryColumns
+	join := ""
+	if useRollups {
+		cols = summaryRollupColumns
+		join = sessionRollupJoin
+	}
 	descendants, err := s.store.ReadDB().QueryContext(ctx, `
 		WITH RECURSIVE d(id) AS (
 			SELECT from_session_id FROM session_relations
@@ -885,31 +966,60 @@ func (s *Service) attachSubagents(ctx context.Context, rowID int64, detail *Sess
 			SELECT r.from_session_id FROM session_relations r JOIN d ON r.to_session_id = d.id
 			WHERE r.kind = 'subagent_of'
 		)
-		SELECT `+summaryColumns+` FROM d JOIN sessions se ON se.id=d.id JOIN agents a ON a.id=se.agent_id
+		SELECT `+cols+` FROM d JOIN sessions se ON se.id=d.id JOIN agents a ON a.id=se.agent_id
+ `+join+`
  WHERE se.id<>? ORDER BY se.created_at,se.id`, rowID, rowID)
 	if err != nil {
 		return err
 	}
 	defer descendants.Close()
 	total := &SubagentTotal{}
-	var ids []int64
 	var all []SessionSummary
+	var accs []costAcc
+	var fallbackIDs []int64
+	var fallbackIdx []int
 	for descendants.Next() {
 		var id int64
 		var child SessionSummary
-		if err := scanSummary(descendants, &child, &id); err != nil {
+		var acc costAcc
+		hasRollup := false
+		if useRollups {
+			acc, hasRollup, err = scanSummaryWithRollupAcc(descendants, &child, &id)
+		} else {
+			err = scanSummary(descendants, &child, &id)
+		}
+		if err != nil {
 			return err
 		}
-		ids = append(ids, id)
+		if !hasRollup {
+			fallbackIDs = append(fallbackIDs, id)
+			fallbackIdx = append(fallbackIdx, len(all))
+		}
 		all = append(all, child)
+		accs = append(accs, acc)
 		total.Sessions++
 		total.Messages += child.Messages
 	}
 	if err := descendants.Err(); err != nil {
 		return err
 	}
-	if err := s.attachCosts(ctx, ids, all); err != nil {
-		return err
+	if len(fallbackIDs) > 0 {
+		byKey := make(map[string]*costAcc, len(fallbackIDs))
+		for i, id := range fallbackIDs {
+			byKey[strconv.FormatInt(id, 10)] = &accs[fallbackIdx[i]]
+		}
+		if err := s.priceSessions(ctx, fallbackIDs, func(key string) *costAcc { return byKey[key] }); err != nil {
+			return err
+		}
+		for _, idx := range fallbackIdx {
+			all[idx].CostTotals = accs[idx].totals()
+		}
+	}
+	var totalAcc costAcc
+	for i := range accs {
+		if err := totalAcc.add(&accs[i]); err != nil {
+			return err
+		}
 	}
 	// Group after scanning: a child may have an earlier clock than its parent.
 	byParent := make(map[string][]SessionSummary)
@@ -926,11 +1036,7 @@ func (s *Service) attachSubagents(ctx context.Context, rowID int64, detail *Sess
 		return children
 	}
 	detail.Subagents = tree(detail.ID)
-	var acc costAcc
-	if err := s.priceSessions(ctx, ids, func(string) *costAcc { return &acc }); err != nil {
-		return err
-	}
-	total.CostTotals = acc.totals()
+	total.CostTotals = totalAcc.totals()
 	detail.SubagentTotal = total
 	return nil
 }

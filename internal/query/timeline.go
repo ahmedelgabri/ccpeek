@@ -39,6 +39,7 @@ type TimelineEvent struct {
 type TimelinePart struct {
 	Type string `json:"type"`
 	Text string `json:"text,omitempty"`
+	HTML string `json:"html,omitempty"`
 }
 
 func previewText(s string, n int) string {
@@ -365,14 +366,14 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 			}
 		case "text":
 			if b.Text != "" {
-				parts = append(parts, TimelinePart{"text", b.Text})
+				parts = append(parts, TimelinePart{Type: "text", Text: b.Text})
 			}
 		case "thinking", "reasoning":
 			if b.Type == "reasoning" {
 				b.Thinking = b.Text
 			}
 			if m.Thinking != "" && strings.TrimSpace(b.Thinking) != "" {
-				parts = append(parts, TimelinePart{"thinking", b.Thinking})
+				parts = append(parts, TimelinePart{Type: "thinking", Text: b.Thinking})
 			}
 		case "tool_use", "toolCall", "tool":
 			parts = append(parts, TimelinePart{Type: "call"})
@@ -384,6 +385,67 @@ func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
 	if t.Type == "reply" && len(parts) > 1 && len(parts) <= 64 {
 		t.Parts = parts
 	}
+}
+
+// compactTimelineRaw extracts only the small metadata fields projectTimeline
+// needs from a message whose raw content exceeds 512 KiB (such as a base64
+// screenshot or large shell output), keeping multi-megabyte blobs inside SQLite.
+func (s *Service) compactTimelineRaw(ctx context.Context, sessionID int64, seq int, agent, role, kind string) (string, error) {
+	rdb := s.store.ReadDB()
+	var out string
+	var err error
+	switch {
+	case kind == "info" && agent == "pi":
+		err = rdb.QueryRowContext(ctx, `
+			SELECT CASE WHEN json_valid(content) AND json_type(content) = 'text'
+			            THEN json_quote(substr(json_extract(content, '$'), 1, 4097))
+			            ELSE '' END
+			FROM messages WHERE session_id = ? AND seq = ?`, sessionID, seq).Scan(&out)
+	case agent == "opencode" && role == "bashExecution":
+		err = rdb.QueryRowContext(ctx, `
+			SELECT CASE WHEN json_valid(content) THEN json_object(
+				'exit', json_extract(content, '$.exit'),
+				'status', json_extract(content, '$.status'),
+				'output', json_object(
+					'output', substr(COALESCE(json_extract(content, '$.output.output'), ''), 1, 4097),
+					'truncated', json_extract(content, '$.output.truncated')
+				)
+			) ELSE '' END
+			FROM messages WHERE session_id = ? AND seq = ?`, sessionID, seq).Scan(&out)
+	case agent == "pi" && role == "bashExecution":
+		err = rdb.QueryRowContext(ctx, `
+			SELECT CASE WHEN json_valid(content) THEN json_object(
+				'command', substr(COALESCE(json_extract(content, '$.command'), ''), 1, 4097),
+				'output', substr(COALESCE(json_extract(content, '$.output'), ''), 1, 4097),
+				'exitCode', json_extract(content, '$.exitCode'),
+				'cancelled', json_extract(content, '$.cancelled'),
+				'truncated', json_extract(content, '$.truncated'),
+				'excludeFromContext', json_extract(content, '$.excludeFromContext')
+			) ELSE '' END
+			FROM messages WHERE session_id = ? AND seq = ?`, sessionID, seq).Scan(&out)
+	default:
+		key, path := "content", "$.content"
+		if agent == "opencode" {
+			key, path = "parts", "$.parts"
+		}
+		err = rdb.QueryRowContext(ctx, `
+			SELECT CASE WHEN json_valid(m.content) THEN json_object(
+				'toolCallId', COALESCE(json_extract(m.content, '$.toolCallId'), ''),
+				'files', CASE WHEN json_type(m.content, '$.files') = 'array' THEN json(COALESCE((
+					SELECT json_group_array(json('{}')) FROM json_each(m.content, '$.files')
+				), '[]')) ELSE json('[]') END,
+				?, CASE WHEN json_type(m.content, ?) = 'array' THEN json(COALESCE((
+					SELECT json_group_array(json_object(
+						'type', COALESCE(json_extract(e.value, '$.type'), ''),
+						'text', CASE WHEN json_extract(e.value, '$.type') IN ('text', 'reasoning') THEN COALESCE(json_extract(e.value, '$.text'), '') ELSE '' END,
+						'thinking', CASE WHEN json_extract(e.value, '$.type') = 'thinking' THEN COALESCE(json_extract(e.value, '$.thinking'), '') ELSE '' END,
+						'tool_use_id', COALESCE(json_extract(e.value, '$.tool_use_id'), '')
+					)) FROM json_each(m.content, ?) e
+				), '[]')) ELSE json('[]') END
+			) ELSE '' END
+			FROM messages m WHERE m.session_id = ? AND m.seq = ?`, key, path, path, sessionID, seq).Scan(&out)
+	}
+	return out, err
 }
 
 // Join only the requested sequence window. A hook can be anchored to a
