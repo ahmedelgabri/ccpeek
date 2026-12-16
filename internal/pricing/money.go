@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/bits"
 	"strconv"
-	"strings"
 )
 
 // Amount is an exact fixed-point USD amount in nanodollars. The range is
@@ -61,14 +61,28 @@ func (a Amount) String() string {
 	}
 	whole := magnitude / uint64(NanosPerUSD)
 	fraction := magnitude % uint64(NanosPerUSD)
-	s := strconv.FormatUint(whole, 10)
-	if fraction != 0 {
-		s += "." + strings.TrimRight(fmt.Sprintf("%09d", fraction), "0")
-	}
+	var buf [32]byte
+	pos := 0
 	if neg {
-		return "-" + s
+		buf[0] = '-'
+		pos = 1
 	}
-	return s
+	b := strconv.AppendUint(buf[:pos], whole, 10)
+	if fraction != 0 {
+		b = append(b, '.')
+		var frac [9]byte
+		f := fraction
+		for i := 8; i >= 0; i-- {
+			frac[i] = byte('0' + f%10)
+			f /= 10
+		}
+		end := 9
+		for end > 0 && frac[end-1] == '0' {
+			end--
+		}
+		b = append(b, frac[:end]...)
+	}
+	return string(b)
 }
 
 // Add reports overflow instead of allowing exact accounting to wrap.
@@ -82,7 +96,49 @@ func (a Amount) Add(b Amount) (Amount, error) {
 // amountFromTokenRates multiplies each token count by a USD-per-token rate,
 // quantized to picodollars per token, then rounds the combined row once to the
 // nearest nanodollar. Combining before rounding avoids per-bucket drift.
-func amountFromTokenRates(parts ...tokenRate) (Amount, error) {
+//
+// Fast path uses stack-only 128-bit unsigned arithmetic (math/bits) with zero
+// heap allocations; extreme inputs (negative rates or >128-bit totals) fall
+// back to math/big.Int so semantics and overflow reporting are identical.
+func amountFromTokenRates(parts []tokenRate) (Amount, error) {
+	var sumHi, sumLo uint64
+	for _, part := range parts {
+		if part.tokens <= 0 || part.usdPerToken == 0 {
+			continue
+		}
+		ratePicos := math.Round(part.usdPerToken * float64(picosPerUSD))
+		if ratePicos > float64(math.MaxInt64) || ratePicos < float64(math.MinInt64) {
+			return 0, fmt.Errorf("token rate out of range: %v", part.usdPerToken)
+		}
+		rp := int64(ratePicos)
+		if rp < 0 {
+			return amountFromTokenRatesBig(parts)
+		}
+		hi, lo := bits.Mul64(uint64(part.tokens), uint64(rp))
+		var carry uint64
+		sumLo, carry = bits.Add64(sumLo, lo, 0)
+		var overflow uint64
+		sumHi, overflow = bits.Add64(sumHi, hi, carry)
+		if overflow != 0 {
+			return amountFromTokenRatesBig(parts)
+		}
+	}
+
+	const divisor = uint64(picosPerNano) // 1000
+	if sumHi >= divisor {
+		return amountFromTokenRatesBig(parts)
+	}
+	q, rem := bits.Div64(sumHi, sumLo, divisor)
+	if rem*2 >= divisor {
+		q++
+	}
+	if q > math.MaxInt64 {
+		return 0, fmt.Errorf("calculated USD amount out of range")
+	}
+	return Amount(q), nil
+}
+
+func amountFromTokenRatesBig(parts []tokenRate) (Amount, error) {
 	totalPicos := new(big.Int)
 	for _, part := range parts {
 		if part.tokens <= 0 || part.usdPerToken == 0 {

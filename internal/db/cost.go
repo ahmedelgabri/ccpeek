@@ -83,12 +83,61 @@ func EvaluateCostAt(p Pricer, provider, model string, at time.Time, u canon.Usag
 // A zero result means the row has no usable request time and current pricing
 // semantics apply.
 func ParseCostTime(value string) time.Time {
+	// Fast path for the two canonical shapes stored in SQLite:
+	// "2006-01-02T15:04:05Z" (20 bytes) and "2006-01-02" (10 bytes).
+	if len(value) == 20 && value[4] == '-' && value[7] == '-' && value[10] == 'T' && value[13] == ':' && value[16] == ':' && value[19] == 'Z' {
+		if y, ok := parse4Digits(value[0:4]); ok {
+			if mo, ok := parse2Digits(value[5:7]); ok && mo >= 1 && mo <= 12 {
+				if d, ok := parse2Digits(value[8:10]); ok && d >= 1 && d <= 31 {
+					if h, ok := parse2Digits(value[11:13]); ok && h <= 23 {
+						if mi, ok := parse2Digits(value[14:16]); ok && mi <= 59 {
+							if s, ok := parse2Digits(value[17:19]); ok && s <= 59 {
+								t := time.Date(y, time.Month(mo), d, h, mi, s, 0, time.UTC)
+								// Validate calendar date (reject e.g. Feb 30).
+								if t.Year() == y && int(t.Month()) == mo && t.Day() == d {
+									return t
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	} else if len(value) == 10 && value[4] == '-' && value[7] == '-' {
+		if y, ok := parse4Digits(value[0:4]); ok {
+			if mo, ok := parse2Digits(value[5:7]); ok && mo >= 1 && mo <= 12 {
+				if d, ok := parse2Digits(value[8:10]); ok && d >= 1 && d <= 31 {
+					t := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
+					if t.Year() == y && int(t.Month()) == mo && t.Day() == d {
+						return t
+					}
+				}
+			}
+		}
+	}
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02"} {
 		if parsed, err := time.Parse(layout, value); err == nil {
 			return parsed.UTC()
 		}
 	}
 	return time.Time{}
+}
+
+func parse2Digits(s string) (int, bool) {
+	a, b := s[0]-'0', s[1]-'0'
+	if a > 9 || b > 9 {
+		return 0, false
+	}
+	return int(a)*10 + int(b), true
+}
+
+func parse4Digits(s string) (int, bool) {
+	hi, ok1 := parse2Digits(s[0:2])
+	lo, ok2 := parse2Digits(s[2:4])
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return hi*100 + lo, true
 }
 
 func positiveUsage(u canon.Usage) canon.Usage {

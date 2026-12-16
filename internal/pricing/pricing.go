@@ -156,28 +156,31 @@ func (r Rate) ForInput(inputTokens int64) (Rate, int64) {
 func (r Rate) PriceAmount(u canon.Usage) (Amount, canon.Usage, error) {
 	cw1h := min(max(u.CacheWrite1hTokens, 0), max(u.CacheWriteTokens, 0))
 	cw5m := max(u.CacheWriteTokens, 0) - cw1h
-	parts := []tokenRate{
-		{tokens: max(u.InputTokens, 0), usdPerToken: r.Input},
-		{tokens: max(u.OutputTokens, 0), usdPerToken: r.Output},
-	}
+	var buf [5]tokenRate
+	n := 2
+	buf[0] = tokenRate{tokens: max(u.InputTokens, 0), usdPerToken: r.Input}
+	buf[1] = tokenRate{tokens: max(u.OutputTokens, 0), usdPerToken: r.Output}
 	var unpriced canon.Usage
 	if r.cacheReadMissing {
 		unpriced.CacheReadTokens = max(u.CacheReadTokens, 0)
 	} else {
-		parts = append(parts, tokenRate{tokens: max(u.CacheReadTokens, 0), usdPerToken: r.CacheRead})
+		buf[n] = tokenRate{tokens: max(u.CacheReadTokens, 0), usdPerToken: r.CacheRead}
+		n++
 	}
 	if r.cacheWriteMissing {
 		unpriced.CacheWriteTokens += cw5m
 	} else {
-		parts = append(parts, tokenRate{tokens: cw5m, usdPerToken: r.CacheWrite})
+		buf[n] = tokenRate{tokens: cw5m, usdPerToken: r.CacheWrite}
+		n++
 	}
 	if r.cacheWrite1hMissing {
 		unpriced.CacheWriteTokens += cw1h
 		unpriced.CacheWrite1hTokens = cw1h
 	} else {
-		parts = append(parts, tokenRate{tokens: cw1h, usdPerToken: r.CacheWrite1h})
+		buf[n] = tokenRate{tokens: cw1h, usdPerToken: r.CacheWrite1h}
+		n++
 	}
-	cost, err := amountFromTokenRates(parts...)
+	cost, err := amountFromTokenRates(buf[:n])
 	return cost, unpriced, err
 }
 
@@ -210,17 +213,37 @@ const (
 	OriginArchive = "archive"
 )
 
+type parsedRateCard struct {
+	card     RateCard
+	fromTime time.Time
+	toTime   time.Time
+	fromOK   bool
+	toOK     bool
+}
+
+type cachedModelEntry struct {
+	current      Rate
+	currentKey   string
+	currentFound bool
+	historyKey   string
+	historyCards []parsedRateCard
+}
+
 // Table is a set of model rates plus snapshot provenance. It is immutable
 // once built.
 type Table struct {
 	Source    string
 	FetchedAt string
 	// Origin is OriginBuiltin or OriginArchive; empty for tables tests build.
-	Origin      string
-	data        []byte
-	fingerprint string
-	rates       map[string]Rate
-	history     map[string][]RateCard
+	Origin        string
+	data          []byte
+	fingerprint   string
+	rates         map[string]Rate
+	history       map[string][]RateCard
+	parsedHistory map[string][]parsedRateCard
+
+	cacheMu sync.RWMutex
+	cache   map[string]cachedModelEntry
 }
 
 type snapshot struct {
@@ -256,15 +279,31 @@ func Parse(data []byte) (*Table, error) {
 		rates[strings.ToLower(model)] = rate
 	}
 	history := make(map[string][]RateCard, len(snap.History))
+	parsedHistory := make(map[string][]parsedRateCard, len(snap.History))
 	for model, cards := range snap.History {
 		key := strings.ToLower(model)
 		sort.SliceStable(cards, func(i, j int) bool { return cards[i].EffectiveFrom < cards[j].EffectiveFrom })
 		history[key] = cards
+		parsed := make([]parsedRateCard, len(cards))
+		for i, c := range cards {
+			ft, fok := parseBoundary(c.EffectiveFrom)
+			tt, tok := parseBoundary(c.EffectiveTo)
+			parsed[i] = parsedRateCard{
+				card:     c,
+				fromTime: ft,
+				toTime:   tt,
+				fromOK:   fok,
+				toOK:     tok,
+			}
+		}
+		parsedHistory[key] = parsed
 	}
 	sum := sha256.Sum256(append(append([]byte(AlgorithmVersion), 0), data...))
 	return &Table{
 		Source: snap.Source, FetchedAt: snap.FetchedAt,
-		data: data, fingerprint: hex.EncodeToString(sum[:]), rates: rates, history: history,
+		data: data, fingerprint: hex.EncodeToString(sum[:]),
+		rates: rates, history: history, parsedHistory: parsedHistory,
+		cache: make(map[string]cachedModelEntry, 32),
 	}, nil
 }
 
@@ -319,13 +358,54 @@ func (t *Table) Lookup(model string) (rate Rate, found bool) {
 	return rate, found
 }
 
+func (t *Table) lookupModelEntry(model string) cachedModelEntry {
+	t.cacheMu.RLock()
+	entry, ok := t.cache[model]
+	t.cacheMu.RUnlock()
+	if ok {
+		return entry
+	}
+	candidates := Candidates(model)
+	for _, candidate := range candidates {
+		if rate, found := t.rates[candidate]; found {
+			entry.current, entry.currentKey, entry.currentFound = rate, candidate, true
+			break
+		}
+	}
+	for _, candidate := range candidates {
+		if cards := t.parsedHistory[candidate]; len(cards) > 0 {
+			entry.historyKey, entry.historyCards = candidate, cards
+			break
+		}
+		if rawCards := t.history[candidate]; len(rawCards) > 0 {
+			parsed := make([]parsedRateCard, len(rawCards))
+			for i, c := range rawCards {
+				ft, fok := parseBoundary(c.EffectiveFrom)
+				tt, tok := parseBoundary(c.EffectiveTo)
+				parsed[i] = parsedRateCard{card: c, fromTime: ft, toTime: tt, fromOK: fok, toOK: tok}
+			}
+			entry.historyKey, entry.historyCards = candidate, parsed
+			break
+		}
+	}
+	t.cacheMu.Lock()
+	if t.cache == nil {
+		t.cache = make(map[string]cachedModelEntry, 32)
+	}
+	// Cap cache size defensively against pathological distinct model names.
+	if len(t.cache) < 4096 {
+		t.cache[model] = entry
+	}
+	t.cacheMu.Unlock()
+	return entry
+}
+
 // Resolve is Lookup with provenance: key is the exact snapshot candidate that
 // matched, so diagnostics can explain provider-prefix fallbacks.
 func (t *Table) Resolve(model string) (rate Rate, key string, found bool) {
-	for _, candidate := range Candidates(model) {
-		if r, ok := t.rates[candidate]; ok {
-			return r, candidate, true
-		}
+	entry := t.lookupModelEntry(model)
+	if entry.currentFound {
+		return entry.current, entry.currentKey, true
 	}
 	return Rate{}, "", false
 }
@@ -335,74 +415,49 @@ func (t *Table) Resolve(model string) (rate Rate, key string, found bool) {
 // rather than silently receiving today's rate. Undated callers retain current
 // snapshot behavior.
 func (t *Table) ResolveAt(model string, at time.Time, inputTokens int64) (Rate, Resolution, bool) {
-	candidates := Candidates(model)
-	var current Rate
-	var currentKey string
-	var currentFound bool
-	for _, candidate := range candidates {
-		if rate, ok := t.rates[candidate]; ok {
-			current, currentKey, currentFound = rate, candidate, true
-			break
-		}
-	}
-	if at.IsZero() {
-		if !currentFound {
+	entry := t.lookupModelEntry(model)
+	if at.IsZero() || len(entry.historyCards) == 0 {
+		if !entry.currentFound {
 			return Rate{}, Resolution{}, false
 		}
-		selected, threshold := current.ForInput(inputTokens)
-		return selected, Resolution{Key: currentKey, AboveInputTokens: threshold}, true
+		selected, threshold := entry.current.ForInput(inputTokens)
+		return selected, Resolution{Key: entry.currentKey, AboveInputTokens: threshold}, true
 	}
 
-	// History and current rates are normalized independently. A provider-
-	// specific current key must not prevent a less-specific historical card
-	// from governing the same normalized model.
-	for _, candidate := range candidates {
-		cards := t.history[candidate]
-		if len(cards) == 0 {
-			continue
-		}
-		card, ok := effectiveCard(cards, at)
-		if !ok {
-			// Historical coverage exists for this normalized model, so a gap is
-			// authoritative. Do not conceal it with today's current rate.
-			return Rate{}, Resolution{Key: candidate}, false
-		}
-		cardRate := card.Rate
-		if len(cardRate.Tiers) == 0 && currentFound {
-			// Sparse historical cards inherit the current card's absolute tier
-			// rates. This deliberately mixes eras when base prices changed;
-			// producers must include card-specific tiers to avoid that assumption.
-			cardRate.Tiers = current.Tiers
-		}
-		selected, threshold := cardRate.ForInput(inputTokens)
-		return selected, Resolution{
-			Key: candidate, EffectiveFrom: card.EffectiveFrom,
-			EffectiveTo: card.EffectiveTo, Source: card.Source,
-			AboveInputTokens: threshold,
-		}, true
+	card, ok := effectiveParsedCard(entry.historyCards, at)
+	if !ok {
+		// Historical coverage exists for this normalized model, so a gap is
+		// authoritative. Do not conceal it with today's current rate.
+		return Rate{}, Resolution{Key: entry.historyKey}, false
 	}
-
-	if !currentFound {
-		return Rate{}, Resolution{}, false
+	cardRate := card.Rate
+	if len(cardRate.Tiers) == 0 && entry.currentFound {
+		// Sparse historical cards inherit the current card's absolute tier
+		// rates. This deliberately mixes eras when base prices changed;
+		// producers must include card-specific tiers to avoid that assumption.
+		cardRate.Tiers = entry.current.Tiers
 	}
-	selected, threshold := current.ForInput(inputTokens)
-	return selected, Resolution{Key: currentKey, AboveInputTokens: threshold}, true
+	selected, threshold := cardRate.ForInput(inputTokens)
+	return selected, Resolution{
+		Key: entry.historyKey, EffectiveFrom: card.EffectiveFrom,
+		EffectiveTo: card.EffectiveTo, Source: card.Source,
+		AboveInputTokens: threshold,
+	}, true
 }
 
-func effectiveCard(cards []RateCard, at time.Time) (RateCard, bool) {
+func effectiveParsedCard(cards []parsedRateCard, at time.Time) (RateCard, bool) {
 	var selected RateCard
 	found := false
-	for _, card := range cards {
-		from, fromOK := parseBoundary(card.EffectiveFrom)
-		to, toOK := parseBoundary(card.EffectiveTo)
-		if card.EffectiveFrom != "" && (!fromOK || at.Before(from)) {
+	for i := range cards {
+		pc := &cards[i]
+		if pc.card.EffectiveFrom != "" && (!pc.fromOK || at.Before(pc.fromTime)) {
 			continue
 		}
-		if card.EffectiveTo != "" && (!toOK || !at.Before(to)) {
+		if pc.card.EffectiveTo != "" && (!pc.toOK || !at.Before(pc.toTime)) {
 			continue
 		}
-		if !found || card.EffectiveFrom >= selected.EffectiveFrom {
-			selected, found = card, true
+		if !found || pc.card.EffectiveFrom >= selected.EffectiveFrom {
+			selected, found = pc.card, true
 		}
 	}
 	return selected, found
