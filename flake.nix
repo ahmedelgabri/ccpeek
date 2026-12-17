@@ -69,7 +69,7 @@
 
           ccpeek = pkgs.buildGo126Module {
             pname = "ccpeek";
-            version = "3.1.0";
+            version = "3.1.1";
 
             src = lib.cleanSource ./.;
 
