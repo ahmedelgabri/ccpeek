@@ -3,13 +3,16 @@ package query
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
+	"golang.org/x/sync/errgroup"
 )
 
 // UsageRow is one group of the `usage` op, straight from the rollups.
 type UsageRow struct {
-	Group        string      `json:"group"` // day, model, project path, or agent slug
+	Group        string      `json:"group"`           // day, model, project path, or agent slug
+	Agent        string      `json:"agent,omitempty"` // populated when GroupBy == "day-agent"
 	Sessions     int64       `json:"sessions"`
 	Messages     int64       `json:"messages"`
 	Tokens       TokenTotals `json:"tokens"`
@@ -28,7 +31,7 @@ type UsageRow struct {
 
 // UsageFilter narrows the usage op.
 type UsageFilter struct {
-	GroupBy string // day | model | project | agent
+	GroupBy string // day | model | project | agent | day-agent
 	Agent   string
 	Model   string
 	Since   string // inclusive YYYY-MM-DD
@@ -46,6 +49,8 @@ func (f UsageFilter) group() (groupExpr, orderExpr string, err error) {
 	switch f.GroupBy {
 	case "", "day":
 		return "r.day", "r.day DESC", nil
+	case "day-agent":
+		return "r.day || char(31) || a.slug", "r.day DESC, SUM(r.cost_nanos) DESC", nil
 	case "model":
 		return "r.model", "SUM(r.cost_usd) DESC", nil
 	case "agent":
@@ -53,7 +58,7 @@ func (f UsageFilter) group() (groupExpr, orderExpr string, err error) {
 	case "project":
 		return "COALESCE(w.canonical_path, '')", "SUM(r.cost_usd) DESC", nil
 	}
-	return "", "", fmt.Errorf("%w: unknown group %q (want day|model|project|agent)",
+	return "", "", fmt.Errorf("%w: unknown group %q (want day|model|project|agent|day-agent)",
 		ErrBadRequest, f.GroupBy)
 }
 
@@ -102,7 +107,7 @@ func (s *Service) Usage(ctx context.Context, f UsageFilter) ([]UsageRow, error) 
 		return nil, err
 	}
 
-	if f.GroupBy != "" && f.GroupBy != "day" {
+	if f.GroupBy != "" && f.GroupBy != "day" && f.GroupBy != "day-agent" {
 		orderExpr = "SUM(r.cost_nanos) DESC"
 	}
 	where, args := f.where()
@@ -112,68 +117,81 @@ func (s *Service) Usage(ctx context.Context, f UsageFilter) ([]UsageRow, error) 
 		args = append(args, f.Limit)
 	}
 
-	rows, err := s.store.ReadDB().QueryContext(ctx, fmt.Sprintf(`
-		SELECT %s AS grp,
-		       SUM(r.sessions), SUM(r.messages),
-		       SUM(r.input_tokens), SUM(r.output_tokens),
-		       SUM(r.cache_read_tokens), SUM(r.cache_write_tokens),
-		       SUM(%s), SUM(%s), SUM(%s),
-		       SUM(%s), SUM(%s), SUM(%s), SUM(%s)
-		FROM rollup_usage_daily r
-		JOIN agents a ON a.id = r.agent_id
-		LEFT JOIN workspaces w ON w.id = r.workspace_id
-		%s
-		GROUP BY grp
-		ORDER BY %s
-		%s`, groupExpr,
-		"r.cost_nanos", "r.cost_reported_nanos", "r.cost_estimated_nanos",
-		"r.unpriced_input_tokens", "r.unpriced_output_tokens",
-		"r.unpriced_cache_read_tokens", "r.unpriced_cache_write_tokens",
-		where, orderExpr, limitClause), args...)
-	if err != nil {
-		return nil, fmt.Errorf("aggregating usage: %w", err)
-	}
-	defer rows.Close()
+	var (
+		out      []UsageRow
+		distinct map[string]int64
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		rows, err := s.store.ReadDB().QueryContext(gctx, fmt.Sprintf(`
+			SELECT %s AS grp,
+			       SUM(r.sessions), SUM(r.messages),
+			       SUM(r.input_tokens), SUM(r.output_tokens),
+			       SUM(r.cache_read_tokens), SUM(r.cache_write_tokens),
+			       SUM(%s), SUM(%s), SUM(%s),
+			       SUM(%s), SUM(%s), SUM(%s), SUM(%s)
+			FROM rollup_usage_daily r
+			JOIN agents a ON a.id = r.agent_id
+			LEFT JOIN workspaces w ON w.id = r.workspace_id
+			%s
+			GROUP BY grp
+			ORDER BY %s
+			%s`, groupExpr,
+			"r.cost_nanos", "r.cost_reported_nanos", "r.cost_estimated_nanos",
+			"r.unpriced_input_tokens", "r.unpriced_output_tokens",
+			"r.unpriced_cache_read_tokens", "r.unpriced_cache_write_tokens",
+			where, orderExpr, limitClause), args...)
+		if err != nil {
+			return fmt.Errorf("aggregating usage: %w", err)
+		}
+		defer rows.Close()
 
-	var out []UsageRow
-	for rows.Next() {
-		var r UsageRow
-		var amount, reported, estimated pricing.Amount
-		var unpriced TokenTotals
-		if err := rows.Scan(&r.Group, &r.Sessions, &r.Messages,
-			&r.Tokens.Input, &r.Tokens.Output,
-			&r.Tokens.CacheRead, &r.Tokens.CacheWrite,
-			&amount, &reported, &estimated,
-			&unpriced.Input, &unpriced.Output,
-			&unpriced.CacheRead, &unpriced.CacheWrite); err != nil {
-			return nil, err
+		for rows.Next() {
+			var r UsageRow
+			var amount, reported, estimated pricing.Amount
+			var unpriced TokenTotals
+			if err := rows.Scan(&r.Group, &r.Sessions, &r.Messages,
+				&r.Tokens.Input, &r.Tokens.Output,
+				&r.Tokens.CacheRead, &r.Tokens.CacheWrite,
+				&amount, &reported, &estimated,
+				&unpriced.Input, &unpriced.Output,
+				&unpriced.CacheRead, &unpriced.CacheWrite); err != nil {
+				return err
+			}
+			r.CostUSD = amount.USD()
+			r.CostUSDExact = amount.String()
+			r.CostReportedUSD = reported.USD()
+			r.CostReportedUSDExact = reported.String()
+			r.CostEstimatedUSD = estimated.USD()
+			r.CostEstimatedUSDExact = estimated.String()
+			r.HasUnpriced = tokenTotal(unpriced) > 0
+			if r.HasUnpriced {
+				r.UnpricedTokenTypes = &unpriced
+			}
+			out = append(out, r)
 		}
-		r.CostUSD = amount.USD()
-		r.CostUSDExact = amount.String()
-		r.CostReportedUSD = reported.USD()
-		r.CostReportedUSDExact = reported.String()
-		r.CostEstimatedUSD = estimated.USD()
-		r.CostEstimatedUSDExact = estimated.String()
-		r.HasUnpriced = tokenTotal(unpriced) > 0
-		if r.HasUnpriced {
-			r.UnpricedTokenTypes = &unpriced
+		return rows.Err()
+	})
+	g.Go(func() error {
+		d, err := s.distinctUsageSessions(gctx, f)
+		if err != nil {
+			return err
 		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
+		distinct = d
+		return nil
+	})
+	if err := g.Wait(); err != nil {
 		return nil, err
 	}
 
-	// Session counts are NOT additive across rollup rows: a session that
-	// spans models (or days, for the non-day groups) appears in several
-	// rows, and SUM would count it once per row. Recompute the counts as
-	// true distinct sessions per group from message usage.
-	distinct, err := s.distinctUsageSessions(ctx, f)
-	if err != nil {
-		return nil, err
-	}
 	for i := range out {
 		out[i].Sessions = distinct[out[i].Group]
+		if f.GroupBy == "day-agent" {
+			if day, agent, ok := strings.Cut(out[i].Group, "\x1f"); ok {
+				out[i].Group = day
+				out[i].Agent = agent
+			}
+		}
 	}
 	return out, nil
 }

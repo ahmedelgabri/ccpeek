@@ -23,38 +23,36 @@ interface TimelineFilters {
 async function fetchDailyCostByAgent(
   f: TimelineFilters,
 ): Promise<TimelineSeries[]> {
-  const agents = f.agent
-    ? [f.agent]
-    : (
-        (await api.usage({
-          group: "agent",
-          since: f.since,
-          until: f.until,
-          model: f.model,
-        })) ?? []
-      )
-        .map((a) => a.group)
-        .filter(Boolean);
-  const results = await Promise.all(
-    agents.map(async (agent) => {
-      const rows = await api.usage({
-        group: "day",
-        agent,
-        since: f.since,
-        until: f.until,
-        model: f.model,
-      });
-      const byDay = new Map<string, TimelinePoint>();
-      for (const r of rows ?? []) {
-        byDay.set(r.group, {
-          value: r.costUSD,
-          incomplete: Boolean(r.hasUnpriced),
-        });
-      }
-      return { name: agent, byDay };
-    }),
-  );
-  return results.filter((s) => s.byDay.size > 0);
+  const rows =
+    (await api.usage({
+      group: "day-agent",
+      agent: f.agent,
+      since: f.since,
+      until: f.until,
+      model: f.model,
+    })) ?? [];
+  const byAgent = new Map<
+    string,
+    { total: number; byDay: Map<string, TimelinePoint> }
+  >();
+  for (const r of rows) {
+    const agentName = r.agent || f.agent || "";
+    if (!agentName) continue;
+    let bucket = byAgent.get(agentName);
+    if (!bucket) {
+      bucket = { total: 0, byDay: new Map<string, TimelinePoint>() };
+      byAgent.set(agentName, bucket);
+    }
+    bucket.total += r.costUSD;
+    bucket.byDay.set(r.group, {
+      value: r.costUSD,
+      incomplete: Boolean(r.hasUnpriced),
+    });
+  }
+  return [...byAgent.entries()]
+    .filter(([, b]) => b.byDay.size > 0)
+    .toSorted((a, b) => b[1].total - a[1].total)
+    .map(([name, b]) => ({ name, byDay: b.byDay }));
 }
 
 const fmtAxisDollars = (v: number) => `$${v}`;

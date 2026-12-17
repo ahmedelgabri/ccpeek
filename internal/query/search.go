@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/ahmedelgabri/ccpeek/internal/db"
+	"golang.org/x/sync/errgroup"
 )
 
 // SearchHit is one result of the `search` op. Message hits resolve to
@@ -62,47 +65,74 @@ func (s *Service) Find(ctx context.Context, q string, f SearchFilter) (FindResul
 	}
 	f.Limit = SearchLimit.Max
 
-	msgCount, artCount, err := s.countFTS(ctx, q, f)
-	if err != nil {
+	var (
+		msgCount, artCount, cmdCount, fileCount int
+		msgHits, artHits, cmdHits, fileHits     []SearchHit
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		mc, ac, err := s.countFTS(gctx, q, f)
+		if err != nil {
+			return err
+		}
+		msgCount, artCount = mc, ac
+		if mc == 0 && ac == 0 {
+			return nil
+		}
+		fg, fctx := errgroup.WithContext(gctx)
+		if mc > 0 {
+			fg.Go(func() error {
+				mf := f
+				mf.Scope = "message"
+				hits, err := s.search(fctx, q, mf, nil)
+				if err != nil {
+					return err
+				}
+				msgHits = hits
+				return nil
+			})
+		}
+		if ac > 0 {
+			fg.Go(func() error {
+				af := f
+				af.Scope = "artifact"
+				hits, err := s.search(fctx, q, af, nil)
+				if err != nil {
+					return err
+				}
+				artHits = hits
+				return nil
+			})
+		}
+		return fg.Wait()
+	})
+	g.Go(func() error {
+		cf := f
+		cf.Scope = "command"
+		hits, err := s.searchToolText(gctx, q, cf, &cmdCount)
+		if err != nil {
+			return err
+		}
+		cmdHits = hits
+		return nil
+	})
+	g.Go(func() error {
+		ff := f
+		ff.Scope = "file"
+		hits, err := s.searchToolText(gctx, q, ff, &fileCount)
+		if err != nil {
+			return err
+		}
+		fileHits = hits
+		return nil
+	})
+	if err := g.Wait(); err != nil {
 		return FindResults{}, err
 	}
 	out.Counts["message"] = msgCount
 	out.Counts["artifact"] = artCount
-
-	var msgHits, artHits, cmdHits, fileHits []SearchHit
-	if msgCount > 0 {
-		mf := f
-		mf.Scope = "message"
-		msgHits, err = s.search(ctx, q, mf, nil)
-		if err != nil {
-			return FindResults{}, err
-		}
-	}
-	var cmdCount, fileCount int
-	cf := f
-	cf.Scope = "command"
-	cmdHits, err = s.searchToolText(ctx, q, cf, &cmdCount)
-	if err != nil {
-		return FindResults{}, err
-	}
 	out.Counts["command"] = cmdCount
-
-	ff := f
-	ff.Scope = "file"
-	fileHits, err = s.searchToolText(ctx, q, ff, &fileCount)
-	if err != nil {
-		return FindResults{}, err
-	}
 	out.Counts["file"] = fileCount
-
-	if artCount > 0 {
-		af := f
-		af.Scope = "artifact"
-		artHits, err = s.search(ctx, q, af, nil)
-		if err != nil {
-			return FindResults{}, err
-		}
-	}
 
 	groups := [][]SearchHit{msgHits, cmdHits, fileHits, artHits}
 	for i := range f.Limit {
@@ -260,9 +290,11 @@ func (s *Service) search(ctx context.Context, q string, f SearchFilter, count *i
 func (s *Service) searchToolText(ctx context.Context, q string, f SearchFilter, count *int) ([]SearchHit, error) {
 	column := "tc.file_path"
 	scopePred := "tc.file_path <> ''"
+	indexHint := " INDEXED BY " + db.IdxToolCallsFile
 	if f.Scope == "command" {
 		column = "tc.command"
 		scopePred = "tc.kind = 'shell' AND tc.command <> ''"
+		indexHint = " INDEXED BY " + db.IdxToolCallsShellCmd
 	}
 	total := "0"
 	if count != nil {
@@ -273,14 +305,14 @@ func (s *Service) searchToolText(ctx context.Context, q string, f SearchFilter, 
 	args := []any{q}
 	if f.Agent == "" && f.Project == "" {
 		// Defer joining sessions and agents until after LIMIT so scans over
-		// idx_tool_calls_shell_cmd / idx_tool_calls_file only look up session
-		// metadata for the top hits.
+		// covering idx_tool_calls_shell_cmd / idx_tool_calls_file never touch
+		// the tool_calls table heap (input_json/old_text/new_text/result_content).
 		args = append(args, f.Limit)
 		querySQL = `
 		WITH hits AS (
 		SELECT tc.id, tc.started_at, tc.session_id, tc.message_seq, tc.seq, ` + total + ` AS total, ` + column + ` AS body,
 			instr(lower(` + column + `), lower(?1)) AS pos
-		FROM tool_calls tc
+		FROM tool_calls tc` + indexHint + `
 		WHERE ` + scopePred + ` AND instr(lower(` + column + `), lower(?1)) > 0
 		ORDER BY tc.started_at DESC, tc.id DESC LIMIT ?2
 		)

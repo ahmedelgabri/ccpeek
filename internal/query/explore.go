@@ -14,6 +14,7 @@ import (
 
 	"github.com/ahmedelgabri/ccpeek/internal/db"
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
+	"golang.org/x/sync/errgroup"
 )
 
 // AgentStat is one agent's slice of the overview.
@@ -152,188 +153,216 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	rdb := s.store.ReadDB()
 	st := &Stats{}
 
-	// Scan findings count only ACTIVE ones: a finding the user ignored must
-	// not keep the overview tile in its warning state. The ignore-match
-	// rule lives in db so every surface reading it agrees.
-	//
-	// The commands count carries the SAME `command <> ''` predicate the
-	// Commands list applies: a shell call whose command text never
-	// normalized is not browsable, so counting it made the tile promise
-	// rows the browser can never show — the ArtifactKinds mismatch again,
-	// a count answering a different question than the list beneath it.
-	err := rdb.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM sessions),
-		       (SELECT COUNT(*) FROM workspaces w WHERE w.canonical_path <> ''
-		        AND EXISTS (SELECT 1 FROM session_workspaces sw WHERE sw.workspace_id = w.id)),
-		       (SELECT COUNT(*) FROM messages),
-		       (SELECT COUNT(*) FROM tool_calls),
-		       (SELECT COUNT(*) FROM tool_calls INDEXED BY `+db.IdxToolCallsShellCmd+` WHERE kind = 'shell' AND command <> ''),
-		       (SELECT COUNT(*) FROM artifacts),
-		       (SELECT COUNT(*) FROM scan_findings f WHERE NOT `+db.ScanIgnoredSQL("f")+`)`).
-		Scan(&st.Sessions, &st.Projects, &st.Messages, &st.ToolCalls, &st.Commands,
-			&st.Artifacts, &st.ScanFindings)
-	if err != nil {
-		return nil, fmt.Errorf("overview counts: %w", err)
-	}
+	g, gctx := errgroup.WithContext(ctx)
 
-	var totalAmount, monthAmount pricing.Amount
-	err = rdb.QueryRowContext(ctx, fmt.Sprintf(`
-		SELECT COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0),
-		       COALESCE(SUM(%s), 0),
-		       COALESCE(SUM(CASE WHEN day >= strftime('%%Y-%%m-01', 'now') THEN %s ELSE 0 END), 0),
-		       COALESCE(SUM(%s), 0),
-		       COALESCE(SUM(CASE WHEN day >= strftime('%%Y-%%m-01', 'now') THEN %s ELSE 0 END), 0)
-		FROM rollup_usage_daily r`, costColumn, costColumn,
-		unpricedExpr, unpricedExpr)).
-		Scan(&st.Tokens, &totalAmount, &monthAmount,
-			&st.UnpricedTokens, &st.CostMonthUnpricedTokens)
-	if err != nil {
-		return nil, fmt.Errorf("overview totals: %w", err)
-	}
-	st.CostUSD, st.CostUSDExact = totalAmount.USD(), totalAmount.String()
-	st.CostMonthUSD, st.CostMonthUSDExact = monthAmount.USD(), monthAmount.String()
+	// 1. Headline counts. Messages read from session_rollups when clean and
+	// complete (avoiding a full scan of the messages B-tree); tool_calls total
+	// is summed from the tool-kinds query below.
+	g.Go(func() error {
+		return rdb.QueryRowContext(gctx, `
+			SELECT (SELECT COUNT(*) FROM sessions),
+			       (SELECT COUNT(*) FROM workspaces w WHERE w.canonical_path <> ''
+			        AND EXISTS (SELECT 1 FROM session_workspaces sw WHERE sw.workspace_id = w.id)),
+			       CASE WHEN (SELECT COUNT(*) FROM session_rollups) = (SELECT COUNT(*) FROM sessions)
+			             AND NOT EXISTS (SELECT 1 FROM dirty_sessions)
+			             AND COALESCE((SELECT value FROM meta WHERE key = 'rollups_full'), '0') <> '1'
+			            THEN (SELECT COALESCE(SUM(messages), 0) FROM session_rollups)
+			            ELSE (SELECT COUNT(*) FROM messages) END,
+			       (SELECT COUNT(*) FROM tool_calls INDEXED BY `+db.IdxToolCallsShellCmd+` WHERE kind = 'shell' AND command <> ''),
+			       (SELECT COUNT(*) FROM artifacts),
+			       (SELECT COUNT(*) FROM scan_findings f WHERE NOT `+db.ScanIgnoredSQL("f")+`)`).
+			Scan(&st.Sessions, &st.Projects, &st.Messages, &st.Commands,
+				&st.Artifacts, &st.ScanFindings)
+	})
 
-	// Per-agent: session counts from the hub, usage from one grouped rollup scan.
-	rows, err := rdb.QueryContext(ctx, fmt.Sprintf(`
-		SELECT a.slug,
-		       COALESCE(se.sessions, 0),
-		       COALESCE(se.last_active, ''),
-		       COALESCE(r.tokens, 0),
-		       COALESCE(r.cost, 0),
-		       COALESCE(r.unpriced, 0)
-		FROM agents a
-		LEFT JOIN (
-			SELECT agent_id, COUNT(*) AS sessions, MAX(modified_at) AS last_active
-			FROM sessions GROUP BY agent_id
-		) se ON se.agent_id = a.id
-		LEFT JOIN (
-			SELECT agent_id,
-			       SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) AS tokens,
-			       SUM(%s) AS cost,
-			       SUM(%s) AS unpriced
-			FROM rollup_usage_daily r GROUP BY agent_id
-		) r ON r.agent_id = a.id
-		ORDER BY 5 DESC, 2 DESC`, costColumn, unpricedExpr))
-	if err != nil {
-		return nil, fmt.Errorf("agent stats: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var a AgentStat
-		var amount pricing.Amount
-		if err := rows.Scan(&a.Agent, &a.Sessions, &a.LastActive, &a.Tokens,
-			&amount, &a.UnpricedTokens); err != nil {
-			return nil, err
+	// 2. Rollup token & cost totals.
+	g.Go(func() error {
+		var totalAmount, monthAmount pricing.Amount
+		err := rdb.QueryRowContext(gctx, fmt.Sprintf(`
+			SELECT COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0),
+			       COALESCE(SUM(%s), 0),
+			       COALESCE(SUM(CASE WHEN day >= strftime('%%Y-%%m-01', 'now') THEN %s ELSE 0 END), 0),
+			       COALESCE(SUM(%s), 0),
+			       COALESCE(SUM(CASE WHEN day >= strftime('%%Y-%%m-01', 'now') THEN %s ELSE 0 END), 0)
+			FROM rollup_usage_daily r`, costColumn, costColumn,
+			unpricedExpr, unpricedExpr)).
+			Scan(&st.Tokens, &totalAmount, &monthAmount,
+				&st.UnpricedTokens, &st.CostMonthUnpricedTokens)
+		if err != nil {
+			return fmt.Errorf("overview totals: %w", err)
 		}
-		a.CostUSD, a.CostUSDExact = amount.USD(), amount.String()
-		if a.Sessions > 0 {
-			st.Agents = append(st.Agents, a)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
+		st.CostUSD, st.CostUSDExact = totalAmount.USD(), totalAmount.String()
+		st.CostMonthUSD, st.CostMonthUSDExact = monthAmount.USD(), monthAmount.String()
+		return nil
+	})
 
-	// Keep sparse UTC days across the archive. Calendar links filter by
-	// modified_at, while a session can contribute usage on multiple days.
-	// Union session modified_at days with rollup_usage_daily days so Day 1
-	// spend of a multi-day session is never dropped when no other session
-	// ended on Day 1.
-	rows, err = rdb.QueryContext(ctx, fmt.Sprintf(`
-		WITH sess_days AS (
-			SELECT substr(modified_at, 1, 10) AS day, COUNT(*) AS n
-			FROM sessions
-			WHERE modified_at <> ''
-			GROUP BY 1
-		),
-		rollup_days AS (
-			SELECT r.day,
-			       SUM(r.%s) AS cost,
-			       SUM(%s) AS unpriced
-			FROM rollup_usage_daily r
-			WHERE r.day <> ''
-			GROUP BY r.day
-		),
-		usage_sess AS (
-			SELECT day, COUNT(DISTINCT session_id) AS n
-			FROM rollup_session_days
-			WHERE day <> ''
-			GROUP BY day
-		),
-		all_days AS (
-			SELECT day FROM sess_days
-			UNION
-			SELECT day FROM rollup_days
-		)
-		SELECT d.day, COALESCE(sd.n, 0),
-		       MAX(COALESCE(sd.n, 0), COALESCE(us.n, 0)),
-		       COALESCE(rd.cost, 0),
-		       COALESCE(rd.unpriced, 0)
-		FROM all_days d
-		LEFT JOIN sess_days sd ON sd.day = d.day
-		LEFT JOIN usage_sess us ON us.day = d.day
-		LEFT JOIN rollup_days rd ON rd.day = d.day
-		ORDER BY d.day`, costColumn, unpricedExpr))
-	if err != nil {
-		return nil, fmt.Errorf("activity: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var d DayActivity
-		var amount pricing.Amount
-		if err := rows.Scan(&d.Day, &d.UpdatedSessions, &d.Sessions, &amount,
-			&d.UnpricedTokens); err != nil {
-			return nil, err
+	// 3. Per-agent: session counts from the hub, usage from one grouped rollup scan.
+	g.Go(func() error {
+		rows, err := rdb.QueryContext(gctx, fmt.Sprintf(`
+			SELECT a.slug,
+			       COALESCE(se.sessions, 0),
+			       COALESCE(se.last_active, ''),
+			       COALESCE(r.tokens, 0),
+			       COALESCE(r.cost, 0),
+			       COALESCE(r.unpriced, 0)
+			FROM agents a
+			LEFT JOIN (
+				SELECT agent_id, COUNT(*) AS sessions, MAX(modified_at) AS last_active
+				FROM sessions GROUP BY agent_id
+			) se ON se.agent_id = a.id
+			LEFT JOIN (
+				SELECT agent_id,
+				       SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) AS tokens,
+				       SUM(%s) AS cost,
+				       SUM(%s) AS unpriced
+				FROM rollup_usage_daily r GROUP BY agent_id
+			) r ON r.agent_id = a.id
+			ORDER BY 5 DESC, 2 DESC`, costColumn, unpricedExpr))
+		if err != nil {
+			return fmt.Errorf("agent stats: %w", err)
 		}
-		d.CostUSD, d.CostUSDExact = amount.USD(), amount.String()
-		st.Activity = append(st.Activity, d)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-
-	rows, err = rdb.QueryContext(ctx, `
-		SELECT cwd, COUNT(*), COALESCE(MAX(modified_at), '')
-		FROM sessions WHERE cwd <> ''
-		GROUP BY cwd ORDER BY 3 DESC LIMIT 8`)
-	if err != nil {
-		return nil, fmt.Errorf("workspaces: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var w WorkspaceStat
-		if err := rows.Scan(&w.Path, &w.Sessions, &w.LastActive); err != nil {
-			return nil, err
+		defer rows.Close()
+		var agents []AgentStat
+		for rows.Next() {
+			var a AgentStat
+			var amount pricing.Amount
+			if err := rows.Scan(&a.Agent, &a.Sessions, &a.LastActive, &a.Tokens,
+				&amount, &a.UnpricedTokens); err != nil {
+				return err
+			}
+			a.CostUSD, a.CostUSDExact = amount.USD(), amount.String()
+			if a.Sessions > 0 {
+				agents = append(agents, a)
+			}
 		}
-		st.Workspaces = append(st.Workspaces, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-
-	rows, err = rdb.QueryContext(ctx, `
-		SELECT kind, COUNT(*) FROM tool_calls GROUP BY kind ORDER BY 2 DESC`)
-	if err != nil {
-		return nil, fmt.Errorf("tool kinds: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var k KindCount
-		if err := rows.Scan(&k.Kind, &k.Count); err != nil {
-			return nil, err
+		if err := rows.Err(); err != nil {
+			return err
 		}
-		st.ToolKinds = append(st.ToolKinds, k)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
+		st.Agents = agents
+		return nil
+	})
 
-	st.RecentFiles, err = s.RecentFiles(ctx, "")
-	if err != nil {
+	// 4. Activity heatmap.
+	g.Go(func() error {
+		rows, err := rdb.QueryContext(gctx, fmt.Sprintf(`
+			WITH sess_days AS (
+				SELECT substr(modified_at, 1, 10) AS day, COUNT(*) AS n
+				FROM sessions
+				WHERE modified_at <> ''
+				GROUP BY 1
+			),
+			rollup_days AS (
+				SELECT r.day,
+				       SUM(r.%s) AS cost,
+				       SUM(%s) AS unpriced
+				FROM rollup_usage_daily r
+				WHERE r.day <> ''
+				GROUP BY r.day
+			),
+			usage_sess AS (
+				SELECT day, COUNT(DISTINCT session_id) AS n
+				FROM rollup_session_days
+				WHERE day <> ''
+				GROUP BY day
+			),
+			all_days AS (
+				SELECT day FROM sess_days
+				UNION
+				SELECT day FROM rollup_days
+			)
+			SELECT d.day, COALESCE(sd.n, 0),
+			       MAX(COALESCE(sd.n, 0), COALESCE(us.n, 0)),
+			       COALESCE(rd.cost, 0),
+			       COALESCE(rd.unpriced, 0)
+			FROM all_days d
+			LEFT JOIN sess_days sd ON sd.day = d.day
+			LEFT JOIN usage_sess us ON us.day = d.day
+			LEFT JOIN rollup_days rd ON rd.day = d.day
+			ORDER BY d.day`, costColumn, unpricedExpr))
+		if err != nil {
+			return fmt.Errorf("activity: %w", err)
+		}
+		defer rows.Close()
+		var activity []DayActivity
+		for rows.Next() {
+			var d DayActivity
+			var amount pricing.Amount
+			if err := rows.Scan(&d.Day, &d.UpdatedSessions, &d.Sessions, &amount,
+				&d.UnpricedTokens); err != nil {
+				return err
+			}
+			d.CostUSD, d.CostUSDExact = amount.USD(), amount.String()
+			activity = append(activity, d)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		st.Activity = activity
+		return nil
+	})
+
+	// 5. Recent workspaces.
+	g.Go(func() error {
+		rows, err := rdb.QueryContext(gctx, `
+			SELECT cwd, COUNT(*), COALESCE(MAX(modified_at), '')
+			FROM sessions WHERE cwd <> ''
+			GROUP BY cwd ORDER BY 3 DESC LIMIT 8`)
+		if err != nil {
+			return fmt.Errorf("workspaces: %w", err)
+		}
+		defer rows.Close()
+		var workspaces []WorkspaceStat
+		for rows.Next() {
+			var w WorkspaceStat
+			if err := rows.Scan(&w.Path, &w.Sessions, &w.LastActive); err != nil {
+				return err
+			}
+			workspaces = append(workspaces, w)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		st.Workspaces = workspaces
+		return nil
+	})
+
+	// 6. Tool kinds distribution (also yields st.ToolCalls total).
+	g.Go(func() error {
+		rows, err := rdb.QueryContext(gctx, `
+			SELECT kind, COUNT(*) FROM tool_calls GROUP BY kind ORDER BY 2 DESC`)
+		if err != nil {
+			return fmt.Errorf("tool kinds: %w", err)
+		}
+		defer rows.Close()
+		var kinds []KindCount
+		total := 0
+		for rows.Next() {
+			var k KindCount
+			if err := rows.Scan(&k.Kind, &k.Count); err != nil {
+				return err
+			}
+			total += k.Count
+			kinds = append(kinds, k)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		st.ToolKinds = kinds
+		st.ToolCalls = total
+		return nil
+	})
+
+	// 7. Recent file edits.
+	g.Go(func() error {
+		files, err := s.RecentFiles(gctx, "")
+		if err != nil {
+			return err
+		}
+		st.RecentFiles = files
+		return nil
+	})
+
+	if err := g.Wait(); err != nil {
 		return nil, err
 	}
 	return st, nil

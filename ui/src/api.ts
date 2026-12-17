@@ -313,6 +313,7 @@ export interface ToolCallDetail extends ToolCallRow {
 
 export interface UsageRow {
   group: string;
+  agent?: string;
   sessions: number;
   messages: number;
   tokens: TokenTotals;

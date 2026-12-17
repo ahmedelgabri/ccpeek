@@ -212,11 +212,11 @@ func Registry() []Op {
 		},
 		{
 			Name: "usage",
-			Desc: "Token and cost aggregates from all agents, grouped by day, model, project, or agent, with optional date range and model filter. Unpriced groups are flagged.",
+			Desc: "Token and cost aggregates from all agents, grouped by day, model, project, agent, or day-agent, with optional date range and model filter. Unpriced groups are flagged.",
 			Params: []Param{
 				{
 					Name: "group", Type: "string", Default: "day",
-					Desc: "Group by: day | model | project | agent (default day)",
+					Desc: "Group by: day | model | project | agent | day-agent (default day)",
 				},
 				agentParam,
 				{Name: "model", Type: "string", Desc: "Filter to one model"},
