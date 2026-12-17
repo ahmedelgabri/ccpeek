@@ -10,9 +10,15 @@
 package webui
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io/fs"
+	"mime"
 	"net/http"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // Embedded reports whether this binary carries the built SPA — true
@@ -49,6 +55,20 @@ func Handler(prefix string) http.Handler {
 	return handlerFrom(sub, prefix)
 }
 
+type cachedGzip struct {
+	data        []byte
+	contentType string
+}
+
+func isCompressibleAsset(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".js", ".mjs", ".css", ".html", ".svg", ".json", ".wasm", ".txt":
+		return true
+	default:
+		return false
+	}
+}
+
 func handlerFrom(sub fs.FS, prefix string) http.Handler {
 	if _, err := fs.Stat(sub, "index.html"); err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +78,59 @@ func handlerFrom(sub fs.FS, prefix string) http.Handler {
 		})
 	}
 	fileServer := http.FileServer(http.FS(sub))
+	var gzCache sync.Map // asset path -> *cachedGzip
+
+	serveGzip := func(w http.ResponseWriter, r *http.Request, name string) bool {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			return false
+		}
+		if r.Header.Get("Range") != "" || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			return false
+		}
+		if !isCompressibleAsset(name) {
+			return false
+		}
+		var entry *cachedGzip
+		if v, ok := gzCache.Load(name); ok {
+			entry = v.(*cachedGzip)
+		} else {
+			raw, err := fs.ReadFile(sub, name)
+			if err != nil {
+				return false
+			}
+			if len(raw) < 512 {
+				gzCache.Store(name, (*cachedGzip)(nil))
+				return false
+			}
+			var buf bytes.Buffer
+			gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+			if err != nil {
+				return false
+			}
+			_, _ = gz.Write(raw)
+			if err := gz.Close(); err != nil {
+				return false
+			}
+			ct := mime.TypeByExtension(filepath.Ext(name))
+			if ct == "" {
+				ct = http.DetectContentType(raw)
+			}
+			entry = &cachedGzip{data: buf.Bytes(), contentType: ct}
+			gzCache.Store(name, entry)
+		}
+		if entry == nil {
+			return false
+		}
+		w.Header().Set("Content-Type", entry.contentType)
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.Header().Set("Content-Length", strconv.Itoa(len(entry.data)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(entry.data)
+		}
+		return true
+	}
 
 	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 'wasm-unsafe-eval' lets the syntax highlighter (@pierre/highlights)
@@ -77,9 +150,26 @@ func handlerFrom(sub fs.FS, prefix string) http.Handler {
 			}
 		} else {
 			if info, err := fs.Stat(sub, path); err == nil && !info.IsDir() {
+				if strings.HasPrefix(path, "assets/") {
+					// Vite embeds a content hash in every filename under assets/,
+					// so browsers can cache them indefinitely and revalidate cleanly.
+					etag := `"` + path + `"`
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					w.Header().Set("ETag", etag)
+					if r.Header.Get("If-None-Match") == etag {
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+				}
+				if serveGzip(w, r, path) {
+					return
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
+		}
+		if serveGzip(w, r, "index.html") {
+			return
 		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/"

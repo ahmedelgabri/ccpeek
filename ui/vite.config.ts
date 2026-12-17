@@ -12,8 +12,7 @@ export default defineConfig({
   resolve: {
     // Only @pierre/diffs' unused Shiki backends reach these; see the stub.
     alias: [
-      /^shiki\/langs$/,
-      /^shiki\/wasm$/,
+      /^shiki(?:\/.*)?$/,
       /^@pierre\/theming\/themes$/,
       /^@pierre\/highlights\/themes\/loader$/,
     ].map((find) => ({
@@ -26,10 +25,6 @@ export default defineConfig({
   build: {
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
-    // Assets ship embedded in the binary and serve from localhost, so
-    // chunk size is a non-issue — the echarts
-    // chunk trips the default 500 kB warning.
-    chunkSizeWarningLimit: 1024,
   },
   server: {
     proxy: {

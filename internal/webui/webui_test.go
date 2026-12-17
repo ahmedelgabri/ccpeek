@@ -76,4 +76,32 @@ func TestBuiltUIServesIndexWithFallback(t *testing.T) {
 	if links := rec.Header().Values("Link"); len(links) != 0 {
 		t.Errorf("GET /?week=latest Link headers = %v, want none", links)
 	}
+
+	// Hashed assets receive immutable caching, ETag/304, and cached gzip when accepted.
+	bigAsset := strings.Repeat("console.log('ccpeek');\n", 64)
+	h2 := handlerFrom(fstest.MapFS{
+		"index.html":        &fstest.MapFile{Data: []byte("<html>app</html>")},
+		"assets/app-123.js": &fstest.MapFile{Data: []byte(bigAsset)},
+	}, "/")
+	req = httptest.NewRequest("GET", "/assets/app-123.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, req)
+	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("gzipped asset = %d enc=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	if !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("Cache-Control = %q, want immutable", rec.Header().Get("Cache-Control"))
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag on hashed asset")
+	}
+	req304 := httptest.NewRequest("GET", "/assets/app-123.js", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, req304)
+	if rec.Code != 304 {
+		t.Errorf("If-None-Match status = %d, want 304", rec.Code)
+	}
 }

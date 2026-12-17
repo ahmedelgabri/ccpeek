@@ -5,46 +5,11 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
+  type WheelEvent as ReactWheelEvent,
 } from "react";
-import * as echarts from "echarts/core";
-import { BarChart } from "echarts/charts";
-import {
-  DataZoomComponent,
-  GridComponent,
-  TooltipComponent,
-} from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
-import { cssColor, useResolvedTheme } from "./theme";
+import { useResolvedTheme } from "./theme";
 import { EmptyNote, Panel } from "./ui";
 import { DAY_MS, utcDay } from "./time";
-
-echarts.use([
-  BarChart,
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-  CanvasRenderer,
-]);
-
-// Canvas renderers can't consume CSS variables, so the chrome palette
-// resolves from the design tokens at option-build time.
-function chromePalette() {
-  return {
-    surface: cssColor("--color-surface-1"),
-    surface2: cssColor("--color-surface-2"),
-    ink: cssColor("--color-ink"),
-    inkDim: cssColor("--color-ink-dim"),
-    edge: cssColor("--color-edge"),
-    accent: cssColor("--color-accent"),
-    warn: cssColor("--color-warn"),
-  };
-}
-type ChromePalette = ReturnType<typeof chromePalette>;
-
-function withAlpha(rgb: string, alpha: number): string {
-  return rgb.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
-}
 
 /** One day of one series. `incomplete` marks a value known to be a lower
  *  bound (unpriced usage); a zero that is incomplete still draws, as a
@@ -60,11 +25,33 @@ export type TimelineSelection = {
   onRange: (range: TimelineRange | null) => void;
 };
 type DragSelection = { startX: number; currentX: number };
+type SliderDrag = {
+  mode: "left" | "right" | "move";
+  startClientX: number;
+  startZoom: [number, number];
+};
 
-// Shared by ECharts and the pointer-selection overlay so a drag is accepted
+// Shared by the SVG chart and pointer-selection overlay so a drag is accepted
 // only over the actual plot, never over its axes or the zoom slider.
 const CHART_GRID = { left: 60, right: 16, top: 26, bottom: 48 } as const;
+const CHART_HEIGHT = 192; // h-48
+const SLIDER_HEIGHT = 12;
+const SLIDER_BOTTOM = 10;
 const MIN_DRAG_PX = 4;
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 function dayMs(day: string): number {
   return Date.parse(`${day}T00:00:00Z`);
@@ -76,147 +63,49 @@ function allDays(series: TimelineSeries[]): string[] {
   ).toSorted();
 }
 
-interface OptionInputs {
-  series: TimelineSeries[];
-  days: string[];
-  pal: ChromePalette;
-  colors: Map<string, string>;
-  peakFormat: (v: number) => string;
-  valueFormat: (v: number) => string;
-  axisFormat: (v: number) => string;
+function niceUpper(maxVal: number): { max: number; ticks: number[] } {
+  if (!(maxVal > 0)) return { max: 1, ticks: [0, 1] };
+  const roughStep = maxVal / 2;
+  const pow = 10 ** Math.floor(Math.log10(roughStep));
+  const frac = roughStep / pow;
+  const niceFrac = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10;
+  const step = niceFrac * pow;
+  const top = Math.ceil(maxVal / step) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= top + step * 1e-6; v += step) {
+    ticks.push(Math.round(v * 1e9) / 1e9);
+  }
+  return { max: top, ticks };
 }
 
-function buildOption({
-  series,
-  days,
-  pal,
-  colors,
-  peakFormat,
-  valueFormat,
-  axisFormat,
-}: OptionInputs) {
-  // A little air at both ends so the first and last day's bar is drawn
-  // whole rather than half-clipped by the grid edge — on a time axis the
-  // extreme values land exactly ON the boundary.
-  const lo = dayMs(days[0]);
-  const hi = dayMs(days[days.length - 1]);
-  const pad = Math.max((hi - lo) * 0.02, 12 * 60 * 60 * 1000);
-  let peak = 0;
-  let peakDay = "";
-  let peakSeries = "";
-  for (const day of days) {
-    let total = 0;
-    for (const s of series) {
-      total += s.byDay.get(day)?.value ?? 0;
-      if (total > peak) {
-        peak = total;
-        peakDay = day;
-        peakSeries = s.name;
-      }
-    }
-  }
+function formatAxisTick(ms: number, spanMs: number): string {
+  const d = new Date(ms);
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  if (spanMs < 31 * DAY_MS) return dd;
+  const mon = SHORT_MONTHS[d.getUTCMonth()];
+  if (spanMs < 240 * DAY_MS) return `${mon} ${dd}`;
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
 
-  return {
-    backgroundColor: "transparent",
-    useUTC: true,
-    textStyle: { fontFamily: "ui-monospace, Menlo, monospace" },
-    grid: CHART_GRID,
-    tooltip: {
-      trigger: "axis",
-      axisPointer: { type: "shadow" },
-      backgroundColor: pal.surface2,
-      borderColor: pal.edge,
-      textStyle: { color: pal.ink, fontSize: 12 },
-      valueFormatter: (v: unknown) =>
-        typeof v === "number" && v > 0 ? valueFormat(v) : "—",
-    },
-    // A TIME axis, not a category axis. As categories, every day the data
-    // happened to contain sat one bar-width from the next, so a gap of a
-    // year between two active days rendered exactly like a gap of one day
-    // — the timeline was not to scale, and the shape of activity over
-    // time is the entire reason this chart exists.
-    xAxis: {
-      type: "time",
-      min: lo - pad,
-      max: hi + pad,
-      axisLine: { lineStyle: { color: pal.edge } },
-      axisTick: { show: false },
-      minInterval: DAY_MS,
-      splitNumber: hi - lo < 14 * DAY_MS ? 14 : 6,
-      axisLabel: {
-        color: pal.inkDim,
-        fontSize: 11,
-        hideOverlap: true,
-        formatter: hi - lo < 31 * DAY_MS ? "{dd}" : undefined,
-      },
-    },
-    yAxis: {
-      type: "value",
-      splitNumber: 2,
-      axisLabel: { color: pal.inkDim, fontSize: 11, formatter: axisFormat },
-      splitLine: { lineStyle: { color: pal.edge } },
-    },
-    dataZoom: [
-      // Wheel zoom remains available, but mouse-drag panning is disabled so
-      // an unmodified drag can always mean selecting a visible range.
-      { type: "inside", moveOnMouseMove: false },
-      {
-        type: "slider",
-        height: 12,
-        bottom: 10,
-        moveHandleStyle: { color: pal.edge },
-        moveHandleSize: 3,
-        borderColor: pal.edge,
-        backgroundColor: pal.surface,
-        fillerColor: withAlpha(pal.accent, 0.15),
-        handleStyle: { color: pal.accent, borderColor: pal.accent },
-        // The data shadow drew a filled silhouette of the series inside
-        // the slider; at a handful of points it read as a stray triangle
-        // rather than a preview of anything.
-        showDataShadow: false,
-        textStyle: { color: pal.inkDim, fontSize: 10 },
-      },
-    ],
-    series: series.map((s) => ({
-      name: s.name,
-      type: "bar",
-      stack: "total",
-      data: days.map((d) => {
-        const point = s.byDay.get(d);
-        return {
-          // A priced zero must not acquire the minimum height used for warnings.
-          value: [dayMs(d), point?.value || (point?.incomplete ? 0 : null)],
-          label:
-            d === peakDay && peakSeries === s.name
-              ? {
-                  show: true,
-                  position: "top",
-                  color: pal.ink,
-                  formatter: peakFormat(peak),
-                  fontSize: 12,
-                }
-              : undefined,
-          itemStyle:
-            point?.incomplete && !(point.value > 0)
-              ? { color: pal.warn, borderColor: pal.surface, borderWidth: 1 }
-              : undefined,
-        };
-      }),
-      color: colors.get(s.name),
-      // 1px surface gap between stacked segments so adjacency never
-      // rides on hue alone.
-      itemStyle: { borderColor: pal.surface, borderWidth: 0.5 },
-      barCategoryGap: "32%",
-      barMaxWidth: 44,
-      // Gives zero-value incomplete days a visible warning marker without
-      // inventing a value.
-      barMinHeight: 3,
-      // Over a year-wide axis a single day is a sliver; this keeps it on
-      // screen without inflating it into a claim about its duration.
-      barMinWidth: 1,
-      emphasis: { focus: "series" },
-    })),
-  };
+function buildXTicks(
+  viewMin: number,
+  viewMax: number,
+  plotW: number,
+): number[] {
+  const span = viewMax - viewMin;
+  if (!(span > 0) || plotW <= 0) return [];
+  const maxLabels = Math.max(2, Math.floor(plotW / 72));
+  const rawDays = Math.max(1, Math.ceil(span / DAY_MS / maxLabels));
+  const candidates = [1, 2, 3, 5, 7, 14, 30, 60, 90, 180, 365];
+  const stepDays =
+    candidates.find((c) => c >= rawDays) ?? Math.ceil(rawDays / 30) * 30;
+  const stepMs = stepDays * DAY_MS;
+  const first = Math.ceil(viewMin / DAY_MS) * DAY_MS;
+  const ticks: number[] = [];
+  for (let t = first; t <= viewMax; t += stepMs) {
+    ticks.push(t);
+  }
+  return ticks;
 }
 
 function csvCell(value: string): string {
@@ -268,67 +157,6 @@ function downloadCSV(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// useEChart binds an ECharts instance to a container that may unmount
-// and remount (filter changes swap queries and views). The instance is
-// re-created whenever it is bound to a stale DOM node — reusing one
-// across remounts renders into a detached element, i.e. a blank chart —
-// and only series are replaced so live updates keep the user's zoom.
-function useEChart(
-  el: RefObject<HTMLDivElement | null>,
-  option: Parameters<echarts.ECharts["setOption"]>[0] | null,
-  deps: unknown[],
-) {
-  const chart = useRef<echarts.ECharts>(null);
-
-  useEffect(() => {
-    if (!el.current) return undefined;
-    if (chart.current && chart.current.getDom() !== el.current) {
-      chart.current.dispose();
-      chart.current = null;
-    }
-    if (!option) {
-      chart.current?.clear();
-      return undefined;
-    }
-    chart.current ??= echarts.init(el.current);
-    chart.current.setOption(option, { replaceMerge: ["series"] });
-    // The container's height follows the data (bar count); without an
-    // explicit resize the canvas keeps its old dimensions and paints
-    // outside the panel.
-    chart.current.resize();
-    let raf = 0;
-    const onResize = () => {
-      if (raf) return;
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        chart.current?.resize();
-      });
-    };
-    window.addEventListener("resize", onResize);
-    const ro =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(onResize)
-        : null;
-    ro?.observe(el.current);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      ro?.disconnect();
-      if (raf) window.cancelAnimationFrame(raf);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-
-  useEffect(
-    () => () => {
-      chart.current?.dispose();
-      chart.current = null;
-    },
-    [],
-  );
-
-  return chart;
-}
-
 interface StackedTimelineProps extends TimelineSelection {
   label: string;
   unit: string;
@@ -340,8 +168,8 @@ interface StackedTimelineProps extends TimelineSelection {
   /** The plot's accessible name; it should say the data's table view is
    *  elsewhere on the page. */
   ariaLabel: string;
-  /** Resolves a series' color when the option is built, so theme changes
-   *  re-resolve it. Canvas cannot read CSS variables. */
+  /** Resolves a series' color when the chart renders, so theme changes
+   *  re-resolve it cleanly. */
   colorOf: (name: string) => string;
   valueFormat: (v: number) => string;
   axisFormat: (v: number) => string;
@@ -356,9 +184,8 @@ interface StackedTimelineProps extends TimelineSelection {
 }
 
 // StackedTimeline is the app's daily stacked-bar explorer: one series per
-// category on a real time axis, with range-select, wheel, and slider zoom,
-// a reset control that appears only when zoomed, and CSV export. Pages
-// fetch and shape the data; the chart behaves the same everywhere.
+// category on a real UTC time axis, with range-select, wheel, and slider zoom,
+// a reset control that appears only when zoomed, and CSV export.
 export function StackedTimeline({
   label,
   unit,
@@ -385,11 +212,31 @@ export function StackedTimeline({
   );
 
   const el = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(640);
   const theme = useResolvedTheme();
   const [hidden, setHidden] = useState<string[]>([]);
+  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  const [drag, setDrag] = useState<DragSelection | null>(null);
+  const [sliderDrag, setSliderDrag] = useState<SliderDrag | null>(null);
+  const [hoverDay, setHoverDay] = useState<string | null>(null);
+
+  useEffect(() => {
+    const node = el.current;
+    if (!node) return undefined;
+    const measure = () => {
+      const w = node.getBoundingClientRect().width;
+      if (w > 0) setWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [series.length]);
+
   const colors = useMemo(
     () => new Map(series.map((s) => [s.name, colorOf(s.name)])),
-    // The resolved canvas colors depend on the active theme.
+    // Re-resolve CSS-token colors when the theme flips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [series, colorOf, theme],
   );
@@ -397,65 +244,85 @@ export function StackedTimeline({
     () => series.filter((s) => !hidden.includes(s.name)),
     [series, hidden],
   );
-  // Memoized on the same inputs useEChart applies it for: the palette
-  // resolves CSS variables through forced style recalculations, so
-  // rebuilding it on every parent render (a table hover) was expensive.
-  const option = useMemo(
-    () =>
-      series.length > 0
-        ? buildOption({
-            series: visible,
-            days,
-            pal: chromePalette(),
-            colors,
-            peakFormat: peakFormat ?? axisFormat,
-            valueFormat,
-            axisFormat,
-          })
-        : null,
-    [series.length, visible, days, colors, peakFormat, valueFormat, axisFormat],
-  );
-  const chart = useEChart(el, option, [option]);
-  const [drag, setDrag] = useState<DragSelection | null>(null);
+
   // The parent keys the chart by its outer filters, not by live data.
   useEffect(() => onRange(null), [onRange]);
 
-  const lo = dayMs(days[0]);
-  const hi = dayMs(days[days.length - 1]);
-  useEffect(() => {
-    const instance = chart.current;
-    if (!instance || !Number.isFinite(lo)) return undefined;
-    let timer: number | undefined;
-    const syncZoom = () => {
-      window.clearTimeout(timer);
-      const raw = instance.getOption().dataZoom;
-      const zoom = Array.isArray(raw) ? raw[0] : raw;
-      if (!zoom || (zoom.start <= 0.001 && zoom.end >= 99.999)) {
-        onRange(null);
-        return;
+  const lo = days.length > 0 ? dayMs(days[0]) : NaN;
+  const hi = days.length > 0 ? dayMs(days[days.length - 1]) : NaN;
+  const pad = Number.isFinite(lo)
+    ? Math.max((hi - lo) * 0.02, 12 * 60 * 60 * 1000)
+    : 0;
+  const fullMin = lo - pad;
+  const fullMax = hi + pad;
+  const viewMin = zoom ? zoom[0] : fullMin;
+  const viewMax = zoom ? zoom[1] : fullMax;
+
+  const plotW = Math.max(1, width - CHART_GRID.left - CHART_GRID.right);
+  const plotH = Math.max(1, CHART_HEIGHT - CHART_GRID.top - CHART_GRID.bottom);
+  const viewSpan = Math.max(1, viewMax - viewMin);
+
+  const xOf = (ms: number) =>
+    CHART_GRID.left + ((ms - viewMin) / viewSpan) * plotW;
+  const msOf = (x: number) =>
+    viewMin + ((x - CHART_GRID.left) / plotW) * viewSpan;
+
+  const applyZoom = (nextStart: number, nextEnd: number) => {
+    if (!Number.isFinite(lo)) return;
+    const clampedStart = Math.max(fullMin, Math.min(nextStart, fullMax));
+    const clampedEnd = Math.max(fullMin, Math.min(nextEnd, fullMax));
+    if (clampedEnd - clampedStart < 60_000) return;
+    const fullSpan = fullMax - fullMin;
+    if (
+      clampedStart <= fullMin + fullSpan * 0.001 &&
+      clampedEnd >= fullMax - fullSpan * 0.001
+    ) {
+      setZoom(null);
+      onRange(null);
+      return;
+    }
+    setZoom([clampedStart, clampedEnd]);
+    // The API accepts inclusive days. Only include midnight samples inside
+    // the selected interval, and never widen the query into axis padding.
+    const since = utcDay(
+      new Date(Math.max(lo, Math.ceil(clampedStart / DAY_MS) * DAY_MS)),
+    );
+    const until = utcDay(new Date(Math.max(lo, Math.min(clampedEnd, hi))));
+    onRange({ since: since > until ? until : since, until });
+  };
+
+  const resetZoom = () => {
+    setZoom(null);
+    onRange(null);
+  };
+
+  // Precompute visible bars, stack heights, y-scale, and peak label.
+  const chartData = useMemo(() => {
+    if (!Number.isFinite(lo) || days.length === 0) {
+      return null;
+    }
+    const visibleDays: { day: string; ms: number; total: number }[] = [];
+    let peak = 0;
+    let peakDay = "";
+    for (const day of days) {
+      const ms = dayMs(day);
+      if (ms < viewMin - DAY_MS || ms > viewMax + DAY_MS) continue;
+      let total = 0;
+      for (const s of visible) {
+        total += s.byDay.get(day)?.value ?? 0;
       }
-      const { startValue, endValue } = zoom;
-      if (typeof startValue !== "number" || typeof endValue !== "number")
-        return;
-      // The API accepts inclusive days. Only include midnight samples inside
-      // the selected interval, and coalesce wheel and slider events.
-      // The time axis is padded so the outer bars aren't clipped. Never
-      // widen the query to include dates in that padding.
-      const since = utcDay(
-        new Date(Math.max(lo, Math.ceil(startValue / DAY_MS) * DAY_MS)),
-      );
-      const until = utcDay(new Date(Math.max(lo, Math.min(endValue, hi))));
-      timer = window.setTimeout(
-        () => onRange({ since: since > until ? until : since, until }),
-        120,
-      );
-    };
-    instance.on("datazoom", syncZoom);
-    return () => {
-      window.clearTimeout(timer);
-      instance.off("datazoom", syncZoom);
-    };
-  }, [chart, lo, hi, onRange]);
+      visibleDays.push({ day, ms, total });
+      if (total > peak) {
+        peak = total;
+        peakDay = day;
+      }
+    }
+    const yScale = niceUpper(peak);
+    const pxPerDay = (DAY_MS / viewSpan) * plotW;
+    const barW = Math.max(2, Math.min(44, pxPerDay * 0.68));
+    const xTicks = buildXTicks(viewMin, viewMax, plotW);
+    return { visibleDays, peak, peakDay, yScale, barW, xTicks };
+  }, [days, lo, viewMin, viewMax, viewSpan, visible, plotW]);
 
   const pointInPlot = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -469,8 +336,43 @@ export function StackedTimeline({
     };
   };
 
+  const updateHover = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!chartData || chartData.visibleDays.length === 0) {
+      setHoverDay(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    if (
+      x < CHART_GRID.left ||
+      x > rect.width - CHART_GRID.right ||
+      y < CHART_GRID.top ||
+      y > rect.height - CHART_GRID.bottom
+    ) {
+      setHoverDay(null);
+      return;
+    }
+    const targetMs = msOf(x);
+    let best: string | null = null;
+    let bestDist = Infinity;
+    for (const d of chartData.visibleDays) {
+      const dist = Math.abs(d.ms - targetMs);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d.day;
+      }
+    }
+    const maxSnapPx = Math.max(chartData.barW, 18);
+    if (best !== null && (bestDist / viewSpan) * plotW <= maxSnapPx) {
+      setHoverDay(best);
+    } else {
+      setHoverDay(null);
+    }
+  };
+
   const startSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || sliderDrag) return;
     const point = pointInPlot(event);
     if (
       point.y < CHART_GRID.top ||
@@ -483,12 +385,14 @@ export function StackedTimeline({
   };
 
   const moveSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId))
+    if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) {
+      const point = pointInPlot(event);
+      setDrag((current) =>
+        current ? { ...current, currentX: point.x } : current,
+      );
       return;
-    const point = pointInPlot(event);
-    setDrag((current) =>
-      current ? { ...current, currentX: point.x } : current,
-    );
+    }
+    updateHover(event);
   };
 
   const finishSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -499,14 +403,100 @@ export function StackedTimeline({
     const left = Math.min(drag.startX, endX);
     const right = Math.max(drag.startX, endX);
     setDrag(null);
-    if (right - left < MIN_DRAG_PX || !chart.current) return;
-    const startValue = chart.current.convertFromPixel({ xAxisIndex: 0 }, left);
-    const endValue = chart.current.convertFromPixel({ xAxisIndex: 0 }, right);
-    chart.current.dispatchAction({ type: "dataZoom", startValue, endValue });
+    if (right - left < MIN_DRAG_PX) return;
+    applyZoom(msOf(left), msOf(right));
   };
 
-  const resetZoom = () =>
-    chart.current?.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
+  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    if (!Number.isFinite(lo) || event.deltaY === 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const y = event.clientY - rect.top;
+    if (y < CHART_GRID.top || y > rect.height - CHART_GRID.bottom) return;
+    const x = Math.min(
+      Math.max(event.clientX - rect.left, CHART_GRID.left),
+      rect.width - CHART_GRID.right,
+    );
+    const ratio = (x - CHART_GRID.left) / plotW;
+    const factor = event.deltaY > 0 ? 1.25 : 0.8;
+    const nextSpan = Math.min(
+      fullMax - fullMin,
+      Math.max(DAY_MS, viewSpan * factor),
+    );
+    const anchor = msOf(x);
+    let nextStart = anchor - ratio * nextSpan;
+    let nextEnd = nextStart + nextSpan;
+    if (nextStart < fullMin) {
+      nextStart = fullMin;
+      nextEnd = fullMin + nextSpan;
+    }
+    if (nextEnd > fullMax) {
+      nextEnd = fullMax;
+      nextStart = fullMax - nextSpan;
+    }
+    applyZoom(nextStart, nextEnd);
+  };
+
+  // Bottom zoom slider pointer handlers.
+  const fullSpan = Math.max(1, fullMax - fullMin);
+  const sliderLeftPx =
+    CHART_GRID.left + ((viewMin - fullMin) / fullSpan) * plotW;
+  const sliderRightPx =
+    CHART_GRID.left + ((viewMax - fullMin) / fullSpan) * plotW;
+  const sliderTopY = CHART_HEIGHT - SLIDER_BOTTOM - SLIDER_HEIGHT;
+
+  const startSliderDrag =
+    (mode: SliderDrag["mode"]) => (event: ReactPointerEvent<SVGRectElement>) => {
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setSliderDrag({
+        mode,
+        startClientX: event.clientX,
+        startZoom: [viewMin, viewMax],
+      });
+    };
+
+  const moveSliderDrag = (event: ReactPointerEvent<SVGRectElement>) => {
+    if (!sliderDrag || !event.currentTarget.hasPointerCapture(event.pointerId))
+      return;
+    event.stopPropagation();
+    const dxMs = ((event.clientX - sliderDrag.startClientX) / plotW) * fullSpan;
+    const [z0, z1] = sliderDrag.startZoom;
+    if (sliderDrag.mode === "move") {
+      const span = z1 - z0;
+      const s = Math.max(fullMin, Math.min(z0 + dxMs, fullMax - span));
+      applyZoom(s, s + span);
+    } else if (sliderDrag.mode === "left") {
+      const s = Math.max(fullMin, Math.min(z0 + dxMs, z1 - DAY_MS));
+      applyZoom(s, z1);
+    } else {
+      const e = Math.min(fullMax, Math.max(z1 + dxMs, z0 + DAY_MS));
+      applyZoom(z0, e);
+    }
+  };
+
+  const endSliderDrag = (event: ReactPointerEvent<SVGRectElement>) => {
+    if (!sliderDrag) return;
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setSliderDrag(null);
+  };
+
+  const hoveredEntry = useMemo(() => {
+    if (!hoverDay) return null;
+    const x = xOf(dayMs(hoverDay));
+    const items = visible.map((s) => ({
+      name: s.name,
+      color: colors.get(s.name),
+      point: s.byDay.get(hoverDay),
+    }));
+    return { day: hoverDay, x, items };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoverDay, visible, colors, viewMin, viewSpan, plotW]);
+
+  const peakFmt = peakFormat ?? axisFormat;
+  const baselineY = CHART_GRID.top + plotH;
 
   return (
     <Panel className="mb-4 in-[.instrument]:mb-0">
@@ -552,8 +542,240 @@ export function StackedTimeline({
           onPointerDown={startSelection}
           onPointerMove={moveSelection}
           onPointerUp={finishSelection}
+          onPointerLeave={() => setHoverDay(null)}
           onPointerCancel={() => setDrag(null)}
-        />
+          onWheel={handleWheel}
+        >
+          {chartData && (
+            <svg
+              width={width}
+              height={CHART_HEIGHT}
+              className="block overflow-visible font-mono"
+            >
+              {/* Horizontal Y-axis gridlines & labels */}
+              {chartData.yScale.ticks.map((tick) => {
+                const y =
+                  baselineY - (tick / chartData.yScale.max) * plotH;
+                return (
+                  <g key={tick}>
+                    <line
+                      x1={CHART_GRID.left}
+                      x2={width - CHART_GRID.right}
+                      y1={y}
+                      y2={y}
+                      stroke="var(--color-edge)"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={CHART_GRID.left - 8}
+                      y={y + 4}
+                      textAnchor="end"
+                      fill="var(--color-ink-dim)"
+                      fontSize={11}
+                    >
+                      {axisFormat(tick)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* X-axis baseline & ticks */}
+              <line
+                x1={CHART_GRID.left}
+                x2={width - CHART_GRID.right}
+                y1={baselineY}
+                y2={baselineY}
+                stroke="var(--color-edge)"
+                strokeWidth={1}
+              />
+              {chartData.xTicks.map((t) => {
+                const x = xOf(t);
+                return (
+                  <text
+                    key={t}
+                    x={x}
+                    y={baselineY + 14}
+                    textAnchor="middle"
+                    fill="var(--color-ink-dim)"
+                    fontSize={11}
+                  >
+                    {formatAxisTick(t, viewSpan)}
+                  </text>
+                );
+              })}
+
+              {/* Hover shadow column */}
+              {hoveredEntry && (
+                <rect
+                  x={Math.max(
+                    CHART_GRID.left,
+                    hoveredEntry.x - chartData.barW / 2 - 2,
+                  )}
+                  y={CHART_GRID.top}
+                  width={chartData.barW + 4}
+                  height={plotH}
+                  fill="var(--color-surface-2)"
+                  opacity={0.75}
+                />
+              )}
+
+              {/* Stacked daily bars */}
+              <g clipPath="url(#stacked-plot-clip)">
+                <defs>
+                  <clipPath id="stacked-plot-clip">
+                    <rect
+                      x={CHART_GRID.left}
+                      y={0}
+                      width={plotW}
+                      height={baselineY}
+                    />
+                  </clipPath>
+                </defs>
+                {chartData.visibleDays.map(({ day, ms }) => {
+                  const cx = xOf(ms);
+                  const bx = cx - chartData.barW / 2;
+                  let acc = 0;
+                  let topY = baselineY;
+                  const segments: ReactNode[] = [];
+                  for (const s of visible) {
+                    const pt = s.byDay.get(day);
+                    if (!pt) continue;
+                    const isWarnMarker = pt.incomplete && !(pt.value > 0);
+                    if (!isWarnMarker && !(pt.value > 0)) continue;
+                    const segH = isWarnMarker
+                      ? 3
+                      : Math.max(1, (pt.value / chartData.yScale.max) * plotH);
+                    const y = isWarnMarker
+                      ? topY - segH
+                      : baselineY -
+                        ((acc + pt.value) / chartData.yScale.max) * plotH;
+                    const h = Math.max(isWarnMarker ? 3 : 1, topY - y);
+                    acc += pt.value;
+                    topY = y;
+                    segments.push(
+                      <rect
+                        key={s.name}
+                        x={bx}
+                        y={y}
+                        width={chartData.barW}
+                        height={h}
+                        fill={
+                          isWarnMarker
+                            ? "var(--color-warn)"
+                            : (colors.get(s.name) ?? "var(--color-accent)")
+                        }
+                        stroke="var(--color-surface-1)"
+                        strokeWidth={isWarnMarker ? 1 : 0.5}
+                      />,
+                    );
+                  }
+                  return (
+                    <g key={day}>
+                      {segments}
+                      {day === chartData.peakDay && chartData.peak > 0 && (
+                        <text
+                          x={cx}
+                          y={Math.max(12, topY - 6)}
+                          textAnchor="middle"
+                          fill="var(--color-ink)"
+                          fontSize={12}
+                        >
+                          {peakFmt(chartData.peak)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+
+              {/* Bottom zoom slider */}
+              <g>
+                <rect
+                  x={CHART_GRID.left}
+                  y={sliderTopY}
+                  width={plotW}
+                  height={SLIDER_HEIGHT}
+                  rx={2}
+                  fill="var(--color-surface-1)"
+                  stroke="var(--color-edge)"
+                  strokeWidth={1}
+                />
+                <rect
+                  x={sliderLeftPx}
+                  y={sliderTopY}
+                  width={Math.max(4, sliderRightPx - sliderLeftPx)}
+                  height={SLIDER_HEIGHT}
+                  fill="var(--color-accent)"
+                  fillOpacity={0.18}
+                  className="cursor-grab active:cursor-grabbing"
+                  onPointerDown={startSliderDrag("move")}
+                  onPointerMove={moveSliderDrag}
+                  onPointerUp={endSliderDrag}
+                  onPointerCancel={endSliderDrag}
+                />
+                <rect
+                  x={sliderLeftPx - 3}
+                  y={sliderTopY - 1}
+                  width={6}
+                  height={SLIDER_HEIGHT + 2}
+                  rx={1}
+                  fill="var(--color-accent)"
+                  className="cursor-ew-resize"
+                  onPointerDown={startSliderDrag("left")}
+                  onPointerMove={moveSliderDrag}
+                  onPointerUp={endSliderDrag}
+                  onPointerCancel={endSliderDrag}
+                />
+                <rect
+                  x={sliderRightPx - 3}
+                  y={sliderTopY - 1}
+                  width={6}
+                  height={SLIDER_HEIGHT + 2}
+                  rx={1}
+                  fill="var(--color-accent)"
+                  className="cursor-ew-resize"
+                  onPointerDown={startSliderDrag("right")}
+                  onPointerMove={moveSliderDrag}
+                  onPointerUp={endSliderDrag}
+                  onPointerCancel={endSliderDrag}
+                />
+              </g>
+            </svg>
+          )}
+        </div>
+        {hoveredEntry && !drag && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute top-2 z-20 rounded border border-edge bg-surface-2 px-2.5 py-1.5 font-mono text-xs text-ink shadow-sm"
+            style={{
+              left:
+                hoveredEntry.x > width * 0.65
+                  ? Math.max(CHART_GRID.left, hoveredEntry.x - 180)
+                  : Math.min(width - 180, hoveredEntry.x + 12),
+            }}
+          >
+            <div className="mb-1 text-ink-dim">{hoveredEntry.day}</div>
+            {hoveredEntry.items.map((it) => (
+              <div
+                key={it.name}
+                className="flex items-center justify-between gap-4 tabular-nums"
+              >
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ backgroundColor: it.color }}
+                  />
+                  {it.name}
+                </span>
+                <span>
+                  {it.point && it.point.value > 0
+                    ? valueFormat(it.point.value)
+                    : "—"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         {drag && (
           <div
             aria-hidden
@@ -574,8 +796,6 @@ export function StackedTimeline({
             title="Reset chart zoom"
             className="absolute cursor-pointer top-3 right-3 z-10 flex h-[18px] w-[18px] items-center justify-center text-ink-dim hover:text-accent"
           >
-            {/* ECharts' original dataZoom back icon, retained while direct
-                drag selection replaces its opt-in zoom control. */}
             <svg
               aria-hidden
               viewBox="0 0 60 60"

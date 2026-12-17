@@ -22,12 +22,6 @@ importers:
       "@tanstack/react-virtual":
         specifier: ^3.14.7
         version: 3.14.7(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      echarts:
-        specifier: ^6.1.0
-        version: 6.1.0
-      prettier:
-        specifier: 3.8.3
-        version: 3.8.3
       react:
         specifier: ^19.2.7
         version: 19.2.7
@@ -883,12 +877,6 @@ packages:
       }
     engines: { node: ">=0.3.1" }
 
-  echarts@6.1.0:
-    resolution:
-      {
-        integrity: sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==,
-      }
-
   enhanced-resolve@5.21.6:
     resolution:
       {
@@ -1152,14 +1140,6 @@ packages:
       }
     engines: { node: ^10 || ^12 || >=14 }
 
-  prettier@3.8.3:
-    resolution:
-      {
-        integrity: sha512-7igPTM53cGHMW8xWuVTydi2KO233VFiTNyF5hLJqpilHfmn8C8gPf+PS7dUT64YcXFbiMGZxS9pCSxL/Dxm/Jw==,
-      }
-    engines: { node: ">=14" }
-    hasBin: true
-
   property-information@7.2.0:
     resolution:
       {
@@ -1281,12 +1261,6 @@ packages:
         integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==,
       }
 
-  tslib@2.3.0:
-    resolution:
-      {
-        integrity: sha512-N82ooyxVNm6h1riLCoyS9e3fuJ3AMG2zIZs2Gd1ATcSFjSA23Q0fzjjZeh0jbJvWVDZ0cJT8yaNNaaXHzueNjg==,
-      }
-
   tslib@2.8.1:
     resolution:
       {
@@ -1396,12 +1370,6 @@ packages:
         optional: true
       yaml:
         optional: true
-
-  zrender@6.1.0:
-    resolution:
-      {
-        integrity: sha512-oEGMDB6pOP2S6OwRR4PdVv610zrjnA3Bh+JnSG12fYJlBKjtNAoEb5fSUoCOOINlH96I2fU38/A2UpRKs67xYQ==,
-      }
 
   zwitch@2.0.4:
     resolution:
@@ -1794,11 +1762,6 @@ snapshots:
 
   diff@9.0.0: {}
 
-  echarts@6.1.0:
-    dependencies:
-      tslib: 2.3.0
-      zrender: 6.1.0
-
   enhanced-resolve@5.21.6:
     dependencies:
       graceful-fs: 4.2.11
@@ -1941,8 +1904,6 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  prettier@3.8.3: {}
-
   property-information@7.2.0: {}
 
   react-dom@19.2.7(react@19.2.7):
@@ -2022,8 +1983,6 @@ snapshots:
 
   trim-lines@3.0.1: {}
 
-  tslib@2.3.0: {}
-
   tslib@2.8.1:
     optional: true
 
@@ -2097,9 +2056,5 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
       jiti: 2.7.0
-
-  zrender@6.1.0:
-    dependencies:
-      tslib: 2.3.0
 
   zwitch@2.0.4: {}
