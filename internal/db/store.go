@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -86,16 +87,17 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		// re-index of a large session used to stall every request for its
 		// whole duration). In-memory stores keep the single handle: a
 		// second pool would open a different database.
-		// Read connections cap cache_size to 16 MiB each (64 MiB total across
-		// the 4-conn pool) while keeping temp B-trees in memory.
-		s.readDSN = sqliteutil.URI(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16384)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(268435456)&_pragma=query_only(1)")
+		// Read connections cap cache_size to 8 MiB each (at most 64 MiB across
+		// the up-to-8-conn pool) while keeping temp B-trees in memory.
+		s.readDSN = sqliteutil.URI(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8192)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(268435456)&_pragma=query_only(1)")
 		readDB, err := sql.Open("sqlite", s.readDSN)
 		if err != nil {
 			sqlDB.Close()
 			return nil, fmt.Errorf("opening read pool: %w", err)
 		}
-		readDB.SetMaxOpenConns(4)
-		readDB.SetMaxIdleConns(4)
+		readConns := min(max(runtime.GOMAXPROCS(0), 4), 8)
+		readDB.SetMaxOpenConns(readConns)
+		readDB.SetMaxIdleConns(readConns)
 		s.readDB = readDB
 	}
 	return s, nil

@@ -7,7 +7,11 @@ func (w *Writer) markSessionDirty(id int64) error {
 	if w.dirtySessions[id] {
 		return nil
 	}
-	if _, err := w.tx.ExecContext(w.ctx, `INSERT OR IGNORE INTO dirty_sessions(session_id) VALUES (?)`, id); err != nil {
+	st, err := w.prepare(&w.stmtMarkDirty, `INSERT OR IGNORE INTO dirty_sessions(session_id) VALUES (?)`)
+	if err != nil {
+		return err
+	}
+	if _, err := st.ExecContext(w.ctx, id); err != nil {
 		return err
 	}
 	if w.dirtySessions == nil {

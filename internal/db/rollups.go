@@ -1,9 +1,11 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,15 +112,16 @@ func (s *Store) rollupsNeedFullRegeneration(ctx context.Context, p Pricer) (bool
 	return fingerprint != "" && fingerprint != stored, nil
 }
 
-// RegenerateRollups fully rebuilds both usage materializations. Reported
+// RegenerateRollups fully rebuilds all usage materializations. Reported
 // non-zero costs win per row; missing and zero-with-usage reports are calculated.
 // Missing model or cache-bucket rates remain visible as unpriced.
 func (s *Store) RegenerateRollups(ctx context.Context, pricer Pricer) error {
 	return s.regenerateRollups(ctx, pricer, true)
 }
 
-// RefreshRollups reprices only days touched by changed or deleted sessions.
-// A pricing or schema change still requires a complete rebuild.
+// RefreshRollups reprices only dirty sessions and re-aggregates affected days
+// from rollup_session_days / session_effort_daily. A pricing or schema change
+// still triggers a complete rebuild.
 func (s *Store) RefreshRollups(ctx context.Context, pricer Pricer) error {
 	ctx, unlock, err := s.LockMaintenance(ctx)
 	if err != nil {
@@ -153,101 +156,124 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 	}
 	defer tx.Rollback()
 
-	deleteFilter := ""
-	var dirtyDays []string
-	var dirtyDaySet map[string]bool
-	var dirtySessions map[int64]bool
-	if !full {
-		dirtySessions = map[int64]bool{}
-		srows, err := tx.QueryContext(ctx, `SELECT session_id FROM dirty_sessions`)
-		if err != nil {
-			return err
-		}
-		for srows.Next() {
-			var sid int64
-			if err := srows.Scan(&sid); err != nil {
-				srows.Close()
-				return err
+	if full {
+		for _, q := range []string{
+			`DELETE FROM rollup_usage_daily`,
+			`DELETE FROM rollup_session_days`,
+			`DELETE FROM rollup_effort_daily`,
+			`DELETE FROM session_effort_daily`,
+			`DELETE FROM session_rollups`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("clearing rollups: %w", err)
 			}
-			dirtySessions[sid] = true
 		}
-		if err := srows.Err(); err != nil {
-			srows.Close()
-			return err
-		}
-		srows.Close()
-
+	} else {
+		// Record every day previously or currently touched by dirty sessions so
+		// re-aggregation covers moved timestamps, workspace changes, and deleted
+		// sessions without scanning untouched sessions on those days.
 		for _, q := range []string{
 			`DROP TABLE IF EXISTS temp.ccpeek_dirty_days`,
 			`CREATE TEMP TABLE ccpeek_dirty_days(day TEXT PRIMARY KEY)`,
 			`INSERT OR IGNORE INTO ccpeek_dirty_days SELECT day FROM rollup_session_days WHERE session_id IN (SELECT session_id FROM dirty_sessions)`,
+			`INSERT OR IGNORE INTO ccpeek_dirty_days SELECT day FROM session_effort_daily WHERE session_id IN (SELECT session_id FROM dirty_sessions)`,
 			`INSERT OR IGNORE INTO ccpeek_dirty_days SELECT substr(COALESCE(m.created_at,s.created_at,''),1,10) FROM messages m JOIN sessions s ON s.id=m.session_id WHERE s.id IN (SELECT session_id FROM dirty_sessions)`,
 			`INSERT OR IGNORE INTO ccpeek_dirty_days SELECT substr(COALESCE(m.created_at,''),1,10) FROM messages m WHERE m.session_id IN (SELECT session_id FROM dirty_sessions)`,
-			// Effort rollups key NULL m.created_at under day='', whereas rollup_session_days
-			// falls back to s.created_at. If any '' effort bucket exists, refresh it so
-			// pruned or newly-timestamped messages cannot leave stale day='' rows behind.
 			`INSERT OR IGNORE INTO ccpeek_dirty_days SELECT '' WHERE EXISTS(SELECT 1 FROM rollup_effort_daily WHERE day = '')`,
+			`DELETE FROM rollup_session_days WHERE session_id IN (SELECT session_id FROM dirty_sessions)`,
+			`DELETE FROM session_effort_daily WHERE session_id IN (SELECT session_id FROM dirty_sessions)`,
+			`DELETE FROM session_rollups WHERE session_id IN (SELECT session_id FROM dirty_sessions)`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
 			}
 		}
-		drows, err := tx.QueryContext(ctx, `SELECT day FROM ccpeek_dirty_days ORDER BY day`)
-		if err != nil {
-			return err
-		}
-		dirtyDaySet = map[string]bool{}
-		for drows.Next() {
-			var d string
-			if err := drows.Scan(&d); err != nil {
-				drows.Close()
-				return err
-			}
-			dirtyDays = append(dirtyDays, d)
-			dirtyDaySet[d] = true
-		}
-		if err := drows.Err(); err != nil {
-			drows.Close()
-			return err
-		}
-		drows.Close()
-		deleteFilter = ` WHERE day IN (SELECT day FROM ccpeek_dirty_days)`
-	}
-	if full || len(dirtyDays) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM rollup_usage_daily`+deleteFilter); err != nil {
-			return fmt.Errorf("clearing rollups: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM rollup_session_days`+deleteFilter); err != nil {
-			return fmt.Errorf("clearing session days: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM rollup_effort_daily`+deleteFilter); err != nil {
-			return fmt.Errorf("clearing effort rollups: %w", err)
-		}
-	}
-	if full {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session_rollups`); err != nil {
-			return fmt.Errorf("clearing session rollups: %w", err)
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session_rollups WHERE session_id IN (SELECT session_id FROM dirty_sessions)`); err != nil {
-			return fmt.Errorf("clearing dirty session rollups: %w", err)
-		}
 	}
 
-	type key struct {
+	// Preload session metadata (agent_id, workspace_ids, created_at) once so the
+	// hot message_usage scan only joins messages (2 tables instead of 4).
+	type sessMeta struct {
+		agentID    int64
+		createdAt  string
+		workspaces []int64
+	}
+	sessQuery := `
+		SELECT s.id, s.agent_id, COALESCE(s.created_at, ''), COALESCE(sw.workspace_id, 0)
+		FROM sessions s
+		LEFT JOIN session_workspaces sw ON sw.session_id = s.id`
+	if !full {
+		sessQuery += ` WHERE s.id IN (SELECT session_id FROM dirty_sessions)`
+	}
+	srows, err := tx.QueryContext(ctx, sessQuery)
+	if err != nil {
+		return fmt.Errorf("reading sessions for rollups: %w", err)
+	}
+	metaBySession := make(map[int64]*sessMeta, 256)
+	var allSessionIDs []int64
+	for srows.Next() {
+		var sid, aid, wid int64
+		var createdAt string
+		if err := srows.Scan(&sid, &aid, &createdAt, &wid); err != nil {
+			srows.Close()
+			return err
+		}
+		sm := metaBySession[sid]
+		if sm == nil {
+			sm = &sessMeta{agentID: aid, createdAt: createdAt}
+			metaBySession[sid] = sm
+			allSessionIDs = append(allSessionIDs, sid)
+		}
+		sm.workspaces = append(sm.workspaces, wid)
+	}
+	if err := srows.Err(); err != nil {
+		srows.Close()
+		return err
+	}
+	srows.Close()
+
+	type sessUsageKey struct {
+		day                  string
+		agentID, workspaceID int64
+		model                string
+		sessionID            int64
+	}
+	type sessUsageRow struct {
+		sessUsageKey
+		messages        int64
+		in, out, cr, cw int64
+		cost            pricing.Amount
+		reported        pricing.Amount
+		estimated       pricing.Amount
+		unpriced        canon.Usage
+	}
+	type sessEffortKey struct {
+		day       string
+		agentID   int64
+		effort    string
+		sessionID int64
+	}
+	type sessEffortRow struct {
+		sessEffortKey
+		requests        int64
+		in, out, cr, cw int64
+		cost            pricing.Amount
+		reported        pricing.Amount
+		estimated       pricing.Amount
+		unpriced        canon.Usage
+	}
+	type dailyKey struct {
 		day                  string
 		agentID, workspaceID int64
 		model                string
 	}
-	type rollupRow struct {
-		key
+	type dailyRow struct {
+		dailyKey
 		sessions, messages int64
 		in, out, cr, cw    int64
 		cost               pricing.Amount
 		reported           pricing.Amount
 		estimated          pricing.Amount
 		unpriced           canon.Usage
-		seenSessions       map[int64]bool
 	}
 	type effortKey struct {
 		day     string
@@ -271,257 +297,416 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 		unpriced        canon.Usage
 	}
 
-	sessionDays, err := tx.PrepareContext(ctx, `
-		INSERT OR IGNORE INTO rollup_session_days
-			(day, agent_id, workspace_id, model, session_id)
-		VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return err
+	sessUsage := make(map[sessUsageKey]*sessUsageRow, len(allSessionIDs)*2)
+	sessEffort := make(map[sessEffortKey]*sessEffortRow, len(allSessionIDs))
+	sessionCosts := make(map[int64]*sessionCostRow, len(allSessionIDs))
+
+	type pmKey struct{ provider, model string }
+	pmCache := make(map[pmKey]string, 16)
+	resolvePM := func(provider, model string) string {
+		if provider == "" {
+			return model
+		}
+		k := pmKey{provider, model}
+		if v, ok := pmCache[k]; ok {
+			return v
+		}
+		v := PricingModel(provider, model)
+		pmCache[k] = v
+		return v
 	}
-	defer sessionDays.Close()
 
-	daily := map[key]*rollupRow{}
-	var order []key
-	effortDaily := map[effortKey]*effortRow{}
-	var effortOrder []effortKey
-	sessionCosts := map[int64]*sessionCostRow{}
+	var lastOccurred string
+	var lastTime time.Time
 
-	const usageSelect = `
+	contextualPricer, supportsContext := pricer.(interface {
+		ResolveAt(string, time.Time, int64) (pricing.Rate, pricing.Resolution, bool)
+	})
+
+	usageQuery := `
 		SELECT
-			COALESCE(m.created_at, s.created_at, '') AS occurred_at,
-			COALESCE(m.created_at, '') AS msg_created_at,
+			COALESCE(m.created_at, ''),
 			m.role, m.effort,
-			s.agent_id,
-			COALESCE(sw.workspace_id, 0) AS workspace_id,
-			m.provider, m.model, s.id,
+			m.provider, m.model, m.session_id,
 			u.input_tokens, u.output_tokens, u.cache_read_tokens,
 			u.cache_write_tokens, u.cache_write_1h_tokens,
 			` + ReportedCostNanosExpr + `
 		FROM message_usage u
-		JOIN messages m ON m.id = u.message_id
-		JOIN sessions s ON s.id = m.session_id
-		LEFT JOIN session_workspaces sw ON sw.session_id = s.id`
-
-	type scanMode struct {
-		includeDaily   bool
-		includeEffort  bool
-		includeSession bool
+		JOIN messages m ON m.id = u.message_id`
+	if !full {
+		usageQuery += ` WHERE m.session_id IN (SELECT session_id FROM dirty_sessions)`
 	}
 
-	scanUsage := func(mode scanMode, query string, args ...any) error {
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return fmt.Errorf("reading usage for rollups: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var occurredAt, msgCreatedAt, role, effort, provider string
-			var k key
-			var sessionID int64
-			var usage canon.Usage
-			var reported sql.NullInt64
-			if err := rows.Scan(&occurredAt, &msgCreatedAt, &role, &effort,
-				&k.agentID, &k.workspaceID,
-				&provider, &k.model, &sessionID, &usage.InputTokens,
-				&usage.OutputTokens, &usage.CacheReadTokens, &usage.CacheWriteTokens,
-				&usage.CacheWrite1hTokens, &reported); err != nil {
-				return err
-			}
-			k.day = dayOf(occurredAt)
-
-			var reportedAmount *pricing.Amount
-			if reported.Valid {
-				amount := pricing.Amount(reported.Int64)
-				reportedAmount = &amount
-			}
-			at := ParseCostTime(occurredAt)
-			cost, err := EvaluateCostAt(pricer, provider, k.model, at, usage, reportedAmount)
-			if err != nil {
-				return fmt.Errorf("pricing usage: %w", err)
-			}
-
-			if mode.includeDaily {
-				r := daily[k]
-				if r == nil {
-					r = &rollupRow{key: k, seenSessions: map[int64]bool{}}
-					daily[k] = r
-					order = append(order, k)
-				}
-				if !r.seenSessions[sessionID] {
-					r.seenSessions[sessionID] = true
-					r.sessions++
-					if _, err := sessionDays.ExecContext(ctx,
-						k.day, k.agentID, k.workspaceID, k.model, sessionID); err != nil {
-						return fmt.Errorf("writing session day: %w", err)
-					}
-				}
-				r.messages++
-				r.in += usage.InputTokens
-				r.out += usage.OutputTokens
-				r.cr += usage.CacheReadTokens
-				r.cw += usage.CacheWriteTokens
-				if r.cost, err = r.cost.Add(cost.Amount); err != nil {
-					return err
-				}
-				if r.reported, err = r.reported.Add(cost.Reported); err != nil {
-					return err
-				}
-				if r.estimated, err = r.estimated.Add(cost.Estimated); err != nil {
-					return err
-				}
-				addUsage(&r.unpriced, cost.Unpriced)
-			}
-
-			if mode.includeEffort && role == string(canon.RoleAssistant) {
-				ek := effortKey{day: dayOf(msgCreatedAt), agentID: k.agentID, effort: effort}
-				if full || dirtyDaySet[ek.day] {
-					er := effortDaily[ek]
-					if er == nil {
-						er = &effortRow{effortKey: ek}
-						effortDaily[ek] = er
-						effortOrder = append(effortOrder, ek)
-					}
-					er.requests++
-					er.in += usage.InputTokens
-					er.out += usage.OutputTokens
-					er.cr += usage.CacheReadTokens
-					er.cw += usage.CacheWriteTokens
-					if er.cost, err = er.cost.Add(cost.Amount); err != nil {
-						return err
-					}
-					if er.reported, err = er.reported.Add(cost.Reported); err != nil {
-						return err
-					}
-					if er.estimated, err = er.estimated.Add(cost.Estimated); err != nil {
-						return err
-					}
-					addUsage(&er.unpriced, cost.Unpriced)
-				}
-			}
-
-			if mode.includeSession && (full || dirtySessions[sessionID]) {
-				sr := sessionCosts[sessionID]
-				if sr == nil {
-					sr = &sessionCostRow{}
-					sessionCosts[sessionID] = sr
-				}
-				sr.in += usage.InputTokens
-				sr.out += usage.OutputTokens
-				sr.cr += usage.CacheReadTokens
-				sr.cw += usage.CacheWriteTokens
-				if sr.cost, err = sr.cost.Add(cost.Amount); err != nil {
-					return err
-				}
-				if sr.reported, err = sr.reported.Add(cost.Reported); err != nil {
-					return err
-				}
-				if sr.estimated, err = sr.estimated.Add(cost.Estimated); err != nil {
-					return err
-				}
-				addUsage(&sr.unpriced, cost.Unpriced)
-			}
-		}
-		return rows.Err()
+	rows, err := tx.QueryContext(ctx, usageQuery)
+	if err != nil {
+		return fmt.Errorf("reading usage for rollups: %w", err)
 	}
-
-	// Pricing is request-scoped: a SQL aggregate could cross a long-context
-	// threshold or effective-date boundary. Scan canonical rows and fold exact
-	// automatic reported-first amounts into the daily and per-session materializations.
-	// For small incremental dirty sets, use sargable date ranges per dirty day
-	// so idx_messages_created_session and idx_sessions_created avoid a full table scan.
-	allModes := scanMode{includeDaily: true, includeEffort: true, includeSession: true}
-	switch {
-	case full:
-		if err := scanUsage(allModes, usageSelect); err != nil {
+	for rows.Next() {
+		var msgCreatedAt, role, effort, provider, model string
+		var sessionID int64
+		var usage canon.Usage
+		var reported sql.NullInt64
+		if err := rows.Scan(&msgCreatedAt, &role, &effort,
+			&provider, &model, &sessionID, &usage.InputTokens,
+			&usage.OutputTokens, &usage.CacheReadTokens, &usage.CacheWriteTokens,
+			&usage.CacheWrite1hTokens, &reported); err != nil {
+			rows.Close()
 			return err
 		}
-	case len(dirtyDays) == 0:
-		// Dirty sessions had no messages or rollup rows; nothing to scan.
-	case len(dirtyDays) <= 60:
-		for _, d := range dirtyDays {
-			if t, err := time.Parse("2006-01-02", d); err == nil {
-				nextDay := t.AddDate(0, 0, 1).Format("2006-01-02")
-				if err := scanUsage(allModes, usageSelect+` WHERE m.created_at >= ? AND m.created_at < ?`, d, nextDay); err != nil {
-					return err
+		sm := metaBySession[sessionID]
+		if sm == nil {
+			continue
+		}
+		occurredAt := msgCreatedAt
+		if occurredAt == "" {
+			occurredAt = sm.createdAt
+		}
+		day := dayOf(occurredAt)
+
+		var cost CostResult
+		total := usageTotal(usage)
+		if reported.Valid && (reported.Int64 != 0 || total == 0) {
+			amt := pricing.Amount(reported.Int64)
+			cost.Amount, cost.Reported = amt, amt
+		} else if total != 0 {
+			pm := resolvePM(provider, model)
+			var rate pricing.Rate
+			var ok bool
+			if supportsContext {
+				if occurredAt != lastOccurred {
+					lastOccurred = occurredAt
+					lastTime = ParseCostTime(occurredAt)
 				}
-				// Rows with NULL m.created_at fall back to s.created_at for daily
-				// and session rollups, while their effort day is "" (handled below
-				// whenever "" is in dirtyDays).
-				if err := scanUsage(scanMode{includeDaily: true, includeSession: true}, usageSelect+` WHERE m.created_at IS NULL AND s.created_at >= ? AND s.created_at < ?`, d, nextDay); err != nil {
-					return err
-				}
+				input := max(usage.InputTokens, 0) + max(usage.CacheReadTokens, 0) + max(usage.CacheWriteTokens, 0)
+				rate, _, ok = contextualPricer.ResolveAt(pm, lastTime, input)
 			} else {
-				if err := scanUsage(scanMode{includeDaily: true, includeSession: true}, usageSelect+` WHERE substr(COALESCE(m.created_at,s.created_at,''),1,10) = ?`, d); err != nil {
-					return err
-				}
-				if d == "" {
-					if err := scanUsage(scanMode{includeEffort: true}, usageSelect+` WHERE m.role = 'assistant' AND m.created_at IS NULL`); err != nil {
-						return err
-					}
-				} else {
-					if err := scanUsage(scanMode{includeEffort: true}, usageSelect+` WHERE m.role = 'assistant' AND substr(COALESCE(m.created_at,''),1,10) = ?`, d); err != nil {
-						return err
-					}
+				rate, ok = pricer.Lookup(pm)
+				if ok {
+					input := max(usage.InputTokens, 0) + max(usage.CacheReadTokens, 0) + max(usage.CacheWriteTokens, 0)
+					rate, _ = rate.ForInput(input)
 				}
 			}
+			if !ok {
+				cost.Unpriced = positiveUsage(usage)
+			} else {
+				amt, unpriced, perr := rate.PriceAmount(usage)
+				if perr != nil {
+					rows.Close()
+					return fmt.Errorf("pricing usage: %w", perr)
+				}
+				cost.Amount, cost.Estimated, cost.Unpriced = amt, amt, unpriced
+			}
 		}
-	default:
-		if err := scanUsage(allModes, usageSelect+` WHERE substr(COALESCE(m.created_at,s.created_at,''),1,10) IN (SELECT day FROM ccpeek_dirty_days)`); err != nil {
-			return err
-		}
-		if dirtyDaySet[""] {
-			if err := scanUsage(scanMode{includeEffort: true}, usageSelect+` WHERE m.role = 'assistant' AND m.created_at IS NULL AND substr(COALESCE(s.created_at,''),1,10) NOT IN (SELECT day FROM ccpeek_dirty_days)`); err != nil {
+
+		for _, workspaceID := range sm.workspaces {
+			sk := sessUsageKey{day: day, agentID: sm.agentID, workspaceID: workspaceID, model: model, sessionID: sessionID}
+			su := sessUsage[sk]
+			if su == nil {
+				su = &sessUsageRow{sessUsageKey: sk}
+				sessUsage[sk] = su
+			}
+			su.messages++
+			su.in += usage.InputTokens
+			su.out += usage.OutputTokens
+			su.cr += usage.CacheReadTokens
+			su.cw += usage.CacheWriteTokens
+			if su.cost, err = su.cost.Add(cost.Amount); err != nil {
+				rows.Close()
 				return err
 			}
+			if su.reported, err = su.reported.Add(cost.Reported); err != nil {
+				rows.Close()
+				return err
+			}
+			if su.estimated, err = su.estimated.Add(cost.Estimated); err != nil {
+				rows.Close()
+				return err
+			}
+			addUsage(&su.unpriced, cost.Unpriced)
+
+			if role == string(canon.RoleAssistant) {
+				ek := sessEffortKey{day: dayOf(msgCreatedAt), agentID: sm.agentID, effort: effort, sessionID: sessionID}
+				se := sessEffort[ek]
+				if se == nil {
+					se = &sessEffortRow{sessEffortKey: ek}
+					sessEffort[ek] = se
+				}
+				se.requests++
+				se.in += usage.InputTokens
+				se.out += usage.OutputTokens
+				se.cr += usage.CacheReadTokens
+				se.cw += usage.CacheWriteTokens
+				if se.cost, err = se.cost.Add(cost.Amount); err != nil {
+					rows.Close()
+					return err
+				}
+				if se.reported, err = se.reported.Add(cost.Reported); err != nil {
+					rows.Close()
+					return err
+				}
+				if se.estimated, err = se.estimated.Add(cost.Estimated); err != nil {
+					rows.Close()
+					return err
+				}
+				addUsage(&se.unpriced, cost.Unpriced)
+			}
+
+			sr := sessionCosts[sessionID]
+			if sr == nil {
+				sr = &sessionCostRow{}
+				sessionCosts[sessionID] = sr
+			}
+			sr.in += usage.InputTokens
+			sr.out += usage.OutputTokens
+			sr.cr += usage.CacheReadTokens
+			sr.cw += usage.CacheWriteTokens
+			if sr.cost, err = sr.cost.Add(cost.Amount); err != nil {
+				rows.Close()
+				return err
+			}
+			if sr.reported, err = sr.reported.Add(cost.Reported); err != nil {
+				rows.Close()
+				return err
+			}
+			if sr.estimated, err = sr.estimated.Add(cost.Estimated); err != nil {
+				rows.Close()
+				return err
+			}
+			addUsage(&sr.unpriced, cost.Unpriced)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
 
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO rollup_usage_daily
-			(day, agent_id, workspace_id, model, sessions, messages,
-			 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-			 cost_usd, cost_reported_usd, cost_estimated_usd,
+	// Insert in PRIMARY KEY order so SQLite appends sequentially to B-tree leaves.
+	sessUsageList := make([]*sessUsageRow, 0, len(sessUsage))
+	for _, r := range sessUsage {
+		sessUsageList = append(sessUsageList, r)
+	}
+	slices.SortFunc(sessUsageList, func(a, b *sessUsageRow) int {
+		return cmp.Or(
+			cmp.Compare(a.day, b.day),
+			cmp.Compare(a.agentID, b.agentID),
+			cmp.Compare(a.workspaceID, b.workspaceID),
+			cmp.Compare(a.model, b.model),
+			cmp.Compare(a.sessionID, b.sessionID),
+		)
+	})
+
+	sdStmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO rollup_session_days
+			(day, agent_id, workspace_id, model, session_id,
+			 messages, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
 			 cost_nanos, cost_reported_nanos, cost_estimated_nanos,
 			 unpriced_input_tokens, unpriced_output_tokens,
-			 unpriced_cache_read_tokens, unpriced_cache_write_tokens, priced)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			 unpriced_cache_read_tokens, unpriced_cache_write_tokens)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
-	for _, k := range order {
-		r := daily[k]
-		if _, err := stmt.ExecContext(ctx, r.day, r.agentID, r.workspaceID,
-			r.model, r.sessions, r.messages, r.in, r.out, r.cr, r.cw,
-			r.cost.USD(), r.reported.USD(), r.estimated.USD(),
+	defer sdStmt.Close()
+	for _, r := range sessUsageList {
+		if _, err := sdStmt.ExecContext(ctx,
+			r.day, r.agentID, r.workspaceID, r.model, r.sessionID,
+			r.messages, r.in, r.out, r.cr, r.cw,
 			int64(r.cost), int64(r.reported), int64(r.estimated),
 			r.unpriced.InputTokens, r.unpriced.OutputTokens,
-			r.unpriced.CacheReadTokens, r.unpriced.CacheWriteTokens,
-			boolInt(usageTotal(r.unpriced) == 0)); err != nil {
-			return fmt.Errorf("writing rollup: %w", err)
+			r.unpriced.CacheReadTokens, r.unpriced.CacheWriteTokens); err != nil {
+			return fmt.Errorf("writing session day: %w", err)
 		}
 	}
 
-	effortStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO rollup_effort_daily
-			(day, agent_id, effort, requests,
+	sessEffortList := make([]*sessEffortRow, 0, len(sessEffort))
+	for _, r := range sessEffort {
+		sessEffortList = append(sessEffortList, r)
+	}
+	slices.SortFunc(sessEffortList, func(a, b *sessEffortRow) int {
+		return cmp.Or(
+			cmp.Compare(a.day, b.day),
+			cmp.Compare(a.agentID, b.agentID),
+			cmp.Compare(a.effort, b.effort),
+			cmp.Compare(a.sessionID, b.sessionID),
+		)
+	})
+
+	seStmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO session_effort_daily
+			(day, agent_id, effort, session_id, requests,
 			 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
 			 cost_nanos, cost_reported_nanos, cost_estimated_nanos,
 			 unpriced_input_tokens, unpriced_output_tokens,
 			 unpriced_cache_read_tokens, unpriced_cache_write_tokens)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer effortStmt.Close()
-	for _, ek := range effortOrder {
-		er := effortDaily[ek]
-		if _, err := effortStmt.ExecContext(ctx, er.day, er.agentID, er.effort, er.requests,
+	defer seStmt.Close()
+	for _, er := range sessEffortList {
+		if _, err := seStmt.ExecContext(ctx,
+			er.day, er.agentID, er.effort, er.sessionID, er.requests,
 			er.in, er.out, er.cr, er.cw,
 			int64(er.cost), int64(er.reported), int64(er.estimated),
 			er.unpriced.InputTokens, er.unpriced.OutputTokens,
 			er.unpriced.CacheReadTokens, er.unpriced.CacheWriteTokens); err != nil {
-			return fmt.Errorf("writing effort rollup: %w", err)
+			return fmt.Errorf("writing session daily effort: %w", err)
+		}
+	}
+
+	if full {
+		daily := make(map[dailyKey]*dailyRow, 256)
+		var dailyOrder []dailyKey
+		for _, r := range sessUsageList {
+			dk := dailyKey{day: r.day, agentID: r.agentID, workspaceID: r.workspaceID, model: r.model}
+			d := daily[dk]
+			if d == nil {
+				d = &dailyRow{dailyKey: dk}
+				daily[dk] = d
+				dailyOrder = append(dailyOrder, dk)
+			}
+			d.sessions++
+			d.messages += r.messages
+			d.in += r.in
+			d.out += r.out
+			d.cr += r.cr
+			d.cw += r.cw
+			if d.cost, err = d.cost.Add(r.cost); err != nil {
+				return err
+			}
+			if d.reported, err = d.reported.Add(r.reported); err != nil {
+				return err
+			}
+			if d.estimated, err = d.estimated.Add(r.estimated); err != nil {
+				return err
+			}
+			addUsage(&d.unpriced, r.unpriced)
+		}
+
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT INTO rollup_usage_daily
+				(day, agent_id, workspace_id, model, sessions, messages,
+				 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+				 cost_usd, cost_reported_usd, cost_estimated_usd,
+				 cost_nanos, cost_reported_nanos, cost_estimated_nanos,
+				 unpriced_input_tokens, unpriced_output_tokens,
+				 unpriced_cache_read_tokens, unpriced_cache_write_tokens, priced)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, dk := range dailyOrder {
+			r := daily[dk]
+			if _, err := stmt.ExecContext(ctx, r.day, r.agentID, r.workspaceID,
+				r.model, r.sessions, r.messages, r.in, r.out, r.cr, r.cw,
+				r.cost.USD(), r.reported.USD(), r.estimated.USD(),
+				int64(r.cost), int64(r.reported), int64(r.estimated),
+				r.unpriced.InputTokens, r.unpriced.OutputTokens,
+				r.unpriced.CacheReadTokens, r.unpriced.CacheWriteTokens,
+				boolInt(usageTotal(r.unpriced) == 0)); err != nil {
+				return fmt.Errorf("writing rollup: %w", err)
+			}
+		}
+
+		effortDaily := make(map[effortKey]*effortRow, 128)
+		var effortOrder []effortKey
+		for _, se := range sessEffortList {
+			dk := effortKey{day: se.day, agentID: se.agentID, effort: se.effort}
+			er := effortDaily[dk]
+			if er == nil {
+				er = &effortRow{effortKey: dk}
+				effortDaily[dk] = er
+				effortOrder = append(effortOrder, dk)
+			}
+			er.requests += se.requests
+			er.in += se.in
+			er.out += se.out
+			er.cr += se.cr
+			er.cw += se.cw
+			if er.cost, err = er.cost.Add(se.cost); err != nil {
+				return err
+			}
+			if er.reported, err = er.reported.Add(se.reported); err != nil {
+				return err
+			}
+			if er.estimated, err = er.estimated.Add(se.estimated); err != nil {
+				return err
+			}
+			addUsage(&er.unpriced, se.unpriced)
+		}
+		effortStmt, err := tx.PrepareContext(ctx, `
+			INSERT INTO rollup_effort_daily
+				(day, agent_id, effort, requests,
+				 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+				 cost_nanos, cost_reported_nanos, cost_estimated_nanos,
+				 unpriced_input_tokens, unpriced_output_tokens,
+				 unpriced_cache_read_tokens, unpriced_cache_write_tokens)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer effortStmt.Close()
+		for _, dk := range effortOrder {
+			er := effortDaily[dk]
+			if _, err := effortStmt.ExecContext(ctx, er.day, er.agentID, er.effort, er.requests,
+				er.in, er.out, er.cr, er.cw,
+				int64(er.cost), int64(er.reported), int64(er.estimated),
+				er.unpriced.InputTokens, er.unpriced.OutputTokens,
+				er.unpriced.CacheReadTokens, er.unpriced.CacheWriteTokens); err != nil {
+				return fmt.Errorf("writing effort rollup: %w", err)
+			}
+		}
+	} else {
+		// Incremental: re-aggregate ONLY affected days in SQL directly from
+		// rollup_session_days / session_effort_daily without scanning untouched
+		// sessions' messages.
+		for _, q := range []string{
+			`DELETE FROM rollup_usage_daily WHERE day IN (SELECT day FROM ccpeek_dirty_days)`,
+			`DELETE FROM rollup_effort_daily WHERE day IN (SELECT day FROM ccpeek_dirty_days)`,
+			`INSERT INTO rollup_usage_daily
+				(day, agent_id, workspace_id, model, sessions, messages,
+				 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+				 cost_usd, cost_reported_usd, cost_estimated_usd,
+				 cost_nanos, cost_reported_nanos, cost_estimated_nanos,
+				 unpriced_input_tokens, unpriced_output_tokens,
+				 unpriced_cache_read_tokens, unpriced_cache_write_tokens, priced)
+			 SELECT day, agent_id, workspace_id, model,
+			        COUNT(DISTINCT session_id), SUM(messages),
+			        SUM(input_tokens), SUM(output_tokens),
+			        SUM(cache_read_tokens), SUM(cache_write_tokens),
+			        CAST(SUM(cost_nanos) AS REAL) / 1000000000.0,
+			        CAST(SUM(cost_reported_nanos) AS REAL) / 1000000000.0,
+			        CAST(SUM(cost_estimated_nanos) AS REAL) / 1000000000.0,
+			        SUM(cost_nanos), SUM(cost_reported_nanos), SUM(cost_estimated_nanos),
+			        SUM(unpriced_input_tokens), SUM(unpriced_output_tokens),
+			        SUM(unpriced_cache_read_tokens), SUM(unpriced_cache_write_tokens),
+			        CASE WHEN SUM(unpriced_input_tokens) + SUM(unpriced_output_tokens) +
+			                  SUM(unpriced_cache_read_tokens) + SUM(unpriced_cache_write_tokens) = 0
+			             THEN 1 ELSE 0 END
+			 FROM rollup_session_days
+			 WHERE day IN (SELECT day FROM ccpeek_dirty_days)
+			 GROUP BY day, agent_id, workspace_id, model`,
+			`INSERT INTO rollup_effort_daily
+				(day, agent_id, effort, requests,
+				 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+				 cost_nanos, cost_reported_nanos, cost_estimated_nanos,
+				 unpriced_input_tokens, unpriced_output_tokens,
+				 unpriced_cache_read_tokens, unpriced_cache_write_tokens)
+			 SELECT day, agent_id, effort, SUM(requests),
+			        SUM(input_tokens), SUM(output_tokens),
+			        SUM(cache_read_tokens), SUM(cache_write_tokens),
+			        SUM(cost_nanos), SUM(cost_reported_nanos), SUM(cost_estimated_nanos),
+			        SUM(unpriced_input_tokens), SUM(unpriced_output_tokens),
+			        SUM(unpriced_cache_read_tokens), SUM(unpriced_cache_write_tokens)
+			 FROM session_effort_daily
+			 WHERE day IN (SELECT day FROM ccpeek_dirty_days)
+			 GROUP BY day, agent_id, effort`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("refreshing daily rollups: %w", err)
+			}
 		}
 	}
 
@@ -539,7 +724,7 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 	defer sessRollupStmt.Close()
 
 	if full {
-		msgCounts := map[int64]int64{}
+		msgCounts := make(map[int64]int64, len(allSessionIDs))
 		mrows, err := tx.QueryContext(ctx, `SELECT session_id, COUNT(*) FROM messages GROUP BY session_id`)
 		if err != nil {
 			return fmt.Errorf("counting session messages: %w", err)
@@ -558,7 +743,7 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 		}
 		mrows.Close()
 
-		toolCounts := map[int64]int64{}
+		toolCounts := make(map[int64]int64, len(allSessionIDs))
 		trows, err := tx.QueryContext(ctx, `SELECT session_id, COUNT(*) FROM tool_calls GROUP BY session_id`)
 		if err != nil {
 			return fmt.Errorf("counting session tool calls: %w", err)
@@ -577,26 +762,8 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 		}
 		trows.Close()
 
-		var allIDs []int64
-		idRows, err := tx.QueryContext(ctx, `SELECT id FROM sessions`)
-		if err != nil {
-			return fmt.Errorf("listing sessions for rollups: %w", err)
-		}
-		for idRows.Next() {
-			var sid int64
-			if err := idRows.Scan(&sid); err != nil {
-				idRows.Close()
-				return err
-			}
-			allIDs = append(allIDs, sid)
-		}
-		if err := idRows.Err(); err != nil {
-			idRows.Close()
-			return err
-		}
-		idRows.Close()
-
-		for _, sid := range allIDs {
+		slices.Sort(allSessionIDs)
+		for _, sid := range allSessionIDs {
 			var sc sessionCostRow
 			if got := sessionCosts[sid]; got != nil {
 				sc = *got
@@ -609,7 +776,7 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 				return fmt.Errorf("writing session rollup %d: %w", sid, err)
 			}
 		}
-	} else if len(dirtySessions) > 0 {
+	} else {
 		type dirtyCounts struct {
 			sid, msgs, tools int64
 		}
@@ -651,6 +818,7 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 			}
 		}
 	}
+
 	if fingerprint := PricerFingerprint(pricer); fingerprint != "" {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO meta (key, value) VALUES (?, ?)
@@ -667,7 +835,7 @@ func (s *Store) regenerateRollups(ctx context.Context, pricer Pricer, full bool)
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if s.path != "" && s.path != ":memory:" {
+	if full && s.path != "" && s.path != ":memory:" {
 		_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
 	}
 	return nil

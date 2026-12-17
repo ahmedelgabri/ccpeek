@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 30
+const schemaVersion = 31
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -38,6 +38,7 @@ const baseVersion = 13
 // test happened to exercise that query.
 const (
 	IdxToolCallsShellCmd    = "idx_tool_calls_shell_cmd"
+	IdxToolCallsFile        = "idx_tool_calls_file"
 	IdxToolCallsRecentFiles = "idx_tool_calls_recent_files"
 	IdxToolCallsFileWrites  = "idx_tool_calls_file_writes"
 )
@@ -125,10 +126,13 @@ CREATE TABLE IF NOT EXISTS messages (
 	images_json TEXT NOT NULL DEFAULT '',
 	-- Reasoning effort / thinking level in effect (canon.Message.Effort).
 	effort TEXT NOT NULL DEFAULT '',
+	-- Precomputed timeline projection metadata ('-' for simple messages,
+	-- compact JSON for tool_result/context metadata, '+' when m.content
+	-- must be read for multi-part replies or special roles).
+	timeline_meta TEXT NOT NULL DEFAULT '',
 	UNIQUE (session_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_created_session ON messages(created_at, session_id);
-CREATE INDEX IF NOT EXISTS idx_messages_model ON messages(model) WHERE model <> '';
 CREATE INDEX IF NOT EXISTS idx_messages_model_session ON messages(model, session_id) WHERE model <> '';
 CREATE INDEX IF NOT EXISTS idx_messages_content_id ON messages(content_id) WHERE content_id <> '';
 CREATE INDEX IF NOT EXISTS idx_messages_external ON messages(session_id, external_id) WHERE external_id <> '';
@@ -191,8 +195,8 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_kind ON tool_calls(kind, started_at DE
 CREATE INDEX IF NOT EXISTS idx_tool_calls_external ON tool_calls(session_id, external_id) WHERE external_id <> '';
 CREATE INDEX IF NOT EXISTS idx_tool_calls_msg_seq ON tool_calls(session_id, message_seq, seq);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_name ON tool_calls(name);
-CREATE INDEX IF NOT EXISTS idx_tool_calls_file ON tool_calls(file_path) WHERE file_path <> '';
-CREATE INDEX IF NOT EXISTS ` + IdxToolCallsShellCmd + ` ON tool_calls(kind, started_at DESC, id DESC) WHERE kind = 'shell' AND command <> '';
+CREATE INDEX IF NOT EXISTS idx_tool_calls_file ON tool_calls(file_path, started_at DESC, id DESC, session_id, message_seq, seq) WHERE file_path <> '';
+CREATE INDEX IF NOT EXISTS ` + IdxToolCallsShellCmd + ` ON tool_calls(kind, started_at DESC, id DESC, session_id, message_seq, seq, command) WHERE kind = 'shell' AND command <> '';
 CREATE INDEX IF NOT EXISTS idx_tool_calls_lines ON tool_calls(started_at, session_id, file_path, lines_added, lines_removed) WHERE lines_added IS NOT NULL;
 -- The Overview's recent-file-edits feed: newest write/edit first, capped
 -- at 120. Its predicate is spelled here literally so the planner uses the
@@ -212,7 +216,7 @@ CREATE INDEX IF NOT EXISTS ` + IdxToolCallsRecentFiles + `
 -- clause, which made the store's schema depend on Claude Code's on-disk
 -- format.
 CREATE INDEX IF NOT EXISTS ` + IdxToolCallsFileWrites + `
-	ON tool_calls(file_path, session_id, message_seq, name, kind, input_json)
+	ON tool_calls(file_path, session_id, message_seq, name, kind)
 	WHERE kind IN ('file_write', 'file_edit');
 
 ` + sessionEventsSchema + `
@@ -383,9 +387,18 @@ CREATE TABLE IF NOT EXISTS rollup_session_days (
 	workspace_id INTEGER NOT NULL DEFAULT 0,
 	model TEXT NOT NULL DEFAULT '',
 	session_id INTEGER NOT NULL,
-	-- No secondary index: the only reader groups/filters on day, which the
-	-- primary key's leading column already covers. A session_id index was
-	-- never seeked and was rebuilt over every row on every regeneration.
+	messages INTEGER NOT NULL DEFAULT 0,
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	cost_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+	unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (day, agent_id, workspace_id, model, session_id)
 );
 CREATE INDEX IF NOT EXISTS idx_rollup_session_days_session ON rollup_session_days(session_id, day);
@@ -425,6 +438,29 @@ CREATE TABLE IF NOT EXISTS rollup_effort_daily (
 	unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (day, agent_id, effort)
 );
+
+-- Per-session daily effort summary lets incremental RefreshRollups scan ONLY
+-- dirty_sessions and re-aggregate dirty days in SQL.
+CREATE TABLE IF NOT EXISTS session_effort_daily (
+	day TEXT NOT NULL,
+	agent_id INTEGER NOT NULL,
+	effort TEXT NOT NULL DEFAULT '',
+	session_id INTEGER NOT NULL,
+	requests INTEGER NOT NULL DEFAULT 0,
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	cost_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+	cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+	unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (day, agent_id, effort, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_session_effort_daily_session ON session_effort_daily(session_id, day);
 
 -- Secret-scan findings are derived (rescannable); the user's ignore
 -- decisions live in user_annotations keyed by natural key.
@@ -609,6 +645,7 @@ CREATE TABLE IF NOT EXISTS user_annotations (
 var derivedTables = []string{
 	"scan_findings",
 	"scan_state",
+	"session_effort_daily",
 	"session_rollups",
 	"rollup_effort_daily",
 	"rollup_session_days",
@@ -875,6 +912,59 @@ var migrations = []migration{
 		for _, q := range []string{
 			`CREATE INDEX IF NOT EXISTS idx_messages_created_session ON messages(created_at, session_id)`,
 			`DROP INDEX IF EXISTS idx_messages_created`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	// v31: slim idx_tool_calls_file_writes (drop input_json blob), drop
+	// redundant idx_messages_model, add covering tool search indexes, extend
+	// rollup_session_days + add session_effort_daily for session-scoped
+	// incremental RefreshRollups, and add messages.timeline_meta.
+	func(ctx context.Context, tx *sql.Tx) error {
+		if err := addColumn(ctx, tx, "messages", "timeline_meta", "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+		for _, col := range []string{
+			"messages", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
+			"cost_nanos", "cost_reported_nanos", "cost_estimated_nanos",
+			"unpriced_input_tokens", "unpriced_output_tokens", "unpriced_cache_read_tokens", "unpriced_cache_write_tokens",
+		} {
+			if err := addColumn(ctx, tx, "rollup_session_days", col, "INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
+		}
+		for _, q := range []string{
+			`DROP INDEX IF EXISTS idx_messages_model`,
+			`DROP INDEX IF EXISTS ` + IdxToolCallsFileWrites,
+			`CREATE INDEX IF NOT EXISTS ` + IdxToolCallsFileWrites + ` ON tool_calls(file_path, session_id, message_seq, name, kind) WHERE kind IN ('file_write', 'file_edit')`,
+			`DROP INDEX IF EXISTS idx_tool_calls_file`,
+			`CREATE INDEX IF NOT EXISTS idx_tool_calls_file ON tool_calls(file_path, started_at DESC, id DESC, session_id, message_seq, seq) WHERE file_path <> ''`,
+			`DROP INDEX IF EXISTS ` + IdxToolCallsShellCmd,
+			`CREATE INDEX IF NOT EXISTS ` + IdxToolCallsShellCmd + ` ON tool_calls(kind, started_at DESC, id DESC, session_id, message_seq, seq, command) WHERE kind = 'shell' AND command <> ''`,
+			`CREATE TABLE IF NOT EXISTS session_effort_daily (
+				day TEXT NOT NULL,
+				agent_id INTEGER NOT NULL,
+				effort TEXT NOT NULL DEFAULT '',
+				session_id INTEGER NOT NULL,
+				requests INTEGER NOT NULL DEFAULT 0,
+				input_tokens INTEGER NOT NULL DEFAULT 0,
+				output_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				cost_nanos INTEGER NOT NULL DEFAULT 0,
+				cost_reported_nanos INTEGER NOT NULL DEFAULT 0,
+				cost_estimated_nanos INTEGER NOT NULL DEFAULT 0,
+				unpriced_input_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_output_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				unpriced_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				PRIMARY KEY (day, agent_id, effort, session_id)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_session_effort_daily_session ON session_effort_daily(session_id, day)`,
+			`INSERT OR REPLACE INTO meta(key,value) VALUES ('rollups_full','1')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err

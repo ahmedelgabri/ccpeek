@@ -238,6 +238,7 @@ type ToolCall struct {
 	Input             json.RawMessage
 	ResultStatus      string // ok | error | "" when unknown
 	ResultExcerpt     string // bounded excerpt, not the full blob
+	ResultContent     string // full result payload when paired in memory
 
 	// The normalized arguments. Input keeps each agent's native shape
 	// verbatim; these are the few fields the cross-agent surfaces actually
@@ -259,7 +260,8 @@ type ToolCall struct {
 	// DurationMs is the call's run time when the agent records it directly
 	// (Pi's nested calls); otherwise the store derives it from the
 	// result's arrival (ToolResult.At).
-	DurationMs int64
+	DurationMs  int64
+	HasDuration bool // true when DurationMs was explicitly computed (including 0ms)
 	// Lines counts the lines a file change added and removed, when the
 	// call itself says (Codex patches, writes of a new file); nil when
 	// unknown. The result can supply it instead (ToolResult.Lines).

@@ -91,6 +91,16 @@ type sessionChange struct {
 	fromSeq, toSeq    int
 }
 
+func (w *Writer) seedSessionChange(id int64, agent, externalID string) {
+	if _, ok := w.changes[id]; ok {
+		return
+	}
+	if w.changes == nil {
+		w.changes = make(map[int64]*sessionChange)
+	}
+	w.changes[id] = &sessionChange{agent: agent, externalID: externalID}
+}
+
 func (w *Writer) trackSession(id int64) (*sessionChange, error) {
 	if c, ok := w.changes[id]; ok {
 		return c, nil
@@ -140,16 +150,27 @@ func (w *Writer) noteSessionSeq(id int64, seq int) error {
 // the feed is deterministic. It runs inside the commit, so a rollback
 // leaves no change behind.
 func (w *Writer) recordSessionChanges() error {
+	if len(w.changes) == 0 {
+		return nil
+	}
 	ids := make([]int64, 0, len(w.changes))
 	for id := range w.changes {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	stExists, err := w.prepare(&w.stmtCheckSessExists, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)`)
+	if err != nil {
+		return err
+	}
+	stIns, err := w.prepare(&w.stmtInsertChange, `INSERT INTO changes(at,kind,agent,external_id,from_seq,to_seq) VALUES (?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
 	at := changeTime()
 	for _, id := range ids {
 		c := w.changes[id]
 		var exists bool
-		if err := w.tx.QueryRowContext(w.ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)`, id).Scan(&exists); err != nil {
+		if err := stExists.QueryRowContext(w.ctx, id).Scan(&exists); err != nil {
 			return err
 		}
 		kind, from, to := ChangeSessionUpdate, any(nil), any(nil)
@@ -159,8 +180,7 @@ func (w *Writer) recordSessionChanges() error {
 		case !c.update && c.hasSeq:
 			kind, from, to = ChangeSessionTail, c.fromSeq, c.toSeq
 		}
-		if _, err := w.tx.ExecContext(w.ctx,
-			`INSERT INTO changes(at,kind,agent,external_id,from_seq,to_seq) VALUES (?,?,?,?,?,?)`,
+		if _, err := stIns.ExecContext(w.ctx,
 			at, kind, c.agent, c.externalID, from, to); err != nil {
 			return fmt.Errorf("recording session change: %w", err)
 		}

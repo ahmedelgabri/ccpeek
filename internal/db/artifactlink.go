@@ -221,15 +221,20 @@ func (s *Store) eachSelectedCall(
 		}
 		where = append(where, "tc.kind IN ("+strings.Join(lits, ", ")+")")
 	}
+	inputCol := "tc.input_json"
 	if sel.FilePathContains != "" {
 		where = append(where, "tc.file_path LIKE ?")
 		args = append(args, "%"+escapeLike(sel.FilePathContains)+"%")
 		indexed = " INDEXED BY " + IdxToolCallsFileWrites
+		// FilePathContains rules match solely on file_path; omitting
+		// tc.input_json keeps the scan 100% covered by idx_tool_calls_file_writes
+		// without storing multi-KB tool inputs inside the index.
+		inputCol = "''"
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT se.agent_id, tc.session_id, tc.message_seq,
-		       tc.name, tc.kind, tc.file_path, tc.input_json
+		       tc.name, tc.kind, tc.file_path, `+inputCol+`
 		FROM tool_calls tc`+indexed+`
 		JOIN sessions se ON se.id = tc.session_id
 		WHERE `+strings.Join(where, " AND "), args...)

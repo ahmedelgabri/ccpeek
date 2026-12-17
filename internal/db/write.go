@@ -13,8 +13,21 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
+type knownUsageEntry struct {
+	ownerMsgID int64
+	version    int
+	source     string
+	usage      canon.Usage
+	outTokens  int64
+	totTokens  int64
+	reported   *float64
+	repNanos   int64
+	hasRep     bool
+}
+
 // Writer applies canonical records inside a single transaction — the
-// pipeline opens one Writer per changed source file.
+// pipeline opens one Writer per changed source file (or a bulk Writer per
+// batch of sources).
 // It resolves natural keys ((agent, external_id) for sessions,
 // (agent, kind, name) for artifacts) to row ids, caching within the
 // transaction, and routes links whose target session isn't ingested yet to
@@ -30,6 +43,13 @@ type Writer struct {
 	usageSource   string
 	usageVersion  int
 
+	// Bulk-write mode flags (all scoped strictly within this transaction).
+	bulkTriggers   bool
+	bulkFreshFTS   bool
+	bulkFreshDB    bool
+	knownUsage     map[usageKey]*knownUsageEntry
+	sessionTouched map[int64]bool
+
 	// Lazily prepared statements reused across rows in this transaction.
 	stmts               []*sql.Stmt
 	stmtInsertSearchDoc *sql.Stmt
@@ -43,6 +63,18 @@ type Writer struct {
 	stmtSelectClaimVer  *sql.Stmt
 	stmtUpsertClaimVer  *sql.Stmt
 	stmtUpsertClaim     *sql.Stmt
+	stmtUpsertSession   *sql.Stmt
+	stmtUpsertArtifact  *sql.Stmt
+	stmtRecordSource    *sql.Stmt
+	stmtMarkDirty       *sql.Stmt
+	stmtInsertHistory   *sql.Stmt
+	stmtInsertChange    *sql.Stmt
+	stmtCheckSessExists *sql.Stmt
+	stmtClearArtDocs    *sql.Stmt
+	stmtClearArtLinks   *sql.Stmt
+	stmtClearArtPending *sql.Stmt
+	stmtLinkArt         *sql.Stmt
+	stmtParkArt         *sql.Stmt
 }
 
 func (w *Writer) prepare(slot **sql.Stmt, query string) (*sql.Stmt, error) {
@@ -74,6 +106,18 @@ func (w *Writer) closeStmts() {
 	w.stmtSelectClaimVer = nil
 	w.stmtUpsertClaimVer = nil
 	w.stmtUpsertClaim = nil
+	w.stmtUpsertSession = nil
+	w.stmtUpsertArtifact = nil
+	w.stmtRecordSource = nil
+	w.stmtMarkDirty = nil
+	w.stmtInsertHistory = nil
+	w.stmtInsertChange = nil
+	w.stmtCheckSessExists = nil
+	w.stmtClearArtDocs = nil
+	w.stmtClearArtLinks = nil
+	w.stmtClearArtPending = nil
+	w.stmtLinkArt = nil
+	w.stmtParkArt = nil
 }
 
 type sessionKey struct {
@@ -99,12 +143,111 @@ func (s *Store) BeginWrite(ctx context.Context) (*Writer, error) {
 	}, nil
 }
 
+var sessionWriteTriggers = []string{
+	"messages_count_insert",
+	"messages_count_update",
+	"messages_count_delete",
+	"tool_calls_count_insert",
+	"tool_calls_count_update",
+	"tool_calls_count_delete",
+}
+
+// BeginBulkWrite starts a write transaction tuned for ingesting a batch of
+// sources. Within the transaction it suppresses per-row session_writes
+// triggers (and FTS5 insert triggers when search_docs starts empty), then
+// restores all triggers, bumps session_writes once per modified session, and
+// rebuilds FTS5 atomically before COMMIT. Concurrent WAL readers never see the
+// intermediate state.
+func (s *Store) BeginBulkWrite(ctx context.Context) (*Writer, error) {
+	w, err := s.BeginWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var hasDocs, hasUsage, hasSessions, hasArtifacts bool
+	if err := w.tx.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM search_docs),
+		       EXISTS(SELECT 1 FROM message_usage),
+		       EXISTS(SELECT 1 FROM sessions),
+		       EXISTS(SELECT 1 FROM artifacts)`).Scan(&hasDocs, &hasUsage, &hasSessions, &hasArtifacts); err != nil {
+		_ = w.Rollback()
+		return nil, err
+	}
+	for _, trig := range sessionWriteTriggers {
+		if _, err := w.tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS `+trig); err != nil {
+			_ = w.Rollback()
+			return nil, err
+		}
+	}
+	w.bulkTriggers = true
+	w.sessionTouched = make(map[int64]bool, 64)
+	if !hasUsage && !hasSessions && !hasArtifacts {
+		w.bulkFreshDB = true
+		w.knownUsage = make(map[usageKey]*knownUsageEntry, 512)
+	}
+	if !hasDocs {
+		for _, trig := range []string{"search_docs_ai", "search_docs_ad", "search_docs_au"} {
+			if _, err := w.tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS `+trig); err != nil {
+				_ = w.Rollback()
+				return nil, err
+			}
+		}
+		w.bulkFreshFTS = true
+	}
+	return w, nil
+}
+
+// IsFreshDB reports whether this writer started against an empty database.
+func (w *Writer) IsFreshDB() bool { return w.bulkFreshDB }
+
 // Commit commits the transaction. Any pre-commit failure rolls back the
 // transaction so the single writer connection is never leaked.
 func (w *Writer) Commit() error {
 	if err := w.restoreUsageOwners(); err != nil {
 		_ = w.Rollback()
 		return err
+	}
+	if w.bulkTriggers {
+		// Restore row-level triggers and bump session_writes once per modified
+		// session before committing so concurrent secret scans always see the
+		// updated counter and subsequent raw SQL writes keep triggering.
+		if _, err := w.tx.ExecContext(w.ctx, sessionWritesSchema); err != nil {
+			_ = w.Rollback()
+			return err
+		}
+		if len(w.sessionTouched) > 0 {
+			st, err := w.tx.PrepareContext(w.ctx, `
+				INSERT INTO session_writes(session_id, n) VALUES (?, 1)
+				ON CONFLICT(session_id) DO UPDATE SET n = n + 1`)
+			if err != nil {
+				_ = w.Rollback()
+				return err
+			}
+			for sid := range w.sessionTouched {
+				if _, err := st.ExecContext(w.ctx, sid); err != nil {
+					_ = st.Close()
+					_ = w.Rollback()
+					return err
+				}
+			}
+			_ = st.Close()
+		}
+	}
+	if w.bulkFreshFTS {
+		if _, err := w.tx.ExecContext(w.ctx, `
+			CREATE TRIGGER IF NOT EXISTS search_docs_ai AFTER INSERT ON search_docs BEGIN
+				INSERT INTO search_fts(rowid, text_content) VALUES (new.id, new.text_content);
+			END;
+			CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
+				INSERT INTO search_fts(search_fts, rowid, text_content) VALUES ('delete', old.id, old.text_content);
+			END;
+			CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
+				INSERT INTO search_fts(search_fts, rowid, text_content) VALUES ('delete', old.id, old.text_content);
+				INSERT INTO search_fts(rowid, text_content) VALUES (new.id, new.text_content);
+			END;
+			INSERT INTO search_fts(search_fts) VALUES('rebuild');`); err != nil {
+			_ = w.Rollback()
+			return err
+		}
 	}
 	if err := w.recordSessionChanges(); err != nil {
 		_ = w.Rollback()
@@ -156,7 +299,7 @@ func (w *Writer) UpsertSession(sess canon.Session, contentHash string) (int64, e
 	if sess.Origin == "" {
 		sess.Origin = canon.OriginIngest
 	}
-	_, err = w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtUpsertSession, `
 		INSERT INTO sessions
 			(agent_id, external_id, title, created_at, modified_at,
 			 cwd, repo_root, git_branch, origin, source_path, content_hash)
@@ -170,18 +313,21 @@ func (w *Writer) UpsertSession(sess canon.Session, contentHash string) (int64, e
 			git_branch = excluded.git_branch,
 			origin = excluded.origin,
 			source_path = excluded.source_path,
-			content_hash = excluded.content_hash`,
+			content_hash = excluded.content_hash
+		RETURNING id`)
+	if err != nil {
+		return 0, fmt.Errorf("preparing session upsert %s/%s: %w", sess.Agent, sess.ExternalID, err)
+	}
+	var id int64
+	if err := st.QueryRowContext(w.ctx,
 		agentID, sess.ExternalID, sess.Title,
 		timeText(sess.CreatedAt), timeText(sess.ModifiedAt),
 		sess.CWD, sess.RepoRoot, sess.GitBranch,
-		string(sess.Origin), sess.SourcePath, contentHash)
-	if err != nil {
+		string(sess.Origin), sess.SourcePath, contentHash).Scan(&id); err != nil {
 		return 0, fmt.Errorf("upserting session %s/%s: %w", sess.Agent, sess.ExternalID, err)
 	}
-	id, err := w.sessionID(sess.Agent, sess.ExternalID)
-	if err != nil {
-		return 0, err
-	}
+	w.sessions[sessionKey{sess.Agent, sess.ExternalID}] = id
+	w.seedSessionChange(id, string(sess.Agent), sess.ExternalID)
 	if err := w.noteSessionUpdate(id); err != nil {
 		return 0, err
 	}
@@ -224,8 +370,14 @@ func (w *Writer) AdvanceSession(sess canon.Session, contentHash string) (int64, 
 // ClearSessionChildren removes messages, tool calls, and search documents
 // for a session prior to re-inserting them when its source changed.
 func (w *Writer) ClearSessionChildren(sessionID int64) error {
+	if w.bulkTriggers {
+		w.sessionTouched[sessionID] = true
+	}
 	if err := w.noteSessionUpdate(sessionID); err != nil {
 		return err
+	}
+	if w.bulkFreshDB {
+		return nil
 	}
 	if err := w.rememberUsage(sessionID); err != nil {
 		return err
@@ -291,6 +443,9 @@ func (w *Writer) ClearArtifactSearchDocs(artifactID int64) error {
 // The message row itself is always written so transcripts
 // stay complete.
 func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon.Message) error {
+	if w.bulkTriggers {
+		w.sessionTouched[sessionID] = true
+	}
 	if err := w.markSessionDirty(sessionID); err != nil {
 		return err
 	}
@@ -299,6 +454,7 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 	}
 	requestID := ""
 	usageCorrected := false
+	var uk usageKey
 	if msg.Usage != nil {
 		requestID = msg.Usage.RequestID
 		if msg.ContentID != "" {
@@ -306,7 +462,8 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 			if err != nil {
 				return err
 			}
-			usage, corrected, err := w.selectUsage(usageKey{agentID, msg.ContentID, requestID}, *msg.Usage)
+			uk = usageKey{agentID, msg.ContentID, requestID}
+			usage, corrected, err := w.selectUsage(uk, *msg.Usage)
 			if err != nil {
 				return err
 			}
@@ -318,8 +475,8 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 		INSERT INTO messages
 			(session_id, seq, external_id, parent_external_id, content_id,
 			 role, kind, created_at, provider, model, cwd, is_sidechain, content, text_content, usage_request_id,
-			 thinking_text, images_json, effort)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			 thinking_text, images_json, effort, timeline_meta)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("preparing message insert seq %d: %w", msg.Seq, err)
 	}
@@ -327,7 +484,7 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 		sessionID, msg.Seq, msg.ExternalID, msg.ParentExternalID, msg.ContentID,
 		string(msg.Role), kindText(msg.Kind), timeText(msg.CreatedAt),
 		msg.Provider, msg.Model, msg.CWD, boolInt(msg.IsSidechain), string(msg.Content), msg.Text, requestID,
-		msg.Thinking, imagesJSON(msg.Images), msg.Effort)
+		msg.Thinking, imagesJSON(msg.Images), msg.Effort, computeTimelineMeta(agent, msg))
 	if err != nil {
 		return fmt.Errorf("inserting message seq %d: %w", msg.Seq, err)
 	}
@@ -341,10 +498,85 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 	}
 
 	if msg.ContentID != "" {
-		agentID, err := w.EnsureAgent(agent)
-		if err != nil {
-			return err
+		// Fast path for cold/bulk ingest into an empty DB: track usage owners
+		// in memory instead of issuing a 3-table JOIN on every assistant turn.
+		if w.bulkFreshDB {
+			if ku := w.knownUsage[uk]; ku != nil && ku.ownerMsgID != 0 {
+				u := msg.Usage
+				candidateTotal := u.InputTokens + u.OutputTokens +
+					u.CacheReadTokens + u.CacheWriteTokens
+				betterCost := u.ReportedCostUSD != nil && *u.ReportedCostUSD != 0 &&
+					(!ku.hasRep || *ku.reported == 0)
+				moreComplete := u.OutputTokens > ku.outTokens ||
+					(u.OutputTokens == ku.outTokens && candidateTotal > ku.totTokens) ||
+					(u.OutputTokens == ku.outTokens && candidateTotal == ku.totTokens && betterCost)
+				if moreComplete || usageCorrected {
+					if err := w.markMessageDirty(ku.ownerMsgID); err != nil {
+						return err
+					}
+					selectedCost := u.ReportedCostUSD
+					selectedNanos := reportedNanos
+					if !usageCorrected && ku.hasRep &&
+						(selectedCost == nil || (*selectedCost == 0 && *ku.reported != 0)) {
+						existing := *ku.reported
+						selectedCost = &existing
+						selectedNanos = ku.repNanos
+					}
+					stUpd, err := w.prepare(&w.stmtUpdateUsage, `
+						UPDATE message_usage SET
+							input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
+							cache_write_tokens = ?, cache_write_1h_tokens = ?,
+							reasoning_tokens = ?, service_tier = ?, reported_cost_usd = ?,
+							reported_cost_nanos = ?
+						WHERE message_id = ?`)
+					if err != nil {
+						return fmt.Errorf("preparing deduplicated usage update: %w", err)
+					}
+					if _, err := stUpd.ExecContext(w.ctx,
+						u.InputTokens, u.OutputTokens, u.CacheReadTokens,
+						u.CacheWriteTokens, u.CacheWrite1hTokens, u.ReasoningTokens,
+						u.ServiceTier, selectedCost, selectedNanos, ku.ownerMsgID); err != nil {
+						return fmt.Errorf("updating deduplicated usage: %w", err)
+					}
+					ku.outTokens = u.OutputTokens
+					ku.totTokens = candidateTotal
+					if selectedCost != nil {
+						c := *selectedCost
+						ku.reported = &c
+						ku.hasRep = true
+						if n, ok := selectedNanos.(int64); ok {
+							ku.repNanos = n
+						}
+					}
+				}
+				return nil
+			}
+			// First sighting in fresh DB: insert usage and record owner in memory.
+			msgID, err := res.LastInsertId()
+			if err != nil {
+				return fmt.Errorf("message rowid: %w", err)
+			}
+			if err := w.insertUsageWithNanos(msgID, *msg.Usage, reportedNanos); err != nil {
+				return err
+			}
+			if ku := w.knownUsage[uk]; ku != nil {
+				u := msg.Usage
+				ku.ownerMsgID = msgID
+				ku.outTokens = u.OutputTokens
+				ku.totTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens
+				if u.ReportedCostUSD != nil {
+					c := *u.ReportedCostUSD
+					ku.reported = &c
+					ku.hasRep = true
+					if n, ok := reportedNanos.(int64); ok {
+						ku.repNanos = n
+					}
+				}
+			}
+			return nil
 		}
+
+		agentID := uk.agentID
 		// The literal content_id <> '' predicate makes the partial index
 		// eligible; without it this lookup turns first-run ingest quadratic.
 		var existingID, existingOut, existingTotal int64
@@ -425,7 +657,7 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 	if err != nil {
 		return fmt.Errorf("message rowid: %w", err)
 	}
-	return w.insertUsage(msgID, *msg.Usage)
+	return w.insertUsageWithNanos(msgID, *msg.Usage, reportedNanos)
 }
 
 func (w *Writer) insertUsage(msgID int64, u canon.Usage) error {
@@ -433,6 +665,10 @@ func (w *Writer) insertUsage(msgID int64, u canon.Usage) error {
 	if err != nil {
 		return err
 	}
+	return w.insertUsageWithNanos(msgID, u, reportedNanos)
+}
+
+func (w *Writer) insertUsageWithNanos(msgID int64, u canon.Usage, reportedNanos any) error {
 	st, err := w.prepare(&w.stmtInsertUsage, `
 		INSERT INTO message_usage
 			(message_id, input_tokens, output_tokens, cache_read_tokens,
@@ -464,6 +700,9 @@ func exactReportedCost(cost *float64) (any, error) {
 
 // InsertToolCall writes one tool call for an already-upserted session.
 func (w *Writer) InsertToolCall(sessionID int64, tc canon.ToolCall) error {
+	if w.bulkTriggers {
+		w.sessionTouched[sessionID] = true
+	}
 	kind := tc.Kind
 	if kind == "" {
 		kind = canon.ToolOther
@@ -483,19 +722,19 @@ func (w *Writer) InsertToolCall(sessionID int64, tc canon.ToolCall) error {
 	st, err := w.prepare(&w.stmtInsertToolCall, `
 		INSERT INTO tool_calls
 			(session_id, message_seq, seq, external_id, name, kind, input_json,
-			 result_status, result_excerpt, file_path, command, old_text, new_text,
+			 result_status, result_excerpt, result_content, file_path, command, old_text, new_text,
 			 started_at, started_ms, duration_ms, lines_added, lines_removed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("preparing tool call insert seq %d (%s): %w", tc.Seq, tc.Name, err)
 	}
 	_, err = st.ExecContext(w.ctx,
 		sessionID, tc.MessageSeq, tc.Seq, tc.ExternalID, tc.Name, string(kind), input,
-		tc.ResultStatus, tc.ResultExcerpt, tc.FilePath,
+		tc.ResultStatus, tc.ResultExcerpt, tc.ResultContent, tc.FilePath,
 		tc.Command,
 		canon.TruncateBytes(tc.OldText, canon.ToolEditExcerptLimit),
 		canon.TruncateBytes(tc.NewText, canon.ToolEditExcerptLimit),
-		timeText(tc.StartedAt), unixMillis(tc.StartedAt), positive(tc.DurationMs),
+		timeText(tc.StartedAt), unixMillis(tc.StartedAt), durationValue(tc.DurationMs, tc.HasDuration),
 		linesAdded(tc.Lines), linesRemoved(tc.Lines))
 	if err != nil {
 		return fmt.Errorf("inserting tool call seq %d (%s): %w", tc.Seq, tc.Name, err)
@@ -547,6 +786,9 @@ func (w *Writer) InsertSessionEvent(sessionID int64, ev canon.SessionEvent) erro
 func (w *Writer) UpdateToolCallResult(sessionID int64, res canon.ToolResult) error {
 	if res.CallExternalID == "" {
 		return nil
+	}
+	if w.bulkTriggers {
+		w.sessionTouched[sessionID] = true
 	}
 	// A result timestamp before its call's (clock skew, a rewritten line)
 	// is not a negative duration; the duration stays unknown.
@@ -607,7 +849,7 @@ func (w *Writer) UpsertArtifact(a canon.Artifact, contentHash string) (int64, er
 	if metadata == "" {
 		metadata = "{}"
 	}
-	if _, err := w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtUpsertArtifact, `
 		INSERT INTO artifacts
 			(agent_id, kind, name, content, metadata_json, source_path, content_hash)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -615,16 +857,16 @@ func (w *Writer) UpsertArtifact(a canon.Artifact, contentHash string) (int64, er
 			content = excluded.content,
 			metadata_json = excluded.metadata_json,
 			source_path = excluded.source_path,
-			content_hash = excluded.content_hash`,
-		agentID, string(a.Kind), a.Name, a.Content, metadata,
-		a.SourcePath, contentHash); err != nil {
-		return 0, fmt.Errorf("upserting artifact %s/%s: %w", a.Kind, a.Name, err)
+			content_hash = excluded.content_hash
+		RETURNING id`)
+	if err != nil {
+		return 0, fmt.Errorf("preparing artifact upsert %s/%s: %w", a.Kind, a.Name, err)
 	}
 	var id int64
-	if err := w.tx.QueryRowContext(w.ctx,
-		`SELECT id FROM artifacts WHERE agent_id = ? AND kind = ? AND name = ?`,
-		agentID, string(a.Kind), a.Name).Scan(&id); err != nil {
-		return 0, fmt.Errorf("resolving artifact %s/%s: %w", a.Kind, a.Name, err)
+	if err := st.QueryRowContext(w.ctx,
+		agentID, string(a.Kind), a.Name, a.Content, metadata,
+		a.SourcePath, contentHash).Scan(&id); err != nil {
+		return 0, fmt.Errorf("upserting artifact %s/%s: %w", a.Kind, a.Name, err)
 	}
 	return id, nil
 }
@@ -671,11 +913,26 @@ func (w *Writer) WriteArtifact(a canon.Artifact, contentHash string) (id int64, 
 	if err != nil {
 		return 0, truncated, err
 	}
-	if err := w.ClearArtifactSearchDocs(id); err != nil {
-		return 0, truncated, err
-	}
-	for _, q := range []string{`DELETE FROM artifact_sessions WHERE artifact_id=?`, `DELETE FROM pending_artifact_links WHERE artifact_id=?`} {
-		if _, err := w.tx.ExecContext(w.ctx, q, id); err != nil {
+	if !w.bulkFreshDB {
+		stDocs, err := w.prepare(&w.stmtClearArtDocs, `DELETE FROM search_docs WHERE artifact_id = ?`)
+		if err != nil {
+			return 0, truncated, err
+		}
+		if _, err := stDocs.ExecContext(w.ctx, id); err != nil {
+			return 0, truncated, err
+		}
+		stLinks, err := w.prepare(&w.stmtClearArtLinks, `DELETE FROM artifact_sessions WHERE artifact_id=?`)
+		if err != nil {
+			return 0, truncated, err
+		}
+		if _, err := stLinks.ExecContext(w.ctx, id); err != nil {
+			return 0, truncated, err
+		}
+		stPend, err := w.prepare(&w.stmtClearArtPending, `DELETE FROM pending_artifact_links WHERE artifact_id=?`)
+		if err != nil {
+			return 0, truncated, err
+		}
+		if _, err := stPend.ExecContext(w.ctx, id); err != nil {
 			return 0, truncated, err
 		}
 	}
@@ -694,13 +951,16 @@ func (w *Writer) LinkArtifact(artifactID int64, link canon.ArtifactLink) (resolv
 	sessionID, err := w.sessionID(link.Agent, link.SessionExternalID)
 	switch {
 	case err == nil:
-		_, err = w.tx.ExecContext(w.ctx, `
+		st, perr := w.prepare(&w.stmtLinkArt, `
 			INSERT INTO artifact_sessions (artifact_id, session_id, relation, evidence)
 			VALUES (?, ?, ?, ?)
 			ON CONFLICT(artifact_id, session_id, relation) DO UPDATE SET
-				evidence = excluded.evidence`,
-			artifactID, sessionID, string(link.Relation), string(link.Evidence))
-		if err != nil {
+				evidence = excluded.evidence`)
+		if perr != nil {
+			return false, perr
+		}
+		if _, err = st.ExecContext(w.ctx,
+			artifactID, sessionID, string(link.Relation), string(link.Evidence)); err != nil {
 			return false, fmt.Errorf("linking artifact %d: %w", artifactID, err)
 		}
 		return true, w.noteSessionUpdate(sessionID)
@@ -710,15 +970,18 @@ func (w *Writer) LinkArtifact(artifactID int64, link canon.ArtifactLink) (resolv
 		if aerr != nil {
 			return false, aerr
 		}
-		_, err = w.tx.ExecContext(w.ctx, `
+		st, perr := w.prepare(&w.stmtParkArt, `
 			INSERT INTO pending_artifact_links
 				(artifact_id, agent_id, session_external_id, relation, evidence)
 			VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(artifact_id, session_external_id, relation) DO UPDATE SET
-				evidence = excluded.evidence`,
+				evidence = excluded.evidence`)
+		if perr != nil {
+			return false, perr
+		}
+		if _, err = st.ExecContext(w.ctx,
 			artifactID, agentID, link.SessionExternalID,
-			string(link.Relation), string(link.Evidence))
-		if err != nil {
+			string(link.Relation), string(link.Evidence)); err != nil {
 			return false, fmt.Errorf("parking artifact link %d: %w", artifactID, err)
 		}
 		return false, nil
@@ -815,9 +1078,13 @@ func (w *Writer) InsertHistory(h canon.HistoryEntry, sourcePath string) error {
 			return err
 		}
 	}
-	_, err = w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtInsertHistory, `
 		INSERT INTO history (agent_id, display, timestamp, session_id, source_path)
-		VALUES (?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	_, err = st.ExecContext(w.ctx,
 		agentID, h.Display, h.Timestamp.UnixMilli(), sessionID, sourcePath)
 	if err != nil {
 		return fmt.Errorf("inserting history entry: %w", err)
@@ -832,7 +1099,7 @@ func (w *Writer) RecordSourceFile(path string, agent canon.AgentSlug, contentHas
 	if err != nil {
 		return err
 	}
-	_, err = w.tx.ExecContext(w.ctx, `
+	st, err := w.prepare(&w.stmtRecordSource, `
 		INSERT INTO source_files
 			(path, agent_id, content_hash, stat_sig, parse_state, parse_version, indexed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -842,10 +1109,27 @@ func (w *Writer) RecordSourceFile(path string, agent canon.AgentSlug, contentHas
 			stat_sig = excluded.stat_sig,
 			parse_state = excluded.parse_state,
 			parse_version = excluded.parse_version,
-			indexed_at = excluded.indexed_at`,
+			indexed_at = excluded.indexed_at`)
+	if err != nil {
+		return err
+	}
+	_, err = st.ExecContext(w.ctx,
 		path, agentID, contentHash, statSig, parseState, parseVersion,
 		time.Now().UTC().Format(time.RFC3339))
 	return err
+}
+
+// SessionID returns the database row id for an existing session, or
+// ErrUnknownSession if absent.
+func (w *Writer) SessionID(agent canon.AgentSlug, externalID string) (int64, error) {
+	return w.sessionID(agent, externalID)
+}
+
+func durationValue(ms int64, has bool) any {
+	if has {
+		return ms
+	}
+	return positive(ms)
 }
 
 func (w *Writer) sessionID(agent canon.AgentSlug, externalID string) (int64, error) {
