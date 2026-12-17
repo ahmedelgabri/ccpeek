@@ -538,3 +538,14 @@ diffs-container {
   --diffs-font-size: var(--text-data);
   --diffs-line-height: calc(var(--text-data) * 1.625);
 }
+
+/* uPlot drag-selection and cursor styling using theme tokens so range
+   selection stays clearly visible in both light and dark modes (inset
+   box-shadow draws a 1px accent border only when width/height > 0). */
+.uplot .u-select {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.uplot .u-hz .u-cursor-x {
+  border-right: 1px dashed var(--color-edge-strong);
+}

@@ -303,6 +303,10 @@ export function StackedTimeline({
         ],
         setCursor: [
           (u) => {
+            if (u.select.width > 0) {
+              setHover(null);
+              return;
+            }
             const idx = u.cursor.idx;
             if (idx == null || idx < 0 || idx >= days.length) {
               setHover(null);

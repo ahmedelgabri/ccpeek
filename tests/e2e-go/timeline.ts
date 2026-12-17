@@ -10,6 +10,12 @@ export async function selectRecentDays(page: Page) {
   await page.mouse.move(box.x + box.width / 2, y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 16, y, { steps: 5 });
+  const selection = chart.locator(".u-select");
+  const selBox = await selection.boundingBox();
+  expect(selBox).not.toBeNull();
+  expect(selBox!.width).toBeGreaterThan(10);
+  expect(selBox!.height).toBeGreaterThan(40);
+  await expect(selection).not.toHaveCSS("box-shadow", "none");
   await page.mouse.up();
   await expect(
     page.getByRole("button", { name: "Reset chart zoom" }),
