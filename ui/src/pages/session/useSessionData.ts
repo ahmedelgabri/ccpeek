@@ -218,8 +218,9 @@ export function useTranscriptWindow(
           first,
           last,
         ];
-        const prevChips =
-          queryClient.getQueryData<ToolCallRow[] | null>(prevChipsKey);
+        const prevChips = queryClient.getQueryData<ToolCallRow[] | null>(
+          prevChipsKey,
+        );
         if (prevChips) {
           let chipFrom = Math.max(first, Math.min(start, last + 1));
           for (const c of prevChips) {
