@@ -22,12 +22,18 @@ importers:
       "@tanstack/react-virtual":
         specifier: ^3.14.7
         version: 3.14.7(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      prettier:
+        specifier: 3.8.3
+        version: 3.8.3
       react:
         specifier: ^19.2.7
         version: 19.2.7
       react-dom:
         specifier: ^19.2.7
         version: 19.2.7(react@19.2.7)
+      uplot:
+        specifier: ^1.6.32
+        version: 1.6.32
     devDependencies:
       "@tailwindcss/vite":
         specifier: ^4.3.2
@@ -1140,6 +1146,14 @@ packages:
       }
     engines: { node: ^10 || ^12 || >=14 }
 
+  prettier@3.8.3:
+    resolution:
+      {
+        integrity: sha512-7igPTM53cGHMW8xWuVTydi2KO233VFiTNyF5hLJqpilHfmn8C8gPf+PS7dUT64YcXFbiMGZxS9pCSxL/Dxm/Jw==,
+      }
+    engines: { node: ">=14" }
+    hasBin: true
+
   property-information@7.2.0:
     resolution:
       {
@@ -1303,6 +1317,12 @@ packages:
     resolution:
       {
         integrity: sha512-m+vIdyeCOpdr/QeQCu2EzxX/ohgS8KbnPDgFni4dQsfSCtpz8UqDyY5GjRru8PDKuYn7Fq19j1CQ+nJSsGKOzg==,
+      }
+
+  uplot@1.6.32:
+    resolution:
+      {
+        integrity: sha512-KIMVnG68zvu5XXUbC4LQEPnhwOxBuLyW1AHtpm6IKTXImkbLgkMy+jabjLgSLMasNuGGzQm/ep3tOkyTxpiQIw==,
       }
 
   use-sync-external-store@1.6.0:
@@ -1904,6 +1924,8 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
+  prettier@3.8.3: {}
+
   property-information@7.2.0: {}
 
   react-dom@19.2.7(react@19.2.7):
@@ -2031,6 +2053,8 @@ snapshots:
       "@types/unist": 3.0.3
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.0.2
+
+  uplot@1.6.32: {}
 
   use-sync-external-store@1.6.0(react@19.2.7):
     dependencies:
