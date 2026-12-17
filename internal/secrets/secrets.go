@@ -338,123 +338,50 @@ func (sc *Scanner) scanSessions(ctx context.Context, state map[string]*scanEntit
 	}
 
 	// Detection is regex CPU work and dominates the pass; a full sweep is
-	// single-threaded minutes vs parallel tens of seconds. Stream sessions
-	// through a continuous worker pool into batched SQLite commits so a slow
-	// session never stalls other workers at a chunk barrier, and writes
-	// overlap with ongoing detection.
+	// single-threaded minutes vs parallel tens of seconds. The gitleaks
+	// detector is safe to share across goroutines (gitleaks itself fans
+	// file scans out over one detector); writes serialize on the store's
+	// single writer connection.
 	const sessionSaveBatch = 32
 	var scanned, fromTail, retried int
-	if len(changed) > 0 {
-		pctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-
-		workers := min(sc.workers, len(changed))
-		jobs := make(chan sessionRow, workers*2)
-		results := make(chan findingWrite, workers*2)
-
-		var (
-			wg      sync.WaitGroup
-			errOnce sync.Once
-			scanErr error
-		)
-		setErr := func(err error) {
-			errOnce.Do(func() {
-				scanErr = err
-				cancel()
+	for start := 0; start < len(changed); start += sessionSaveBatch {
+		chunk := changed[start:min(start+sessionSaveBatch, len(changed))]
+		writes := make([]findingWrite, len(chunk))
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(sc.workers)
+		for i, s := range chunk {
+			g.Go(func() error {
+				findings, err := sc.detectSessionMessages(gctx, s.id, "message/"+s.key, s.from)
+				if err != nil {
+					return err
+				}
+				if sc.beforeSave != nil {
+					sc.beforeSave(s.key)
+				}
+				writes[i] = findingWrite{
+					findingType:    "message",
+					naturalKey:     "message/" + s.key,
+					stateType:      "session",
+					stateEntityKey: s.key,
+					hash:           s.hash,
+					fromLine:       s.from,
+					findings:       findings,
+					session:        &listedSession{s.id, s.writes},
+					fromTail:       s.from > 0,
+				}
+				return nil
 			})
 		}
-
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for s := range jobs {
-					if pctx.Err() != nil {
-						return
-					}
-					findings, err := sc.detectSessionMessages(pctx, s.id, "message/"+s.key, s.from)
-					if err != nil {
-						setErr(err)
-						return
-					}
-					if sc.beforeSave != nil {
-						sc.beforeSave(s.key)
-					}
-					fw := findingWrite{
-						findingType:    "message",
-						naturalKey:     "message/" + s.key,
-						stateType:      "session",
-						stateEntityKey: s.key,
-						hash:           s.hash,
-						fromLine:       s.from,
-						findings:       findings,
-						session:        &listedSession{s.id, s.writes},
-						fromTail:       s.from > 0,
-					}
-					select {
-					case results <- fw:
-					case <-pctx.Done():
-						return
-					}
-				}
-			}()
-		}
-
-		go func() {
-			defer close(jobs)
-			for _, s := range changed {
-				select {
-				case jobs <- s:
-				case <-pctx.Done():
-					return
-				}
-			}
-		}()
-
-		go func() {
-			wg.Wait()
-			close(results)
-		}()
-
-		batch := make([]findingWrite, 0, sessionSaveBatch)
-		flush := func() error {
-			if len(batch) == 0 {
-				return nil
-			}
-			nSaved, nTail, nRetried, err := sc.saveFindingsBatch(ctx, batch)
-			if err != nil {
-				return err
-			}
-			scanned += nSaved
-			fromTail += nTail
-			retried += nRetried
-			batch = batch[:0]
-			return nil
-		}
-
-		var saveErr error
-		for fw := range results {
-			batch = append(batch, fw)
-			if len(batch) >= sessionSaveBatch {
-				if err := flush(); err != nil {
-					saveErr = err
-					cancel()
-					break
-				}
-			}
-		}
-		// Drain results if we exited early so workers cannot block on send.
-		for range results {
-		}
-		if saveErr != nil {
-			return listed, saveErr
-		}
-		if scanErr != nil {
-			return listed, scanErr
-		}
-		if err := flush(); err != nil {
+		if err := g.Wait(); err != nil {
 			return listed, err
 		}
+		nSaved, nTail, nRetried, err := sc.saveFindingsBatch(ctx, writes)
+		if err != nil {
+			return listed, err
+		}
+		scanned += nSaved
+		fromTail += nTail
+		retried += nRetried
 	}
 	report.SessionsScanned = scanned
 	report.SessionsFromTail = fromTail
@@ -551,9 +478,6 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 	// Every secret found in a message, so a tool row repeating it (a
 	// Claude result excerpt) does not report it a second time.
 	seen := map[string]bool{}
-	covered := make(map[int]scannedMsg)
-	coveredBytes := 0
-	const maxCoveredBytes = 8 << 20
 	lastSeq := from - 1
 	for {
 		batch := make([]row, 0, scanBatchSize)
@@ -585,7 +509,7 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 		}
 		rows.Close()
 		if len(batch) == 0 {
-			return sc.detectSessionTools(ctx, sessionID, naturalKey, from, out, seen, covered)
+			return sc.detectSessionTools(ctx, sessionID, naturalKey, from, out, seen)
 		}
 
 		for _, r := range batch {
@@ -595,17 +519,7 @@ func (sc *Scanner) detectSessionMessages(ctx context.Context, sessionID int64, n
 			if len(r.content) < 8 && len(r.text) < 8 {
 				continue
 			}
-			scanned, wasJSON := unescapeJSONText(r.content)
-			if !wasJSON {
-				scanned = joinText(stripMedia(r.content), r.text)
-			} else if r.text != "" && !textCoveredBy(scanned, r.text) {
-				scanned = joinText(scanned, stripMedia(r.text))
-			}
-			if coveredBytes+len(r.content)+len(scanned) <= maxCoveredBytes {
-				covered[r.seq] = scannedMsg{rawJSON: r.content, wasJSON: wasJSON, scannedText: scanned}
-				coveredBytes += len(r.content) + len(scanned)
-			}
-			for _, g := range sc.detector.DetectString(scanned) {
+			for _, g := range sc.detector.DetectString(messageText(r.content, r.text)) {
 				seen[g.RuleID+"\x00"+g.Secret] = true
 				out = append(out, Finding{
 					RuleID:      g.RuleID,
@@ -636,7 +550,7 @@ type artifactRef struct {
 // artifact, and on a first scan every artifact is changed. Paging by id
 // amortizes that over ~200 rows while keeping the parameter list far
 // inside SQLite's bind limit.
-const artifactFetchPage = 500
+const artifactFetchPage = 200
 
 // scanArtifacts detects over every artifact whose content hash moved.
 //
@@ -811,23 +725,21 @@ func (sc *Scanner) detectArtifact(content, metadata, naturalKey string) []Findin
 		} else {
 			metaText = stripMedia(metadata)
 		}
-		if len(metaText) >= 8 {
-			lineOffset := strings.Count(content, "\n") + 1
-			for _, m := range sc.detector.DetectString(metaText) {
-				k := m.RuleID + "\x00" + m.Secret
-				if seen[k] {
-					continue
-				}
-				seen[k] = true
-				findings = append(findings, Finding{
-					RuleID:        m.RuleID,
-					Description:   m.Description,
-					EntityType:    "artifact",
-					NaturalKey:    naturalKey,
-					MatchRedacted: redact(m.Secret),
-					Line:          lineOffset + m.StartLine,
-				})
+		lineOffset := strings.Count(content, "\n") + 1
+		for _, m := range sc.detector.DetectString(metaText) {
+			k := m.RuleID + "\x00" + m.Secret
+			if seen[k] {
+				continue
 			}
+			seen[k] = true
+			findings = append(findings, Finding{
+				RuleID:        m.RuleID,
+				Description:   m.Description,
+				EntityType:    "artifact",
+				NaturalKey:    naturalKey,
+				MatchRedacted: redact(m.Secret),
+				Line:          lineOffset + m.StartLine,
+			})
 		}
 	}
 	return findings
@@ -872,20 +784,12 @@ func (sc *Scanner) saveFindingsBatch(ctx context.Context, items []findingWrite) 
 	}
 	defer checkWrites.Close()
 
-	var hasFindings bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM scan_findings)`).Scan(&hasFindings); err != nil {
+	delFindings, err := tx.PrepareContext(ctx,
+		`DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ? AND line_number >= ?`)
+	if err != nil {
 		return 0, 0, 0, err
 	}
-
-	var delFindings *sql.Stmt
-	if hasFindings {
-		delFindings, err = tx.PrepareContext(ctx,
-			`DELETE FROM scan_findings WHERE entity_type = ? AND natural_key = ? AND line_number >= ?`)
-		if err != nil {
-			return 0, 0, 0, err
-		}
-		defer delFindings.Close()
-	}
+	defer delFindings.Close()
 
 	insFinding, err := tx.PrepareContext(ctx, `
 		INSERT INTO scan_findings
@@ -917,10 +821,8 @@ func (sc *Scanner) saveFindingsBatch(ctx context.Context, items []findingWrite) 
 				continue
 			}
 		}
-		if hasFindings {
-			if _, err := delFindings.ExecContext(ctx, it.findingType, it.naturalKey, it.fromLine); err != nil {
-				return 0, 0, 0, fmt.Errorf("clearing findings: %w", err)
-			}
+		if _, err := delFindings.ExecContext(ctx, it.findingType, it.naturalKey, it.fromLine); err != nil {
+			return 0, 0, 0, fmt.Errorf("clearing findings: %w", err)
 		}
 		for _, f := range it.findings {
 			if _, err := insFinding.ExecContext(ctx,
