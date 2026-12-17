@@ -20,7 +20,7 @@ import (
 // the corpus. (initialSchema still moves WITH each migration so fresh
 // databases are born at the latest version; the migration entry is what
 // carries existing archives forward.)
-const schemaVersion = 31
+const schemaVersion = 32
 
 // baseVersion is the oldest schema version this build can upgrade from:
 // migrations[i] upgrades baseVersion+i to baseVersion+i+1, so
@@ -126,10 +126,6 @@ CREATE TABLE IF NOT EXISTS messages (
 	images_json TEXT NOT NULL DEFAULT '',
 	-- Reasoning effort / thinking level in effect (canon.Message.Effort).
 	effort TEXT NOT NULL DEFAULT '',
-	-- Precomputed timeline projection metadata ('-' for simple messages,
-	-- compact JSON for tool_result/context metadata, '+' when m.content
-	-- must be read for multi-part replies or special roles).
-	timeline_meta TEXT NOT NULL DEFAULT '',
 	UNIQUE (session_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_created_session ON messages(created_at, session_id);
@@ -972,6 +968,10 @@ var migrations = []migration{
 		}
 		return nil
 	},
+	// v32: drop the unused denormalized messages.timeline_meta column added in v31.
+	func(ctx context.Context, tx *sql.Tx) error {
+		return dropColumn(ctx, tx, "messages", "timeline_meta")
+	},
 }
 
 // addColumn adds a column unless it already exists. Like the CREATE ...
@@ -988,5 +988,18 @@ func addColumn(ctx context.Context, tx *sql.Tx, table, column, decl string) erro
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
+	return err
+}
+
+func dropColumn(ctx context.Context, tx *sql.Tx, table, column string) error {
+	var n int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN "+column)
 	return err
 }

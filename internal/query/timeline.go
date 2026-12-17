@@ -236,10 +236,6 @@ func userEntry(agent, text, images string) (kind, label, body, note string) {
 }
 
 func (m *TranscriptMessage) projectTimeline(agent, raw, images string) {
-	m.projectTimelineWithMeta(agent, raw, images, "")
-}
-
-func (m *TranscriptMessage) projectTimelineWithMeta(agent, raw, images, timelineMeta string) {
 	t := &TimelineEntry{Type: m.Kind}
 	m.Timeline = t
 	for i, ref := range imageRefs(images) {
@@ -325,13 +321,6 @@ func (m *TranscriptMessage) projectTimelineWithMeta(agent, raw, images, timeline
 		}
 	default:
 		t.Type, t.Label = "context", m.Role
-	}
-	if timelineMeta == "-" {
-		return
-	}
-	if strings.HasPrefix(timelineMeta, "r:") {
-		t.resultID = timelineMeta[2:]
-		return
 	}
 	if raw == "" {
 		return

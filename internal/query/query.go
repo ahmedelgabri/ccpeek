@@ -864,16 +864,14 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 	}
 	contentExpr := "''"
 	oversizedExpr := "0"
-	metaExpr := "''"
 	if opts.Full {
 		contentExpr = "m.content"
 	} else if opts.Timeline {
-		// Messages with precomputed timeline_meta of '-' or 'r:<id>' need no
-		// m.content read at all. Only rows with '' (unmigrated) or '+' fetch
-		// m.content (capped at 512 KiB; larger rows use compactTimelineRaw).
-		contentExpr = `CASE WHEN (m.timeline_meta = '' OR m.timeline_meta = '+') AND octet_length(m.content)<=524288 THEN m.content ELSE '' END`
-		oversizedExpr = `CASE WHEN octet_length(m.content)>524288 AND NOT (m.timeline_meta LIKE 'r:%') THEN 1 ELSE 0 END`
-		metaExpr = "m.timeline_meta"
+		// Avoid reading large embedded images just to identify their origin.
+		// octet_length avoids copying the string via CAST(... AS BLOB); rows
+		// past 512 KiB still get their non-blob metadata via compactTimelineRaw.
+		contentExpr = `CASE WHEN octet_length(m.content)<=524288 THEN m.content ELSE '' END`
+		oversizedExpr = `CASE WHEN octet_length(m.content)>524288 THEN 1 ELSE 0 END`
 	}
 	thinkingExpr := "''"
 	if opts.Thinking {
@@ -882,7 +880,7 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 	rows, err := s.store.ReadDB().QueryContext(ctx, `
 		SELECT m.seq, m.external_id, m.parent_external_id,
 		       m.role, m.kind, COALESCE(m.created_at, ''), m.provider, m.model,
-		       m.is_sidechain, m.text_content, `+contentExpr+`, `+oversizedExpr+`, `+thinkingExpr+`, m.images_json, m.effort, `+metaExpr+`
+		       m.is_sidechain, m.text_content, `+contentExpr+`, `+oversizedExpr+`, `+thinkingExpr+`, m.images_json, m.effort
 		FROM messages m
 		WHERE m.session_id = ? AND m.seq >= ?
 		ORDER BY m.seq LIMIT ?`, rowID, opts.FromSeq, opts.Limit)
@@ -901,10 +899,10 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 		var tm TranscriptMessage
 		var sidechain, isOversized int
 		var text sql.NullString
-		var content, images, effort, timelineMeta string
+		var content, images, effort string
 		if err := rows.Scan(&tm.Seq, &tm.ExternalID, &tm.ParentID,
 			&tm.Role, &tm.Kind, &tm.CreatedAt, &tm.Provider,
-			&tm.Model, &sidechain, &text, &content, &isOversized, &tm.Thinking, &images, &effort, &timelineMeta); err != nil {
+			&tm.Model, &sidechain, &text, &content, &isOversized, &tm.Thinking, &images, &effort); err != nil {
 			return nil, err
 		}
 		for i, ref := range imageRefs(images) {
@@ -916,7 +914,7 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 			if isOversized != 0 {
 				oversized = append(oversized, oversizedRef{idx: len(out), images: images, effort: effort})
 			} else {
-				tm.projectTimelineWithMeta(agentSlug, content, images, timelineMeta)
+				tm.projectTimeline(agentSlug, content, images)
 				tm.Timeline.Effort = effort
 			}
 		}
@@ -936,7 +934,7 @@ func (s *Service) Transcript(ctx context.Context, agentSlug, externalID string, 
 			if err != nil {
 				return nil, err
 			}
-			tm.projectTimelineWithMeta(agentSlug, compact, ref.images, "+")
+			tm.projectTimeline(agentSlug, compact, ref.images)
 			tm.Timeline.Effort = ref.effort
 		}
 		if err := s.timelineDetails(ctx, rowID, out); err != nil {

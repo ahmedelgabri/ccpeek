@@ -63,54 +63,6 @@ func richerUsage(prior, candidate canon.Usage) (canon.Usage, bool) {
 // its richest observation. A correction can lower counts/cost without erasing
 // the older interpretation. Requests absent from a reparse are never reset.
 func (w *Writer) selectUsage(k usageKey, candidate canon.Usage) (canon.Usage, bool, error) {
-	if w.bulkFreshDB {
-		ku := w.knownUsage[k]
-		corrected := false
-		selectedSource := w.usageSource
-		if ku != nil {
-			if w.usageVersion < ku.version {
-				return ku.usage, false, nil
-			}
-			corrected = w.usageVersion > ku.version
-			if w.usageVersion == ku.version {
-				var useCandidate bool
-				candidate, useCandidate = richerUsage(ku.usage, candidate)
-				if !useCandidate {
-					if candidate == ku.usage {
-						return ku.usage, false, nil
-					}
-					selectedSource = ku.source
-				}
-			}
-			ku.version = w.usageVersion
-			ku.source = selectedSource
-			ku.usage = candidate
-		} else {
-			w.knownUsage[k] = &knownUsageEntry{
-				version: w.usageVersion,
-				source:  selectedSource,
-				usage:   candidate,
-			}
-		}
-		body, err := json.Marshal(candidate)
-		if err != nil {
-			return candidate, false, err
-		}
-		stVer, err := w.prepare(&w.stmtUpsertClaimVer, `INSERT INTO usage_claim_versions(agent_id,content_id,request_id,parser_version,source_path,usage_json) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,content_id,request_id,parser_version) DO UPDATE SET source_path=excluded.source_path,usage_json=excluded.usage_json`)
-		if err != nil {
-			return candidate, false, err
-		}
-		if _, err := stVer.ExecContext(w.ctx, k.agentID, k.contentID, k.requestID, w.usageVersion, selectedSource, string(body)); err != nil {
-			return candidate, false, err
-		}
-		stClaim, err := w.prepare(&w.stmtUpsertClaim, `INSERT INTO usage_claims(agent_id,content_id,request_id,usage_json) VALUES(?,?,?,?) ON CONFLICT(agent_id,content_id,request_id) DO UPDATE SET usage_json=excluded.usage_json`)
-		if err != nil {
-			return candidate, false, err
-		}
-		_, err = stClaim.ExecContext(w.ctx, k.agentID, k.contentID, k.requestID, string(body))
-		return candidate, corrected, err
-	}
-
 	var version int
 	var raw, source string
 	stSel, err := w.prepare(&w.stmtSelectClaimVer, `SELECT parser_version,usage_json,source_path FROM usage_claim_versions WHERE agent_id=? AND content_id=? AND request_id=? ORDER BY parser_version DESC LIMIT 1`)

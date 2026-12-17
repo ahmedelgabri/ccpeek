@@ -13,18 +13,6 @@ import (
 	"github.com/ahmedelgabri/ccpeek/internal/pricing"
 )
 
-type knownUsageEntry struct {
-	ownerMsgID int64
-	version    int
-	source     string
-	usage      canon.Usage
-	outTokens  int64
-	totTokens  int64
-	reported   *float64
-	repNanos   int64
-	hasRep     bool
-}
-
 // Writer applies canonical records inside a single transaction — the
 // pipeline opens one Writer per changed source file (or a bulk Writer per
 // batch of sources).
@@ -47,7 +35,6 @@ type Writer struct {
 	bulkTriggers   bool
 	bulkFreshFTS   bool
 	bulkFreshDB    bool
-	knownUsage     map[usageKey]*knownUsageEntry
 	sessionTouched map[int64]bool
 
 	// Lazily prepared statements reused across rows in this transaction.
@@ -182,7 +169,6 @@ func (s *Store) BeginBulkWrite(ctx context.Context) (*Writer, error) {
 	w.sessionTouched = make(map[int64]bool, 64)
 	if !hasUsage && !hasSessions && !hasArtifacts {
 		w.bulkFreshDB = true
-		w.knownUsage = make(map[usageKey]*knownUsageEntry, 512)
 	}
 	if !hasDocs {
 		for _, trig := range []string{"search_docs_ai", "search_docs_ad", "search_docs_au"} {
@@ -475,8 +461,8 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 		INSERT INTO messages
 			(session_id, seq, external_id, parent_external_id, content_id,
 			 role, kind, created_at, provider, model, cwd, is_sidechain, content, text_content, usage_request_id,
-			 thinking_text, images_json, effort, timeline_meta)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			 thinking_text, images_json, effort)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return fmt.Errorf("preparing message insert seq %d: %w", msg.Seq, err)
 	}
@@ -484,7 +470,7 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 		sessionID, msg.Seq, msg.ExternalID, msg.ParentExternalID, msg.ContentID,
 		string(msg.Role), kindText(msg.Kind), timeText(msg.CreatedAt),
 		msg.Provider, msg.Model, msg.CWD, boolInt(msg.IsSidechain), string(msg.Content), msg.Text, requestID,
-		msg.Thinking, imagesJSON(msg.Images), msg.Effort, computeTimelineMeta(agent, msg))
+		msg.Thinking, imagesJSON(msg.Images), msg.Effort)
 	if err != nil {
 		return fmt.Errorf("inserting message seq %d: %w", msg.Seq, err)
 	}
@@ -498,84 +484,6 @@ func (w *Writer) InsertMessage(sessionID int64, agent canon.AgentSlug, msg canon
 	}
 
 	if msg.ContentID != "" {
-		// Fast path for cold/bulk ingest into an empty DB: track usage owners
-		// in memory instead of issuing a 3-table JOIN on every assistant turn.
-		if w.bulkFreshDB {
-			if ku := w.knownUsage[uk]; ku != nil && ku.ownerMsgID != 0 {
-				u := msg.Usage
-				candidateTotal := u.InputTokens + u.OutputTokens +
-					u.CacheReadTokens + u.CacheWriteTokens
-				betterCost := u.ReportedCostUSD != nil && *u.ReportedCostUSD != 0 &&
-					(!ku.hasRep || *ku.reported == 0)
-				moreComplete := u.OutputTokens > ku.outTokens ||
-					(u.OutputTokens == ku.outTokens && candidateTotal > ku.totTokens) ||
-					(u.OutputTokens == ku.outTokens && candidateTotal == ku.totTokens && betterCost)
-				if moreComplete || usageCorrected {
-					if err := w.markMessageDirty(ku.ownerMsgID); err != nil {
-						return err
-					}
-					selectedCost := u.ReportedCostUSD
-					selectedNanos := reportedNanos
-					if !usageCorrected && ku.hasRep &&
-						(selectedCost == nil || (*selectedCost == 0 && *ku.reported != 0)) {
-						existing := *ku.reported
-						selectedCost = &existing
-						selectedNanos = ku.repNanos
-					}
-					stUpd, err := w.prepare(&w.stmtUpdateUsage, `
-						UPDATE message_usage SET
-							input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
-							cache_write_tokens = ?, cache_write_1h_tokens = ?,
-							reasoning_tokens = ?, service_tier = ?, reported_cost_usd = ?,
-							reported_cost_nanos = ?
-						WHERE message_id = ?`)
-					if err != nil {
-						return fmt.Errorf("preparing deduplicated usage update: %w", err)
-					}
-					if _, err := stUpd.ExecContext(w.ctx,
-						u.InputTokens, u.OutputTokens, u.CacheReadTokens,
-						u.CacheWriteTokens, u.CacheWrite1hTokens, u.ReasoningTokens,
-						u.ServiceTier, selectedCost, selectedNanos, ku.ownerMsgID); err != nil {
-						return fmt.Errorf("updating deduplicated usage: %w", err)
-					}
-					ku.outTokens = u.OutputTokens
-					ku.totTokens = candidateTotal
-					if selectedCost != nil {
-						c := *selectedCost
-						ku.reported = &c
-						ku.hasRep = true
-						if n, ok := selectedNanos.(int64); ok {
-							ku.repNanos = n
-						}
-					}
-				}
-				return nil
-			}
-			// First sighting in fresh DB: insert usage and record owner in memory.
-			msgID, err := res.LastInsertId()
-			if err != nil {
-				return fmt.Errorf("message rowid: %w", err)
-			}
-			if err := w.insertUsageWithNanos(msgID, *msg.Usage, reportedNanos); err != nil {
-				return err
-			}
-			if ku := w.knownUsage[uk]; ku != nil {
-				u := msg.Usage
-				ku.ownerMsgID = msgID
-				ku.outTokens = u.OutputTokens
-				ku.totTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens
-				if u.ReportedCostUSD != nil {
-					c := *u.ReportedCostUSD
-					ku.reported = &c
-					ku.hasRep = true
-					if n, ok := reportedNanos.(int64); ok {
-						ku.repNanos = n
-					}
-				}
-			}
-			return nil
-		}
-
 		agentID := uk.agentID
 		// The literal content_id <> '' predicate makes the partial index
 		// eligible; without it this lookup turns first-run ingest quadratic.
