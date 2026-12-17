@@ -623,10 +623,27 @@ func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 type (
-	databaseLayout  struct{ sessions, messages, parts string }
+	databaseLayout struct {
+		name      string
+		sessions  string
+		messages  string
+		parts     string
+		msgStats  string
+		partStats string
+	}
 	databaseSession struct {
 		sessionDoc
 		layout databaseLayout
+	}
+	opencodeDBCursor struct {
+		BlobSig  string            `json:"b,omitempty"`
+		Sessions map[string]string `json:"s"`
+	}
+	aggStat struct {
+		count int64
+		maxN  int64
+		bytes int64
+		maxID string
 	}
 )
 
@@ -640,16 +657,22 @@ func databaseSessions(ctx context.Context, tx *sql.Tx) ([]databaseSession, error
 	var layouts []databaseLayout
 	if modern {
 		layouts = append(layouts, databaseLayout{
-			sessions: `SELECT id,coalesce(title,''),directory,time_created,time_updated,coalesce(parent_id,''),coalesce(fork_session_id,'') FROM session_v2 ORDER BY id`,
-			messages: `SELECT id,json_set(data,'$.type',type) FROM session_message WHERE session_id=? ORDER BY seq`,
-			parts:    `SELECT message_id,data FROM session_part WHERE session_id=? ORDER BY message_id,ordinal`,
+			name:      "v2",
+			sessions:  `SELECT id,coalesce(title,''),directory,time_created,time_updated,coalesce(parent_id,''),coalesce(fork_session_id,'') FROM session_v2 ORDER BY id`,
+			messages:  `SELECT id,json_set(data,'$.type',type) FROM session_message WHERE session_id=? ORDER BY seq`,
+			parts:     `SELECT message_id,data FROM session_part WHERE session_id=? ORDER BY message_id,ordinal`,
+			msgStats:  `SELECT session_id, COUNT(*), COALESCE(MAX(seq), -1), COALESCE(SUM(length(data)), 0), COALESCE(MAX(id), '') FROM session_message GROUP BY session_id`,
+			partStats: `SELECT session_id, COUNT(*), COALESCE(MAX(ordinal), -1), COALESCE(SUM(length(data)), 0), '' FROM session_part GROUP BY session_id`,
 		})
 	}
 	if legacy || !modern {
 		layouts = append(layouts, databaseLayout{
-			sessions: `SELECT id,coalesce(title,''),directory,time_created,time_updated,coalesce(parent_id,''),'' FROM session ORDER BY id`,
-			messages: `SELECT id,data FROM message WHERE session_id=? ORDER BY id`,
-			parts:    `SELECT message_id,data FROM part WHERE session_id=? ORDER BY id`,
+			name:      "v1",
+			sessions:  `SELECT id,coalesce(title,''),directory,time_created,time_updated,coalesce(parent_id,''),'' FROM session ORDER BY id`,
+			messages:  `SELECT id,data FROM message WHERE session_id=? ORDER BY id`,
+			parts:     `SELECT message_id,data FROM part WHERE session_id=? ORDER BY id`,
+			msgStats:  `SELECT session_id, COUNT(*), 0, COALESCE(SUM(length(data)), 0), COALESCE(MAX(id), '') FROM message GROUP BY session_id`,
+			partStats: `SELECT session_id, COUNT(*), 0, COALESCE(SUM(length(data)), 0), COALESCE(MAX(id), '') FROM part GROUP BY session_id`,
 		})
 	}
 	var sessions []databaseSession
@@ -684,25 +707,111 @@ func databaseSessions(ctx context.Context, tx *sql.Tx) ([]databaseSession, error
 	return sessions, nil
 }
 
+func loadAggStats(ctx context.Context, tx *sql.Tx, query string) (map[string]aggStat, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]aggStat{}
+	for rows.Next() {
+		var sid string
+		var st aggStat
+		if err := rows.Scan(&sid, &st.count, &st.maxN, &st.bytes, &st.maxID); err != nil {
+			return nil, err
+		}
+		out[sid] = st
+	}
+	return out, rows.Err()
+}
+
+// ParseDatabaseIncremental implements agent.IncrementalDBParser so edits to one
+// session in opencode.db do not re-parse and re-index every unchanged session.
+func (a *Adapter) ParseDatabaseIncremental(ctx context.Context, src agent.SourceRef, stateJSON string, sink agent.RecordSink) (string, []string, error) {
+	return a.parseDatabaseIncremental(ctx, src, stateJSON, sink)
+}
+
 func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink agent.RecordSink) error {
+	_, _, err := a.parseDatabaseIncremental(ctx, src, "", sink)
+	return err
+}
+
+func (a *Adapter) parseDatabaseIncremental(ctx context.Context, src agent.SourceRef, stateJSON string, sink agent.RecordSink) (string, []string, error) {
 	db, err := openDatabase(ctx, src.Path)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	defer tx.Rollback()
 	sessions, err := databaseSessions(ctx, tx)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
+
+	var prev opencodeDBCursor
+	if stateJSON != "" {
+		_ = json.Unmarshal([]byte(stateJSON), &prev)
+	}
+
+	var blobSig string
+	var hasBlob bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='blob')`).Scan(&hasBlob); err == nil && hasBlob {
+		var cnt, total int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(length(data)), 0) FROM blob`).Scan(&cnt, &total); err == nil {
+			blobSig = fmt.Sprintf("%d:%d", cnt, total)
+		}
+	}
+	if prev.BlobSig != blobSig {
+		prev.Sessions = nil
+	}
+
+	// Collect per-session message & part aggregates in one pass per layout so
+	// unchanged sessions are skipped without touching their JSON blobs.
+	msgStatsByLayout := map[string]map[string]aggStat{}
+	partStatsByLayout := map[string]map[string]aggStat{}
 	for _, doc := range sessions {
+		if _, ok := msgStatsByLayout[doc.layout.name]; ok {
+			continue
+		}
+		ms, err := loadAggStats(ctx, tx, doc.layout.msgStats)
+		if err != nil {
+			return "", nil, err
+		}
+		ps, err := loadAggStats(ctx, tx, doc.layout.partStats)
+		if err != nil {
+			return "", nil, err
+		}
+		msgStatsByLayout[doc.layout.name] = ms
+		partStatsByLayout[doc.layout.name] = ps
+	}
+
+	next := opencodeDBCursor{
+		BlobSig:  blobSig,
+		Sessions: make(map[string]string, len(sessions)),
+	}
+	keepIDs := make([]string, 0, len(sessions))
+
+	for _, doc := range sessions {
+		keepIDs = append(keepIDs, doc.ID)
+		ms := msgStatsByLayout[doc.layout.name][doc.ID]
+		ps := partStatsByLayout[doc.layout.name][doc.ID]
+		fp := fmt.Sprintf("%s|%d|%d|%s|%s|%s|%s|%d:%d:%d:%s|%d:%d:%d:%s",
+			doc.layout.name, doc.Time.Created, doc.Time.Updated,
+			doc.Title, doc.Directory, doc.ParentID, doc.ForkID,
+			ms.count, ms.maxN, ms.bytes, ms.maxID,
+			ps.count, ps.maxN, ps.bytes, ps.maxID)
+		next.Sessions[doc.ID] = fp
+		if prev.Sessions != nil && prev.Sessions[doc.ID] == fp {
+			continue
+		}
+
 		rows, err := tx.QueryContext(ctx, doc.layout.messages, doc.ID)
 		if err != nil {
-			return err
+			return "", nil, err
 		}
 		rawByID := map[string]json.RawMessage{}
 		var ids []string
@@ -711,18 +820,18 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 			var raw []byte
 			if err := rows.Scan(&id, &raw); err != nil {
 				rows.Close()
-				return err
+				return "", nil, err
 			}
 			ids = append(ids, id)
 			rawByID[id] = raw
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return err
+			return "", nil, err
 		}
 		rows, err = tx.QueryContext(ctx, doc.layout.parts, doc.ID)
 		if err != nil {
-			return fmt.Errorf("unsupported OpenCode part schema: %w", err)
+			return "", nil, fmt.Errorf("unsupported OpenCode part schema: %w", err)
 		}
 		byMessage := map[string][]json.RawMessage{}
 		partsByMessage := map[string][]part{}
@@ -731,27 +840,27 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 			var raw []byte
 			if err := rows.Scan(&id, &raw); err != nil {
 				rows.Close()
-				return err
+				return "", nil, err
 			}
 			// Decode and validate once here (even for orphan parts without a
 			// matching message) so emitSession doesn't unmarshal parts again.
 			var p part
 			if err := json.Unmarshal(raw, &p); err != nil {
 				rows.Close()
-				return err
+				return "", nil, err
 			}
 			byMessage[id] = append(byMessage[id], json.RawMessage(raw))
 			partsByMessage[id] = append(partsByMessage[id], p)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return err
+			return "", nil, err
 		}
 		messages := make([]parsedMessage, 0, len(ids))
 		for _, id := range ids {
 			var md messageDoc
 			if err := json.Unmarshal(rawByID[id], &md); err != nil {
-				return err
+				return "", nil, err
 			}
 			md.ID = id
 			md.SessionID = doc.ID
@@ -764,8 +873,15 @@ func (a *Adapter) parseDatabase(ctx context.Context, src agent.SourceRef, sink a
 			})
 		}
 		if err := emitParsedSession(ctx, src.Path, doc.sessionDoc, messages, tx, sink); err != nil {
-			return err
+			return "", nil, err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", nil, err
+	}
+	stateBytes, err := json.Marshal(next)
+	if err != nil {
+		return "", nil, err
+	}
+	return string(stateBytes), keepIDs, nil
 }

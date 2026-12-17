@@ -295,9 +295,15 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Report, error) {
 // lists ten by default, so this keeps well more than any surface shows.
 const RunHistoryLimit = 100
 
+// maxBufferedSourceBytes caps the size of a single source that workers parse
+// into an in-memory bufferedSink. Larger files stream directly into SQLite on
+// the writer goroutine so memory stays bounded.
+const maxBufferedSourceBytes = 16 << 20
+
 // preparedSource holds the read-only filesystem checks (stat, safety, SHA-256)
-// for one source so hashing can run concurrently ahead of single-writer SQLite
-// ingestion while preserving deterministic source ordering.
+// and optional worker-parsed canonical records for one source so hashing and
+// parsing can run concurrently ahead of single-writer SQLite ingestion while
+// preserving deterministic source ordering.
 type preparedSource struct {
 	src            agent.SourceRef
 	prior          db.SourceSig
@@ -313,9 +319,14 @@ type preparedSource struct {
 	haveCursor     bool
 	prefixOK       bool
 	tp             agent.TailParser
+
+	parsed     bool
+	buf        *bufferedSink
+	parseState string
+	parseErr   error
 }
 
-func prepareSource(a agent.Adapter, src agent.SourceRef, prior db.SourceSig) preparedSource {
+func prepareSource(ctx context.Context, a agent.Adapter, src agent.SourceRef, prior db.SourceSig) preparedSource {
 	p := preparedSource{src: src, prior: prior, parseVersion: 1}
 	if v, ok := a.(agent.ParseVersioner); ok && v.ParseVersion() > 0 {
 		p.parseVersion = v.ParseVersion()
@@ -335,12 +346,73 @@ func prepareSource(a agent.Adapter, src agent.SourceRef, prior db.SourceSig) pre
 		p.statSig = statSig
 	}
 
+	var fileSize int64
+	var hasFileSize bool
+	if src.Kind == agent.SourceFile {
+		if fi, err := os.Stat(src.Path); err == nil {
+			fileSize = fi.Size()
+			hasFileSize = true
+		}
+	}
+
 	tp, tailable := a.(agent.TailParser)
 	p.tp = tp
 	if !p.versionChanged && tailable && prior.ParseState != "" && src.Kind == agent.SourceFile {
 		if err := json.Unmarshal([]byte(prior.ParseState), &p.cursor); err == nil && p.cursor.Offset > 0 {
 			p.haveCursor = true
 		}
+	}
+
+	// Fast path for cold/rebuild full parses of tailable sources (Claude,
+	// Antigravity): ParseTail already computes SHA-256 over every consumed byte
+	// while streaming the file. Run ParseTail first so we skip the redundant
+	// pre-hash pass whenever ParseTail consumes the full file cleanly.
+	if tailable && !p.haveCursor && src.Kind == agent.SourceFile &&
+		(prior.ContentHash == "" || p.versionChanged) &&
+		hasFileSize && fileSize <= maxBufferedSourceBytes {
+		buf := newBufferedSink(a.Slug())
+		state, parseErr := tp.ParseTail(ctx, src, agent.TailState{}, buf)
+		if parseErr != nil {
+			// Preserve io-warning classification when the file itself is unreadable.
+			if f, oerr := os.Open(src.Path); oerr != nil {
+				p.hashErr = oerr
+				return p
+			} else {
+				f.Close()
+			}
+			p.buf = buf
+			p.parseErr = parseErr
+			p.parsed = true
+			return p
+		}
+		scHash, err := sidecarHash(src)
+		if err != nil {
+			p.hashErr = err
+			return p
+		}
+		p.sidecarHash = scHash
+		if state.Offset > 0 && state.Offset == fileSize && state.PrefixHash != "" {
+			folded, err := foldCompanions(state.PrefixHash, src.CompanionPaths, hashPath)
+			if err != nil {
+				p.hashErr = err
+				return p
+			}
+			p.hash = foldMetadataDigest(folded, src.MetadataDigest)
+		} else {
+			h, err := hashSource(src)
+			if err != nil {
+				p.hashErr = err
+				return p
+			}
+			p.hash = h
+		}
+		if state.Offset > 0 {
+			state.SidecarHash = p.sidecarHash
+		}
+		p.parseState = marshalTailState(state)
+		p.buf = buf
+		p.parsed = true
+		return p
 	}
 
 	var err error
@@ -367,35 +439,260 @@ func prepareSource(a agent.Adapter, src agent.SourceRef, prior db.SourceSig) pre
 		}
 	}
 	p.hashErr = err
+	if err != nil {
+		return p
+	}
+	if !p.versionChanged && p.prior.ContentHash == p.hash {
+		return p
+	}
+	if p.haveCursor && p.prefixOK {
+		return p
+	}
+	// Parse full changed non-database sources in the worker pool into an
+	// in-memory buffer (pairing ToolResults onto ToolCalls before SQLite).
+	if src.Kind != agent.SourceDatabase && (!hasFileSize || fileSize <= maxBufferedSourceBytes) {
+		buf := newBufferedSink(a.Slug())
+		if tailable {
+			state, parseErr := tp.ParseTail(ctx, src, agent.TailState{}, buf)
+			p.buf = buf
+			p.parseErr = parseErr
+			p.parsed = true
+			if parseErr == nil {
+				if state.Offset > 0 {
+					state.SidecarHash = p.sidecarHash
+				}
+				p.parseState = marshalTailState(state)
+			}
+		} else {
+			parseErr := a.Parse(ctx, src, buf)
+			p.buf = buf
+			p.parseErr = parseErr
+			p.parsed = true
+		}
+	}
 	return p
 }
 
-// ingestSources overlaps filesystem statting, symlink safety checks, and
-// SHA-256 hashing across worker goroutines while applying SQLite writes in
-// deterministic source order on the caller goroutine.
+type batchEntry struct {
+	p    preparedSource
+	sink *dbSink
+}
+
+type progressEvent struct {
+	path    string
+	changed bool
+}
+
+type sourceBatch struct {
+	runner     *Runner
+	adapter    agent.Adapter
+	progress   func(Progress)
+	report     *Report
+	maxSources int
+	maxRecords int
+
+	bw      *db.Writer
+	items   []batchEntry
+	events  []progressEvent
+	records int
+}
+
+func newSourceBatch(r *Runner, a agent.Adapter, freshRun bool, progress func(Progress), report *Report) *sourceBatch {
+	maxSources, maxRecords := 50, 5000
+	if freshRun {
+		maxSources, maxRecords = 500, 50000
+	}
+	return &sourceBatch{
+		runner:     r,
+		adapter:    a,
+		progress:   progress,
+		report:     report,
+		maxSources: maxSources,
+		maxRecords: maxRecords,
+	}
+}
+
+func (b *sourceBatch) rollback() {
+	if b.bw != nil {
+		b.bw.Rollback()
+		b.bw = nil
+	}
+	b.items = b.items[:0]
+	b.events = b.events[:0]
+	b.records = 0
+}
+
+func (b *sourceBatch) recordProgress(path string, changed bool) {
+	if b.bw == nil {
+		b.report.FilesSeen++
+		if changed {
+			b.report.FilesChanged++
+		}
+		if b.progress != nil {
+			b.progress(Progress{
+				Agent: b.adapter.Slug(), Path: path,
+				Seen: b.report.FilesSeen, Changed: b.report.FilesChanged,
+			})
+		}
+		return
+	}
+	b.events = append(b.events, progressEvent{path: path, changed: changed})
+}
+
+func (b *sourceBatch) writeInto(w *db.Writer, p preparedSource) (*dbSink, error) {
+	w.UsageSource(p.src.Path, p.parseVersion)
+	if p.src.HistorySnapshot {
+		if err := w.ClearHistorySource(b.adapter.Slug(), p.src.Path); err != nil {
+			return nil, err
+		}
+	}
+	sink := newSink(w, b.adapter.Slug(), p.src.Path, p.hash, false)
+	if err := p.buf.replayTo(sink); err != nil {
+		return sink, err
+	}
+	if err := sink.reconcile(); err != nil {
+		return sink, err
+	}
+	if err := w.RecordSourceFile(p.src.Path, b.adapter.Slug(), p.hash, p.statSig, p.parseState, p.parseVersion); err != nil {
+		return sink, err
+	}
+	return sink, nil
+}
+
+func (b *sourceBatch) addParsed(ctx context.Context, p preparedSource) error {
+	if b.bw == nil {
+		w, err := b.runner.store.BeginBulkWrite(ctx)
+		if err != nil {
+			return err
+		}
+		b.bw = w
+	}
+	sink, err := b.writeInto(b.bw, p)
+	if err != nil {
+		// Isolate the failure: roll back the shared batch, commit all earlier
+		// sources individually, and report this source's write failure alone.
+		priorItems := append([]batchEntry(nil), b.items...)
+		priorEvents := append([]progressEvent(nil), b.events...)
+		b.rollback()
+		if err := b.replayIsolated(ctx, priorItems, priorEvents); err != nil {
+			return err
+		}
+		if err := b.applyOneIsolated(ctx, p); err != nil {
+			b.report.Issues = append(b.report.Issues, canon.Issue{
+				Agent: b.adapter.Slug(), Severity: canon.SeverityError,
+				Category: "parse", SourcePath: p.src.Path,
+				Detail: err.Error(),
+			})
+		}
+		b.recordProgress(p.src.Path, true)
+		return nil
+	}
+	b.items = append(b.items, batchEntry{p: p, sink: sink})
+	b.events = append(b.events, progressEvent{path: p.src.Path, changed: true})
+	b.records += p.buf.recordCount()
+	if len(b.items) >= b.maxSources || b.records >= b.maxRecords {
+		return b.flush(ctx)
+	}
+	return nil
+}
+
+func (b *sourceBatch) flush(ctx context.Context) error {
+	if b.bw == nil {
+		return nil
+	}
+	w := b.bw
+	b.bw = nil
+	items := append([]batchEntry(nil), b.items...)
+	events := append([]progressEvent(nil), b.events...)
+	b.items = b.items[:0]
+	b.events = b.events[:0]
+	b.records = 0
+
+	if err := w.Commit(); err != nil {
+		w.Rollback()
+		return b.replayIsolated(ctx, items, events)
+	}
+	for _, item := range items {
+		item.sink.commitTo(b.report)
+	}
+	for _, ev := range events {
+		b.report.FilesSeen++
+		if ev.changed {
+			b.report.FilesChanged++
+		}
+		if b.progress != nil {
+			b.progress(Progress{
+				Agent: b.adapter.Slug(), Path: ev.path,
+				Seen: b.report.FilesSeen, Changed: b.report.FilesChanged,
+			})
+		}
+	}
+	return nil
+}
+
+func (b *sourceBatch) replayIsolated(ctx context.Context, items []batchEntry, events []progressEvent) error {
+	byPath := make(map[string]preparedSource, len(items))
+	for _, item := range items {
+		byPath[item.p.src.Path] = item.p
+	}
+	for _, ev := range events {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if p, ok := byPath[ev.path]; ok {
+			if err := b.applyOneIsolated(ctx, p); err != nil {
+				b.report.Issues = append(b.report.Issues, canon.Issue{
+					Agent: b.adapter.Slug(), Severity: canon.SeverityError,
+					Category: "parse", SourcePath: p.src.Path,
+					Detail: err.Error(),
+				})
+			}
+		}
+		b.recordProgress(ev.path, ev.changed)
+	}
+	return nil
+}
+
+func (b *sourceBatch) applyOneIsolated(ctx context.Context, p preparedSource) error {
+	w, err := b.runner.store.BeginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer w.Rollback()
+	sink, err := b.writeInto(w, p)
+	if err != nil {
+		if sink != nil {
+			sink.publishIssues(b.report)
+		}
+		return err
+	}
+	if err := w.Commit(); err != nil {
+		return err
+	}
+	sink.commitTo(b.report)
+	return nil
+}
+
+// ingestSources overlaps filesystem statting, symlink safety checks, SHA-256
+// hashing, and full source parsing across worker goroutines while applying
+// batched SQLite writes in deterministic source order on the caller goroutine.
 func (r *Runner) ingestSources(ctx context.Context, a agent.Adapter, sources []agent.SourceRef, known map[string]db.SourceSig, progress func(Progress), report *Report) error {
-	workers := min(runtime.GOMAXPROCS(0), 4)
-	if workers <= 1 || len(sources) < 8 {
+	freshRun := len(known) == 0
+	batch := newSourceBatch(r, a, freshRun, progress, report)
+	defer batch.rollback()
+
+	workers := min(runtime.GOMAXPROCS(0), 8)
+	if workers <= 1 || len(sources) < 4 {
 		for _, src := range sources {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			report.FilesSeen++
-			if err := r.applyPrepared(ctx, a, prepareSource(a, src, known[src.Path]), report); err != nil {
-				report.Issues = append(report.Issues, canon.Issue{
-					Agent: a.Slug(), Severity: canon.SeverityError,
-					Category: "parse", SourcePath: src.Path,
-					Detail: err.Error(),
-				})
-			}
-			if progress != nil {
-				progress(Progress{
-					Agent: a.Slug(), Path: src.Path,
-					Seen: report.FilesSeen, Changed: report.FilesChanged,
-				})
+			p := prepareSource(ctx, a, src, known[src.Path])
+			if err := r.applyPrepared(ctx, a, p, freshRun, batch, report); err != nil {
+				return err
 			}
 		}
-		return nil
+		return batch.flush(ctx)
 	}
 
 	pctx, cancel := context.WithCancel(ctx)
@@ -420,7 +717,7 @@ func (r *Runner) ingestSources(ctx context.Context, a agent.Adapter, sources []a
 					close(s.ch)
 					continue
 				}
-				s.ch <- prepareSource(a, s.src, known[s.src.Path])
+				s.ch <- prepareSource(pctx, a, s.src, known[s.src.Path])
 				close(s.ch)
 			}
 		}()
@@ -461,19 +758,9 @@ func (r *Runner) ingestSources(ctx context.Context, a agent.Adapter, sources []a
 			}
 			continue
 		}
-		report.FilesSeen++
-		if err := r.applyPrepared(ctx, a, p, report); err != nil {
-			report.Issues = append(report.Issues, canon.Issue{
-				Agent: a.Slug(), Severity: canon.SeverityError,
-				Category: "parse", SourcePath: p.src.Path,
-				Detail: err.Error(),
-			})
-		}
-		if progress != nil {
-			progress(Progress{
-				Agent: a.Slug(), Path: p.src.Path,
-				Seen: report.FilesSeen, Changed: report.FilesChanged,
-			})
+		if err := r.applyPrepared(ctx, a, p, freshRun, batch, report); err != nil {
+			runErr = err
+			break
 		}
 	}
 	cancel()
@@ -481,16 +768,21 @@ func (r *Runner) ingestSources(ctx context.Context, a agent.Adapter, sources []a
 	for range pending {
 	}
 	wg.Wait()
-	return runErr
+	if runErr != nil {
+		return runErr
+	}
+	return batch.flush(ctx)
 }
 
 // applyPrepared applies the two-tier change check for one prepared source: a
 // cheap size+mtime fingerprint first (no bytes read on match — this is
 // what keeps warm startups over multi-GB histories fast), then the
 // content hash as the source of truth. Hash-check failures are recorded
-// as warnings here, parse failures as errors by the caller.
-func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedSource, report *Report) error {
+// as warnings here, parse failures as errors on report. Non-nil returns
+// signal fatal pipeline errors (such as context cancellation).
+func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedSource, freshRun bool, batch *sourceBatch, report *Report) error {
 	if p.unchangedStat {
+		batch.recordProgress(p.src.Path, false)
 		return nil // unchanged by stat and parser — skip without reading content
 	}
 	if p.safetyErr != nil {
@@ -499,6 +791,7 @@ func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedS
 			Category: "io", SourcePath: p.src.Path,
 			Detail: p.safetyErr.Error(),
 		})
+		batch.recordProgress(p.src.Path, false)
 		return nil
 	}
 	if p.hashErr != nil {
@@ -507,16 +800,26 @@ func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedS
 			Category: "io", SourcePath: p.src.Path,
 			Detail: fmt.Sprintf("hashing failed: %v", p.hashErr),
 		})
+		batch.recordProgress(p.src.Path, false)
 		return nil
 	}
 
 	if !p.versionChanged && p.prior.ContentHash == p.hash {
 		// Identical bytes behind a new stat (e.g. rewritten in place):
 		// refresh the fingerprint so the fast path works next run.
-		return r.store.TouchSourceStat(ctx, p.src.Path, p.statSig)
+		if err := batch.flush(ctx); err != nil {
+			return err
+		}
+		if err := r.store.TouchSourceStat(ctx, p.src.Path, p.statSig); err != nil {
+			report.Issues = append(report.Issues, canon.Issue{
+				Agent: a.Slug(), Severity: canon.SeverityError,
+				Category: "parse", SourcePath: p.src.Path,
+				Detail: err.Error(),
+			})
+		}
+		batch.recordProgress(p.src.Path, false)
+		return nil
 	}
-
-	report.FilesChanged++
 
 	// Cursor-capable sources try an append parse first: only the bytes
 	// added since the stored cursor are decoded and only new records are
@@ -524,15 +827,114 @@ func (r *Runner) applyPrepared(ctx context.Context, a agent.Adapter, p preparedS
 	// missing session row) falls back to a full parse, which records a
 	// fresh cursor.
 	if p.haveCursor && p.prefixOK {
-		err := r.ingestTail(ctx, a, p.tp, p.src, p.cursor, p.hash, p.statSig, report)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, agent.ErrTailInvalid) && !errors.Is(err, db.ErrUnknownSession) {
+		if err := batch.flush(ctx); err != nil {
 			return err
 		}
+		err := r.ingestTail(ctx, a, p.tp, p.src, p.cursor, p.hash, p.statSig, report)
+		if err != nil && (errors.Is(err, agent.ErrTailInvalid) || errors.Is(err, db.ErrUnknownSession)) {
+			err = r.ingestSource(ctx, a, p.src, p.hash, p.statSig, p.sidecarHash, p.parseVersion, report)
+		}
+		if err != nil {
+			report.Issues = append(report.Issues, canon.Issue{
+				Agent: a.Slug(), Severity: canon.SeverityError,
+				Category: "parse", SourcePath: p.src.Path,
+				Detail: err.Error(),
+			})
+		}
+		batch.recordProgress(p.src.Path, true)
+		return nil
 	}
-	return r.ingestSource(ctx, a, p.src, p.hash, p.statSig, p.sidecarHash, p.parseVersion, report)
+
+	if p.parsed {
+		if p.parseErr != nil {
+			if p.buf != nil {
+				p.buf.publishIssues(report)
+			}
+			report.Issues = append(report.Issues, canon.Issue{
+				Agent: a.Slug(), Severity: canon.SeverityError,
+				Category: "parse", SourcePath: p.src.Path,
+				Detail: p.parseErr.Error(),
+			})
+			batch.recordProgress(p.src.Path, true)
+			return nil
+		}
+		return batch.addParsed(ctx, p)
+	}
+
+	if err := batch.flush(ctx); err != nil {
+		return err
+	}
+	var err error
+	if idp, ok := a.(agent.IncrementalDBParser); ok && p.src.Kind == agent.SourceDatabase {
+		err = r.ingestDatabaseIncremental(ctx, a, idp, p, freshRun, report)
+	} else {
+		err = r.ingestSource(ctx, a, p.src, p.hash, p.statSig, p.sidecarHash, p.parseVersion, report)
+	}
+	if err != nil {
+		report.Issues = append(report.Issues, canon.Issue{
+			Agent: a.Slug(), Severity: canon.SeverityError,
+			Category: "parse", SourcePath: p.src.Path,
+			Detail: err.Error(),
+		})
+	}
+	batch.recordProgress(p.src.Path, true)
+	return nil
+}
+
+// ingestDatabaseIncremental updates a multi-session database source (e.g.
+// OpenCode's opencode.db) by parsing only sessions whose member fingerprint
+// changed since the previous parse_state. If a previously skipped session is
+// missing from the archive, it falls back once to a full database parse.
+func (r *Runner) ingestDatabaseIncremental(ctx context.Context, a agent.Adapter, idp agent.IncrementalDBParser, p preparedSource, freshRun bool, report *Report) error {
+	prevState := p.prior.ParseState
+	if p.versionChanged {
+		prevState = ""
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		var (
+			w   *db.Writer
+			err error
+		)
+		if freshRun && prevState == "" {
+			w, err = r.store.BeginBulkWrite(ctx)
+		} else {
+			w, err = r.store.BeginWrite(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		w.UsageSource(p.src.Path, p.parseVersion)
+		sink := newSink(w, a.Slug(), p.src.Path, p.hash, false)
+		newState, keepIDs, err := idp.ParseDatabaseIncremental(ctx, p.src, prevState, sink)
+		if err != nil {
+			w.Rollback()
+			sink.publishIssues(report)
+			return err
+		}
+		if err := sink.keepExternalSessions(keepIDs); err != nil {
+			w.Rollback()
+			if errors.Is(err, db.ErrUnknownSession) && prevState != "" && attempt == 0 {
+				prevState = ""
+				continue
+			}
+			return err
+		}
+		if err := sink.reconcile(); err != nil {
+			w.Rollback()
+			return err
+		}
+		if err := w.RecordSourceFile(p.src.Path, a.Slug(), p.hash, p.statSig, newState, p.parseVersion); err != nil {
+			w.Rollback()
+			return err
+		}
+		if err := w.Commit(); err != nil {
+			w.Rollback()
+			return err
+		}
+		sink.commitTo(report)
+		return nil
+	}
+	return nil
 }
 
 // hashFileWithPrefix hashes a whole file in one pass, additionally

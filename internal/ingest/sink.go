@@ -52,7 +52,7 @@ func newSink(w *db.Writer, slug canon.AgentSlug, sourcePath, sourceHash string, 
 // partial parse retains unseen records rather than treating unread data as
 // evidence of deletion.
 func (s *dbSink) reconcile() error {
-	if s.append || len(s.report.Issues) != 0 {
+	if s.append || len(s.report.Issues) != 0 || s.writer.IsFreshDB() {
 		return nil
 	}
 	sessions, artifacts := map[int64]bool{}, map[int64]bool{}
@@ -63,6 +63,26 @@ func (s *dbSink) reconcile() error {
 		artifacts[id] = true
 	}
 	return s.writer.ReconcileSource(s.agent, s.sourcePath, sessions, artifacts)
+}
+
+// keepExternalSessions registers unchanged sessions belonging to an
+// incrementally-parsed multi-session source (such as OpenCode's database) in
+// s.sessionIDs so reconcile retains them without re-upserting or counting them.
+func (s *dbSink) keepExternalSessions(externalIDs []string) error {
+	for _, extID := range externalIDs {
+		if _, ok := s.sessionIDs[extID]; ok {
+			continue
+		}
+		id, err := s.writer.SessionID(s.agent, extID)
+		if err != nil {
+			return err
+		}
+		if s.sessionIDs == nil {
+			s.sessionIDs = make(map[string]int64, len(externalIDs))
+		}
+		s.sessionIDs[extID] = id
+	}
+	return nil
 }
 
 // commitTo publishes what this source actually wrote into the run report.

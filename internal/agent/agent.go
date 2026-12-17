@@ -177,6 +177,16 @@ type TailParser interface {
 	ParseTail(ctx context.Context, src SourceRef, state TailState, sink RecordSink) (TailState, error)
 }
 
+// IncrementalDBParser is an optional adapter capability for multi-session
+// database sources (such as OpenCode's opencode.db). Given the opaque
+// parse_state saved on the previous run (empty on cold ingest or rebuild), it
+// emits only sessions whose state changed, returns the new parse_state, and
+// lists all session external IDs currently present in the database so vanished
+// sessions are still reconciled.
+type IncrementalDBParser interface {
+	ParseDatabaseIncremental(ctx context.Context, src SourceRef, stateJSON string, sink RecordSink) (newStateJSON string, keepSessionExternalIDs []string, err error)
+}
+
 // LinkRuler is an OPTIONAL adapter capability: an agent whose artifacts
 // carry their provenance in their content — rather than in a session id
 // embedded in the file name — declares how to match them here, and the
