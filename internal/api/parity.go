@@ -242,6 +242,7 @@ func (h *handlers) scanIgnore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	h.cache.invalidate()
 	writeJSON(w, http.StatusOK, map[string]bool{"ignored": body.Ignored})
 }
 

@@ -290,9 +290,80 @@ func rejectUnknownParams(accepted []string, next http.HandlerFunc) http.HandlerF
 	}
 }
 
+type responseCache struct {
+	mu      sync.RWMutex
+	version string
+	entries map[string][]byte
+}
+
+func (c *responseCache) get(version, key string) ([]byte, bool) {
+	if version == "" {
+		return nil, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.version != version {
+		return nil, false
+	}
+	b, ok := c.entries[key]
+	return b, ok
+}
+
+func (c *responseCache) set(version, key string, payload []byte) {
+	if version == "" || len(payload) > 4<<20 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.version != version {
+		c.version = version
+		c.entries = make(map[string][]byte, 16)
+	}
+	if len(c.entries) >= 64 {
+		clear(c.entries)
+	}
+	c.entries[key] = payload
+}
+
+func (c *responseCache) invalidate() {
+	c.mu.Lock()
+	c.version = ""
+	c.entries = nil
+	c.mu.Unlock()
+}
+
 type handlers struct {
-	svc  *query.Service
-	deps Deps
+	svc   *query.Service
+	deps  Deps
+	cache responseCache
+}
+
+func (h *handlers) serveCachedJSON(w http.ResponseWriter, r *http.Request, compute func() (any, error)) {
+	key := r.URL.RequestURI()
+	ver, verErr := h.svc.CacheVersion(r.Context())
+	if verErr == nil {
+		if payload, ok := h.cache.get(ver, key); ok {
+			writeRawJSON(w, http.StatusOK, payload)
+			return
+		}
+	}
+	data, err := compute()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	env := ops.Wrap(data)
+	env.Schema = ops.PayloadSchema
+	payload, err := json.Marshal(env)
+	if err != nil {
+		writeJSON(w, http.StatusOK, data)
+		return
+	}
+	payload = append(payload, '\n')
+	if verErr == nil {
+		h.cache.set(ver, key, payload)
+	}
+	writeRawJSON(w, http.StatusOK, payload)
 }
 
 func (h *handlers) isReady() bool {
@@ -412,12 +483,9 @@ func (h *handlers) sessions(w http.ResponseWriter, r *http.Request) {
 		writeBadRequest(w, err)
 		return
 	}
-	sessions, err := h.svc.Sessions(r.Context(), f)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, sessions)
+	h.serveCachedJSON(w, r, func() (any, error) {
+		return h.svc.Sessions(r.Context(), f)
+	})
 }
 
 func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
@@ -466,19 +534,38 @@ func renderTranscriptMarkdown(msgs []query.TranscriptMessage) {
 		}
 	}
 	render := func(i int) {
+		t := msgs[i].Timeline
+		if t != nil && len(t.Parts) > 0 {
+			var partsHTML strings.Builder
+			var partsText strings.Builder
+			textParts := 0
+			for j := range t.Parts {
+				if t.Parts[j].Type == "text" && t.Parts[j].Text != "" {
+					if textParts > 0 {
+						partsText.WriteByte('\n')
+					}
+					partsText.WriteString(t.Parts[j].Text)
+					rendered := renderMarkdown(t.Parts[j].Text)
+					t.Parts[j].HTML = rendered
+					partsHTML.WriteString(rendered)
+					textParts++
+				}
+			}
+			if msgs[i].Text != "" {
+				if textParts > 0 && partsText.String() == msgs[i].Text {
+					msgs[i].HTML = partsHTML.String()
+				} else {
+					msgs[i].HTML = renderMarkdown(msgs[i].Text)
+				}
+			}
+			return
+		}
 		if msgs[i].Text != "" {
 			msgs[i].HTML = renderMarkdown(msgs[i].Text)
 		}
-		if t := msgs[i].Timeline; t != nil {
-			for j := range t.Parts {
-				if t.Parts[j].Type == "text" && t.Parts[j].Text != "" {
-					t.Parts[j].HTML = renderMarkdown(t.Parts[j].Text)
-				}
-			}
-		}
 	}
-	workers := min(runtime.GOMAXPROCS(0), 4)
-	if workers <= 1 || len(indices) < 16 {
+	workers := min(runtime.GOMAXPROCS(0), 8)
+	if workers <= 1 || len(indices) < 8 {
 		for _, i := range indices {
 			render(i)
 		}
@@ -562,12 +649,9 @@ func (h *handlers) recentFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) projects(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.svc.Projects(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rows)
+	h.serveCachedJSON(w, r, func() (any, error) {
+		return h.svc.Projects(r.Context())
+	})
 }
 
 func (h *handlers) hourly(w http.ResponseWriter, r *http.Request) {
@@ -586,12 +670,9 @@ func (h *handlers) hourly(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
-	st, err := h.svc.Stats(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, st)
+	h.serveCachedJSON(w, r, func() (any, error) {
+		return h.svc.Stats(r.Context())
+	})
 }
 
 func (h *handlers) commands(w http.ResponseWriter, r *http.Request) {
@@ -719,12 +800,9 @@ func (h *handlers) usage(w http.ResponseWriter, r *http.Request) {
 		writeBadRequest(w, err)
 		return
 	}
-	rows, err := h.svc.Usage(r.Context(), f)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rows)
+	h.serveCachedJSON(w, r, func() (any, error) {
+		return h.svc.Usage(r.Context(), f)
+	})
 }
 
 func (h *handlers) pricing(w http.ResponseWriter, r *http.Request) {
@@ -775,6 +853,16 @@ func (h *handlers) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, hits)
+}
+
+func writeRawJSON(w http.ResponseWriter, status int, payload []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(payload)
 }
 
 // writeEnvelope is the ONE place a response envelope reaches the wire.
